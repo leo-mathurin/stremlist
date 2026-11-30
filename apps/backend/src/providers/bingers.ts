@@ -133,7 +133,15 @@ const actionResultsSchema = z.object({
 
 const checkSchema = z.object({
   items: z
-    .array(z.object({ status: z.string().nullish() }).passthrough())
+    .array(
+      z
+        .object({
+          status: z.string().nullish(),
+          last_watched_at: z.string().nullish(),
+          furthest: z.object({}).passthrough().nullish(),
+        })
+        .passthrough(),
+    )
     .nullish(),
 });
 
@@ -395,13 +403,33 @@ const ACTIVE_SHOW = new Set([
   "progress_pending",
 ]);
 
+const UNSTARTED_SHOW = new Set([
+  "not_started",
+  "watch_next",
+  "collecting_dust",
+  "upcoming",
+  "progress_pending",
+]);
+
+function waiting(
+  kind: string | null | undefined,
+  status: string | null | undefined,
+  started: boolean,
+) {
+  return kind === "movie"
+    ? status === "to_watch" || status === "upcoming"
+    : !started && UNSTARTED_SHOW.has(status ?? "");
+}
+
 type RowTest = (row: LibraryRow) => boolean;
 
 const onWatchlist: RowTest = (row) =>
   !row.hidden &&
-  (row.kind === "movie"
-    ? row.status === "to_watch" || row.status === "upcoming"
-    : row.status === "not_started");
+  waiting(
+    row.kind,
+    row.status,
+    !!row.progress?.furthest || !!row.last_watched_at,
+  );
 
 const isWatched: RowTest = (row) =>
   row.kind === "movie"
@@ -701,11 +729,13 @@ async function statusOf(connection: ConnectionAccess, target: ActionTarget) {
       params: { titles: titleRef(target) },
     }),
   );
-  const status = data.items?.[0]?.status ?? null;
+  const item = data.items?.[0];
+  const status = item?.status ?? null;
   if (!status || status === "unknown") {
     throw new UnknownTitleError("bingers", target.imdbId);
   }
-  return status === "not_in_library" ? null : status;
+  if (status === "not_in_library") return null;
+  return { status, started: !!item?.furthest || !!item?.last_watched_at };
 }
 
 function chunks<T>(items: T[], size = 100) {
@@ -728,22 +758,30 @@ async function performWatchlist(
   intent: Extract<ActionIntent, { kind: "watchlist" }>,
   target: ActionTarget,
 ) {
-  const status = await statusOf(connection, target);
-  const waiting =
-    target.type === "movie"
-      ? status === "to_watch" || status === "upcoming"
-      : status === "not_started";
+  const followed = await statusOf(connection, target);
+  const onList =
+    !!followed &&
+    waiting(
+      target.type === "movie" ? "movie" : "show",
+      followed.status,
+      followed.started,
+    );
   if (intent.add) {
-    if (status && !waiting && !intent.preserveExistingStatus) {
+    if (followed && !onList && !intent.preserveExistingStatus) {
+      const reason =
+        REFUSALS.get(followed.status) ??
+        (followed.started
+          ? "you started this show"
+          : "it is already in your Bingers library");
       throw new ActionRefusedError(
         "bingers",
-        `Bingers did not add it to your watchlist, because ${REFUSALS.get(status) ?? "you started this show"}.`,
+        `Bingers did not add it to your watchlist, because ${reason}.`,
       );
     }
-    if (status) return;
+    if (followed) return;
   } else {
     // WARNING: unfollow also deletes the Title's watch history on Bingers.
-    if (!waiting) return;
+    if (!onList) return;
   }
   checkResults(
     await bingersCall(connection, "/library/actions", {

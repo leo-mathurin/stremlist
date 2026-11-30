@@ -344,7 +344,12 @@ export class FakeBingers {
             const title = this.byImdb(ref);
             if (!title) return { ref, status: "unknown" };
             const follow = this.library.find((f) => f.id === title.id);
-            return { ref, status: follow?.status ?? "not_in_library" };
+            return {
+              ref,
+              status: follow?.status ?? "not_in_library",
+              last_watched_at: follow?.last_watched_at ?? null,
+              furthest: follow?.furthest ?? null,
+            };
           }),
         });
       }

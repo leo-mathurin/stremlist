@@ -98,6 +98,14 @@ const LATER: FakeTitle = {
   imdb: "tt99000003",
   tmdb: "999003",
 };
+const FRESH: FakeTitle = {
+  id: bingersId(10),
+  kind: "show",
+  title: "Just Out",
+  year: 2026,
+  imdb: "tt99000004",
+  tmdb: "999004",
+};
 const NO_IMDB: FakeTitle = {
   id: bingersId(9),
   kind: "movie",
@@ -480,6 +488,38 @@ describe("Bingers Actions", () => {
       { imdbId: STOPPED.imdb ?? "", type: "series" },
     );
     expect(bingers.actions).toEqual([]);
+  });
+
+  it("counts a show with nothing watched as on the watchlist, whatever its status", async () => {
+    seedLibrary();
+    bingers.follow(FRESH, {
+      status: "watch_next",
+      followed_at: "2026-11-01T10:00:00Z",
+    });
+    const ctx = connection();
+    expect((await actions.getMembership(ctx)).watchlist).toContain(FRESH.imdb);
+    expect(
+      imdbIds(
+        await bingersProvider.fetchSource("me/watchlist", { connection: ctx }),
+      ),
+    ).toContain(FRESH.imdb);
+
+    const target = { imdbId: FRESH.imdb ?? "", type: "series" as const };
+    await actions.perform(ctx, { kind: "watchlist", add: true }, target);
+    expect(bingers.actions).toEqual([]);
+    await actions.perform(ctx, { kind: "watchlist", add: false }, target);
+    expect(bingers.actions).toEqual([
+      { actions: [{ action: "unfollow", title: "imdb:show:tt99000004" }] },
+    ]);
+    await expect(
+      actions.perform(
+        ctx,
+        { kind: "watchlist", add: true },
+        { imdbId: SEVERANCE.imdb ?? "", type: "series" },
+      ),
+    ).rejects.toThrow(
+      "Bingers did not add it to your watchlist, because you started this show.",
+    );
   });
 
   it("refuses to move a started Title back to the watchlist", async () => {
