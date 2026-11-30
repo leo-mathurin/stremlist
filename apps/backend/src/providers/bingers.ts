@@ -379,7 +379,9 @@ function readLibrary(connection: ConnectionAccess) {
     () => {
       if (libraryReads.get(key) === read) libraryReads.set(key, read);
     },
-    () => libraryReads.delete(key),
+    () => {
+      if (libraryReads.get(key) === read) libraryReads.delete(key);
+    },
   );
   return read;
 }
