@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.21.1",
+    "date": "November 30, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Watch tracking names the title that MDBList, Trakt or Simkl did not find."
+      }
+    ]
+  },
+  {
     "version": "v2.21.0",
     "date": "November 30, 2026",
     "changes": [
