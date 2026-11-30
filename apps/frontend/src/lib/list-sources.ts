@@ -30,6 +30,7 @@ export const PROVIDER_LOGOS: Record<
   justwatch: { src: "/providers/justwatch.png", backdrop: "bg-justwatch" },
   senscritique: { src: "/providers/senscritique.png" },
   letterboxd: { src: "/providers/letterboxd.svg" },
+  bingers: { src: "/providers/bingers.svg" },
 };
 
 /** The prompt of every link field. */

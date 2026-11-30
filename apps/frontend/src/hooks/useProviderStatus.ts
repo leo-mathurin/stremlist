@@ -29,6 +29,7 @@ function defaultProviderStatus() {
     justwatch: defaultStatus("justwatch"),
     senscritique: defaultStatus("senscritique"),
     letterboxd: defaultStatus("letterboxd"),
+    bingers: defaultStatus("bingers"),
   };
   return statuses;
 }

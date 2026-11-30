@@ -27,7 +27,7 @@ Before integration setup, use a shell with no E2E dotenv files in `apps/e2e`. Cl
 unset E2E_SUPABASE_URL E2E_SUPABASE_SERVICE_ROLE_KEY E2E_ALLOW_REMOTE_DATABASE
 unset E2E_R2_ENDPOINT E2E_R2_BUCKET E2E_R2_ACCESS_KEY_ID E2E_R2_SECRET_ACCESS_KEY
 export TRAKT_CLIENT_ID= TRAKT_CLIENT_SECRET= SIMKL_CLIENT_ID= SIMKL_CLIENT_SECRET=
-export MDBLIST_CLIENT_ID= MDBLIST_CLIENT_SECRET= TMDB_API_KEY=
+export MDBLIST_CLIENT_ID= MDBLIST_CLIENT_SECRET= BINGERS_CLIENT_ID= TMDB_API_KEY=
 bun --no-env-file --eval '
 	const c = await import("./apps/e2e/env.ts");
 	if (c.SUPABASE_URL !== "http://127.0.0.1:54321" || c.R2_ENDPOINT !== "http://127.0.0.1:7431" || c.R2_BUCKET !== "stremlist-e2e-cache") throw new Error("Unexpected integration target");

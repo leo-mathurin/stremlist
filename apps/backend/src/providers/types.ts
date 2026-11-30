@@ -293,6 +293,11 @@ export interface OAuthConfig {
   clientId(): string | undefined;
   clientSecret?(): string | undefined;
   scopes?: string[];
+  /**
+   * Parameters that the Provider needs on the authorize URL and on every
+   * token request, such as Bingers' `resource` (RFC 8707).
+   */
+  extraParams?: Record<string, string>;
   /** Revoke a token when the user disconnects (best effort). */
   revoke?(accessToken: string): Promise<void>;
   /** The Provider username to show on the configure page. */

@@ -87,6 +87,9 @@ export async function startAuthorization(
   url.searchParams.set("code_challenge_method", "S256");
   if (config.scopes?.length)
     url.searchParams.set("scope", config.scopes.join(" "));
+  for (const [name, value] of Object.entries(config.extraParams ?? {})) {
+    url.searchParams.set(name, value);
+  }
   return { authorizeUrl: url.toString(), browserKey };
 }
 
@@ -129,6 +132,7 @@ async function requestTokens(
   const config = getOAuthConfig(provider);
   const body = new URLSearchParams({
     client_id: config.clientId() ?? "",
+    ...config.extraParams,
     ...params,
   });
   const secret = config.clientSecret?.();

@@ -22,6 +22,8 @@ const TRAKT_OWN_PAGES = new Map([
  * - Simkl's library pages need a numeric user ID that Stremlist does not keep.
  * - MDBList has no public page for a user's watchlist, ratings, history, Up
  *   Next or collection.
+ * - Bingers shows a user's own lists at their handle; its library pages are
+ *   in the app only.
  *
  * `username` is the Connection's username, for the pages of a user.
  */
@@ -47,6 +49,11 @@ export function sourcePageUrl(
       return "https://mdblist.com/toplists";
     if (user && /^me\/(lists|external)\//.test(ref))
       return `https://mdblist.com/lists/${user}`;
+  }
+  if (provider === "bingers") {
+    const list = /^me\/lists\/([^/]+)$/.exec(ref);
+    if (user && list)
+      return `https://bingers.app/lists/${user}/${encodeURIComponent(list[1])}`;
   }
   return undefined;
 }

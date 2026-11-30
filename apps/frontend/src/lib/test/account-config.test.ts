@@ -15,11 +15,11 @@ import { ACTION_PROVIDERS, CONNECTABLE_PROVIDERS } from "../provider-groups.ts";
 test("names the Providers with Connections and with Actions", () => {
   assert.equal(
     joinProviderLabels(CONNECTABLE_PROVIDERS),
-    "Trakt, Simkl and MDBList",
+    "Trakt, Simkl, MDBList and Bingers",
   );
   assert.equal(
     joinProviderLabels(ACTION_PROVIDERS, "or"),
-    "Trakt, Simkl or MDBList",
+    "Trakt, Simkl, MDBList or Bingers",
   );
 });
 
@@ -41,7 +41,7 @@ describe("accountEditPolicy", () => {
     assert.deepEqual(accountEditPolicy("new", null), {
       editLock: undefined,
       actionsLock:
-        "Save your setup and connect Trakt, Simkl or MDBList to use Actions.",
+        "Save your setup and connect Trakt, Simkl, MDBList or Bingers to use Actions.",
       watchLock:
         "Save your setup first. Then link Stremio and connect an account.",
       upgradeToConnect: false,

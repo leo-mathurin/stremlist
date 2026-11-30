@@ -111,6 +111,8 @@ export function sourceHasAddedDates(provider: ProviderId, ref: string) {
       return /^me\/(?:watchlist|ratings|history|collection)$/.test(ref);
     case "letterboxd":
       return /^users\/[^/]+\/diary$/.test(ref);
+    case "bingers":
+      return ref.startsWith("me/") && !/^me\/(?:charts\/|favorites$)/.test(ref);
     case "justwatch":
     case "senscritique":
       return false;

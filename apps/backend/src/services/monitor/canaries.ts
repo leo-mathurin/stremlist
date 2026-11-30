@@ -182,6 +182,61 @@ export const CANARIES = {
   "mdblist:me/lists/{id}": { min: 1 },
   "mdblist:me/external/{id}": { min: 1 },
 
+  /**
+   * Every Bingers status list is a part of one library read, so me/library
+   * and me/watchlist check it; the monitor Account must keep a Title in its
+   * Bingers watchlist. The other status lists filter the same read.
+   */
+  "bingers:me/library": { min: 1 },
+  "bingers:me/watchlist": { min: 1 },
+  "bingers:me/watch-next": {
+    none: "Watch Next filters the same library read as me/library, and only has shows that the user is watching.",
+  },
+  "bingers:me/watching": {
+    none: "Watching filters the same library read as me/library, and only has shows that the user is watching.",
+  },
+  "bingers:me/upcoming": {
+    none: "Upcoming filters the same library read as me/library, and only has Titles that are not out yet.",
+  },
+  "bingers:me/watch-later": {
+    none: "Watch Later filters the same library read as me/library.",
+  },
+  "bingers:me/stopped": {
+    none: "Stopped filters the same library read as me/library.",
+  },
+  "bingers:me/completed": {
+    none: "Completed Shows filters the same library read as me/library.",
+  },
+  "bingers:me/watched": {
+    none: "Watched Movies filters the same library read as me/library.",
+  },
+  "bingers:me/history": {
+    none: "History filters the same library read as me/library.",
+  },
+  "bingers:me/favorites": {
+    none: "The monitor Account keeps no Bingers favorite. Add one, then give this type min: 1.",
+  },
+  "bingers:me/lists/{id}": {
+    none: "The monitor Account keeps no Bingers list. Add one to MONITOR_CANARY_REFS to check it.",
+  },
+  /** Bingers charts list 100 Titles. One read checks the endpoint. */
+  "bingers:me/charts/trending/movie": { min: 80 },
+  "bingers:me/charts/trending/show": {
+    none: "It reads the same endpoint as me/charts/trending/movie.",
+  },
+  "bingers:me/charts/popular/movie": {
+    none: "It reads the same endpoint as me/charts/trending/movie.",
+  },
+  "bingers:me/charts/popular/show": {
+    none: "It reads the same endpoint as me/charts/trending/movie.",
+  },
+  "bingers:me/charts/anticipated/movie": {
+    none: "It reads the same endpoint as me/charts/trending/movie.",
+  },
+  "bingers:me/charts/anticipated/show": {
+    none: "It reads the same endpoint as me/charts/trending/movie.",
+  },
+
   "justwatch:{list}": { ref: "tl-tu-12653", min: 3 },
 
   "senscritique:users/{user}/wishes": {

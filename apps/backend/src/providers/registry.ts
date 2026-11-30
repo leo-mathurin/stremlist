@@ -1,4 +1,5 @@
 import type { ActionKind, ProviderId } from "@stremlist/shared/providers";
+import { bingersProvider } from "./bingers";
 import { imdbProvider } from "./imdb";
 import { justwatchProvider } from "./justwatch";
 import { letterboxdProvider } from "./letterboxd";
@@ -18,6 +19,7 @@ const ADAPTERS: Record<ProviderId, ProviderAdapter> = {
   justwatch: justwatchProvider,
   senscritique: senscritiqueProvider,
   letterboxd: letterboxdProvider,
+  bingers: bingersProvider,
 };
 
 export function getProvider(id: ProviderId) {

@@ -2,7 +2,12 @@
  * Watch tracking (ADR 0003): the Providers that can be a Destination, in the
  * order the configure page shows them.
  */
-export const WATCH_PROVIDERS = ["trakt", "simkl", "mdblist"] as const;
+export const WATCH_PROVIDERS = [
+  "trakt",
+  "simkl",
+  "mdblist",
+  "bingers",
+] as const;
 
 export type WatchProviderId = (typeof WATCH_PROVIDERS)[number];
 export type ActivityKind = "watched" | "watchlist";
