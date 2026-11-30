@@ -708,7 +708,7 @@ describe("Bingers OAuth", () => {
     expect(await res.json()).toEqual({
       client_id: CLIENT_ID,
       client_name: "Stremlist",
-      logo_uri: "https://stremlist.test/icon.png",
+      logo_uri: "https://api.stremlist.test/oauth/bingers/logo.png",
       tos_uri: "https://stremlist.test/terms",
       redirect_uris: [
         "https://api.stremlist.test/oauth/bingers/callback",
@@ -719,6 +719,16 @@ describe("Bingers OAuth", () => {
       token_endpoint_auth_method: "none",
       scope: "library:read library:write offline_access profile",
     });
+  });
+
+  it("serves the logo on the client ID's host, the only host Bingers shows a logo from", async () => {
+    useBingers();
+    vi.stubEnv("FRONTEND_URL", "https://stremlist.test");
+
+    const res = await app.request("/oauth/bingers/logo.png");
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe("https://stremlist.test/icon.png");
   });
 
   it("serves no document for a client ID on another backend", async () => {
