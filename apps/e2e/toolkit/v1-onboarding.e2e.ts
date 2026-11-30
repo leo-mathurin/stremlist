@@ -117,7 +117,7 @@ test("the private Addon URL step ends with a link to the new configure page", as
   await screen.getByRole("button", PRIVATE_STEP).tap();
   await expect(
     screen.getByText(
-      "Connect Trakt, Simkl or MDBList, and rate or mark as watched from Stremio. Your lists come with you.",
+      "Connect Trakt, Simkl, MDBList or Bingers, and rate or mark as watched from Stremio. Your lists come with you.",
     ),
   ).toBeVisible();
   await screen.getByRole("button", "Create my private Addon URL").tap();

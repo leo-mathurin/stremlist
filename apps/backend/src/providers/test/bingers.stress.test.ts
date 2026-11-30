@@ -99,7 +99,10 @@ const STATIC_REFS = (CONNECTION_SOURCES.bingers ?? []).map((s) => s.ref);
 
 async function refreshAll(access: ConnectionAccess, refs: string[]) {
   const started = Date.now();
-  const before = bingers.requests.length;
+  const token = await access.getAccessToken();
+  const sentBy = () =>
+    bingers.requests.filter((request) => request.token === token).length;
+  const before = sentBy();
   const [snapshots, membership] = await Promise.all([
     Promise.all(
       refs.map((ref) =>
@@ -111,7 +114,7 @@ async function refreshAll(access: ConnectionAccess, refs: string[]) {
   return {
     snapshots,
     membership,
-    requests: bingers.requests.length - before,
+    requests: sentBy() - before,
     seconds: (Date.now() - started) / 1000,
   };
 }

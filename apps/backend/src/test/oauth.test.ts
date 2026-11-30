@@ -708,10 +708,12 @@ describe("Bingers OAuth", () => {
     expect(await res.json()).toEqual({
       client_id: CLIENT_ID,
       client_name: "Stremlist",
-      client_uri: "https://stremlist.test",
       logo_uri: "https://stremlist.test/icon.png",
       tos_uri: "https://stremlist.test/terms",
-      redirect_uris: ["https://api.stremlist.test/oauth/bingers/callback"],
+      redirect_uris: [
+        "https://api.stremlist.test/oauth/bingers/callback",
+        "http://localhost:7001/oauth/bingers/callback",
+      ],
       grant_types: ["authorization_code", "refresh_token"],
       response_types: ["code"],
       token_endpoint_auth_method: "none",

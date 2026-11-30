@@ -526,7 +526,9 @@ test(
       ),
     ).toBeVisible();
     await expect(
-      screen.getByText("Connect Trakt, Simkl or MDBList to use Actions."),
+      screen.getByText(
+        "Connect Trakt, Simkl, MDBList or Bingers to use Actions.",
+      ),
     ).toBeVisible();
     await saveButton(screen).tap();
     await expect(screen.getByText(SAVED_REINSTALL)).toBeVisible();

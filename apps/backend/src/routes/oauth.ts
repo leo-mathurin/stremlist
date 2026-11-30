@@ -7,6 +7,7 @@ import { redirectUri } from "../services/oauth";
 const oauth = new Hono();
 
 const BINGERS_CLIENT_PATH = "/oauth/bingers/client.json";
+const LOCAL_BACKEND = "http://localhost:7001";
 
 oauth.get(BINGERS_CLIENT_PATH, (c) => {
   const clientId = getProvider("bingers").oauth?.clientId();
@@ -19,10 +20,12 @@ oauth.get(BINGERS_CLIENT_PATH, (c) => {
   return c.json({
     client_id: clientId,
     client_name: "Stremlist",
-    client_uri: site,
     logo_uri: `${site}/icon.png`,
     tos_uri: `${site}/terms`,
-    redirect_uris: [redirectUri("bingers", origin)],
+    redirect_uris: [
+      redirectUri("bingers", origin),
+      redirectUri("bingers", LOCAL_BACKEND),
+    ],
     grant_types: ["authorization_code", "refresh_token"],
     response_types: ["code"],
     token_endpoint_auth_method: "none",

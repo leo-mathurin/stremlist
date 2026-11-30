@@ -232,9 +232,7 @@ Register `${BACKEND_PUBLIC_URL}/oauth/{trakt|simkl|mdblist}/callback` in each Pr
 
 ### Bingers client metadata document
 
-Bingers has no developer settings. Its OAuth client ID is the HTTPS URL of a JSON document that the app hosts, and Bingers reads it each time a user connects. The backend serves this document at `/oauth/bingers/client.json` when `BINGERS_CLIENT_ID` is that URL on the same backend, with the backend's own callback as its only redirect URI. Production uses `https://api.stremlist.com/oauth/bingers/client.json`.
-
-Bingers must reach the document over the internet, so a local backend cannot connect Bingers. To test a Bingers Connection before a merge, set `BINGERS_CLIENT_ID` for the branch's Preview environment in Vercel to `https://<branch alias>/oauth/bingers/client.json`, as the branch's backend alias names it. Previews use the production database.
+Bingers has no developer settings. Its OAuth client ID is the HTTPS URL of a JSON document that the app hosts, and Bingers reads it each time a user connects. The backend serves this document at `/oauth/bingers/client.json` when `BINGERS_CLIENT_ID` is that URL on the same backend. Production uses `https://api.stremlist.com/oauth/bingers/client.json`, which `apps/backend/.env.enc` also sets. Its redirect URIs are the backend's own callback and `http://localhost:7001/oauth/bingers/callback`, so a local backend without Portless (`PORTLESS=0`) can connect Bingers too. Bingers refuses a `client_uri` on another origin than the client ID, so the document has none.
 
 The Bingers API answers only accounts with a Legend or Icon plan (bought in the Bingers app). Other accounts can connect, and their Lists show "This list needs a paid Bingers plan".
 
