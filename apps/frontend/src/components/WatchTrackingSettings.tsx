@@ -38,7 +38,10 @@ function episodeLabel(title: { season?: number; episode?: number }) {
 
 function notFoundText({ lastErrorTitle }: WatchDestinationStatus) {
   const title = lastErrorTitle
-    ? [lastErrorTitle.name, episodeLabel(lastErrorTitle)]
+    ? [
+        lastErrorTitle.name ?? lastErrorTitle.imdbId,
+        episodeLabel(lastErrorTitle),
+      ]
         .filter(Boolean)
         .join(" ")
     : "";

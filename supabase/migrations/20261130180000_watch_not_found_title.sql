@@ -34,10 +34,16 @@ BEGIN
     SELECT DISTINCT ON (w.account_id, w.provider) w.account_id, w.provider,
       CASE WHEN i.next_due_at IS NULL AND i.error IS DISTINCT FROM 'not_found'
         THEN 'gave_up' ELSE i.error END AS error,
+      -- Several episodes of one title fail together in one request, so the
+      -- Provider's answer does not say which episode it did not find.
       jsonb_strip_nulls(jsonb_build_object(
-        'imdbId', w.imdb_id, 'type', w.item_type,
-        'season', nullif(w.season, 0), 'episode', nullif(w.episode, 0)
-      )) AS title
+        'imdbId', w.imdb_id, 'type', w.item_type
+      ) || CASE WHEN count(*) OVER (
+          PARTITION BY w.account_id, w.provider, w.imdb_id
+        ) = 1
+        THEN jsonb_build_object(
+          'season', nullif(w.season, 0), 'episode', nullif(w.episode, 0))
+        ELSE '{}'::jsonb END) AS title
     FROM jsonb_to_recordset(p_rows) AS i(
       id bigint, done boolean, next_due_at timestamptz, error text
     )

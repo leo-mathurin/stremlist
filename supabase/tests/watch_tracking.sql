@@ -167,6 +167,34 @@ BEGIN
     WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl'),
     'a failure keeps the title it failed on';
 
+  -- Not found: the write goes, and the Destination keeps its title. Two
+  -- episodes refused in one request do not name an episode.
+  INSERT INTO public.watch_writes (account_id, provider, imdb_id, item_type, season, episode, watched_at)
+  VALUES ('sl_watchtrackingother00000', 'mdblist', 'tt0000020', 'series', 1, 1, now()),
+    ('sl_watchtrackingother00000', 'mdblist', 'tt0000020', 'series', 1, 2, now()),
+    ('sl_watchtrackingother00000', 'mdblist', 'tt0000021', 'series', 2, 3, now());
+  ASSERT (SELECT count(*) FROM public.claim_watch_writes('mdblist', false, 10, 60, other_lease)) = 3;
+  PERFORM public.finish_watch_writes(other_lease, (
+    SELECT jsonb_agg(jsonb_build_object('id', id, 'done', false,
+      'next_due_at', NULL, 'error', 'not_found'))
+    FROM public.watch_writes WHERE provider = 'mdblist' AND imdb_id = 'tt0000020'));
+  ASSERT NOT EXISTS (SELECT 1 FROM public.watch_writes
+    WHERE provider = 'mdblist' AND imdb_id = 'tt0000020');
+  ASSERT (SELECT last_error = 'not_found'
+      AND last_error_title = '{"imdbId": "tt0000020", "type": "series"}'
+    FROM public.watch_destinations
+    WHERE account_id = 'sl_watchtrackingother00000' AND provider = 'mdblist'),
+    'a batch of episodes keeps only the series';
+  PERFORM public.finish_watch_writes(other_lease, (
+    SELECT jsonb_agg(jsonb_build_object('id', id, 'done', false,
+      'next_due_at', NULL, 'error', 'not_found'))
+    FROM public.watch_writes WHERE provider = 'mdblist' AND imdb_id = 'tt0000021'));
+  ASSERT (SELECT last_error_title
+    = '{"imdbId": "tt0000021", "type": "series", "season": 2, "episode": 3}'
+    FROM public.watch_destinations
+    WHERE account_id = 'sl_watchtrackingother00000' AND provider = 'mdblist'),
+    'one refused episode keeps its number';
+
   -- The Simkl backlog counts only due writes.
   ASSERT (SELECT public.watch_simkl_backlog()) >= 0;
 
