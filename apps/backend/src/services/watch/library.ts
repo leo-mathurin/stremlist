@@ -61,6 +61,34 @@ async function seriesVideos(imdbId: string, fresh = false) {
   return videos;
 }
 
+const titleNames = new LruCache<string, string>({
+  maxEntries: 2000,
+  ttlMs: 24 * 3600_000,
+});
+const cinemetaNameSchema = z.object({
+  meta: z.object({ name: z.string().min(1) }),
+});
+
+/** The name of a title on Cinemeta, or undefined when it cannot be read. */
+export async function titleName(imdbId: string, type: "movie" | "series") {
+  const key = `${type}:${imdbId}`;
+  const cached = titleNames.get(key);
+  if (cached) return cached;
+  try {
+    const response = await providerFetch(
+      `${CINEMETA}/meta/${type}/${encodeURIComponent(imdbId)}.json`,
+      { limiter: cinemetaLimiter, timeoutMs: 3000, retryOn429: false },
+    );
+    if (!response.ok) return undefined;
+    const body = cinemetaNameSchema.safeParse(await response.json());
+    if (!body.success) return undefined;
+    titleNames.set(key, body.data.meta.name);
+    return body.data.meta.name;
+  } catch {
+    return undefined;
+  }
+}
+
 /** Cinemeta has no episode list for the series: nothing can be compared. */
 export const UNLISTED = "unlisted";
 

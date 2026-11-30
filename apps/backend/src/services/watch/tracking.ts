@@ -15,6 +15,7 @@ import { supabase } from "../../lib/supabase";
 import { isProviderEnabled } from "../../providers/registry";
 import { listConnections } from "../connections";
 import { readStremioTrakt } from "./pace";
+import { titleName } from "./library";
 import { deleteState } from "./state";
 import { takeBaseline } from "./sweep";
 import { forgetWatchContext } from "./trigger";
@@ -92,13 +93,27 @@ export async function getWatchTracking(accountId: string) {
     (destinations.data ?? []).map((row) => [row.provider, row]),
   );
   const connected = new Set(connections.map(({ provider }) => provider));
+  const shown = WATCH_PROVIDERS.filter(
+    (provider) => connected.has(provider) && isProviderEnabled(provider),
+  );
+  const errorTitles = new Map(
+    await Promise.all(
+      shown.map(async (provider) => {
+        const row = rows.get(provider);
+        const title = lastTitleSchema.parse(row?.last_error_title ?? null);
+        if (!title || row?.last_error !== "not_found") {
+          return [provider, title] as const;
+        }
+        const name = await titleName(title.imdbId, title.type);
+        return [provider, name ? { ...title, name } : title] as const;
+      }),
+    ),
+  );
   return {
     consented: tracking.data?.consented_at != null,
     stremioLinked: link.data !== null,
     stremioTrakt,
-    destinations: WATCH_PROVIDERS.filter(
-      (provider) => connected.has(provider) && isProviderEnabled(provider),
-    ).map((provider) => {
+    destinations: shown.map((provider) => {
       const row = rows.get(provider);
       return {
         provider,
@@ -110,6 +125,7 @@ export async function getWatchTracking(accountId: string) {
         lastSuccessAt: row?.last_success_at ?? null,
         lastError: lastErrorSchema.parse(row?.last_error ?? null),
         lastErrorAt: row?.last_error_at ?? null,
+        lastErrorTitle: errorTitles.get(provider) ?? null,
         pending: (pending.data ?? []).filter((w) => w.provider === provider)
           .length,
       };

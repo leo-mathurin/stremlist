@@ -30,6 +30,21 @@ function pad(value: number) {
   return String(value).padStart(2, "0");
 }
 
+function episodeLabel(title: { season?: number; episode?: number }) {
+  return title.season !== undefined && title.episode !== undefined
+    ? `S${pad(title.season)}E${pad(title.episode)}`
+    : "";
+}
+
+function notFoundText({ lastErrorTitle }: WatchDestinationStatus) {
+  const title = lastErrorTitle
+    ? [lastErrorTitle.name, episodeLabel(lastErrorTitle)]
+        .filter(Boolean)
+        .join(" ")
+    : "";
+  return `${title || "The last title"} was not found, so it was skipped. Other titles are still sent.`;
+}
+
 type LineIcon = "busy" | "pause" | "alert" | "wait";
 
 interface StatusLine {
@@ -78,7 +93,7 @@ function statusLine(
       return {
         key: "not-found",
         icon: "alert",
-        text: "The last title was not found.",
+        text: notFoundText(destination),
       };
     case null:
       break;
@@ -94,10 +109,7 @@ function statusLine(
     } satisfies StatusLine;
   }
   if (destination.lastSuccessAt && lastTitle) {
-    const episode =
-      lastTitle.season !== undefined && lastTitle.episode !== undefined
-        ? `S${pad(lastTitle.season)}E${pad(lastTitle.episode)}, `
-        : "";
+    const episode = episodeLabel(lastTitle) && `${episodeLabel(lastTitle)}, `;
     return {
       key: "last",
       text: (

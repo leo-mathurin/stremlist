@@ -105,14 +105,16 @@ BEGIN
   ASSERT (SELECT count(*) FROM public.claim_watch_writes('simkl', false, 1, 60, lease)) = 1;
   SELECT * INTO r FROM public.watch_writes WHERE provider = 'trakt';
   -- A success clears the Destination's error and shows the title.
-  UPDATE public.watch_destinations SET last_error = 'not_found'
+  UPDATE public.watch_destinations
+  SET last_error = 'not_found', last_error_title = '{"imdbId": "tt0000099", "type": "movie"}'
   WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'trakt';
   PERFORM public.finish_watch_writes(lease, jsonb_build_array(
     jsonb_build_object('id', r.id, 'done', true)));
   ASSERT NOT EXISTS (SELECT 1 FROM public.watch_writes WHERE id = r.id);
   SELECT * INTO r FROM public.watch_destinations
   WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'trakt';
-  ASSERT r.last_error IS NULL AND r.last_success_at IS NOT NULL, r::text;
+  ASSERT r.last_error IS NULL AND r.last_error_title IS NULL
+    AND r.last_success_at IS NOT NULL, r::text;
   ASSERT r.last_title = '{"imdbId": "tt0000001", "type": "movie"}', r::text;
 
   -- A retry keeps the write, counts the attempt and remembers an uncertain one.
@@ -153,12 +155,17 @@ BEGIN
   UPDATE public.watch_writes SET due_at = now() - interval '1 second' WHERE id = r.id;
   PERFORM public.claim_watch_writes('simkl', false, 10, 60, lease);
 
-  -- Given up: the write goes, the Destination shows it.
+  -- Given up: the write goes, the Destination shows it and its title.
+  SELECT * INTO r FROM public.watch_writes WHERE id = r.id;
   PERFORM public.finish_watch_writes(lease, jsonb_build_array(jsonb_build_object(
     'id', r.id, 'done', false, 'next_due_at', NULL, 'error', 'provider_error')));
   ASSERT NOT EXISTS (SELECT 1 FROM public.watch_writes WHERE id = r.id);
-  ASSERT (SELECT last_error FROM public.watch_destinations
-    WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl') = 'gave_up';
+  ASSERT (SELECT last_error = 'gave_up' AND last_error_title = jsonb_strip_nulls(
+      jsonb_build_object('imdbId', r.imdb_id, 'type', r.item_type,
+        'season', nullif(r.season, 0), 'episode', nullif(r.episode, 0)))
+    FROM public.watch_destinations
+    WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl'),
+    'a failure keeps the title it failed on';
 
   -- The Simkl backlog counts only due writes.
   ASSERT (SELECT public.watch_simkl_backlog()) >= 0;

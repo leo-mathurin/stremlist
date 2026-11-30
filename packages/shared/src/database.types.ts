@@ -707,6 +707,7 @@ export type Database = {
           enabled_at: string;
           last_error: string | null;
           last_error_at: string | null;
+          last_error_title: Json | null;
           last_kind: string;
           last_success_at: string | null;
           last_title: Json | null;
@@ -720,6 +721,7 @@ export type Database = {
           enabled_at?: string;
           last_error?: string | null;
           last_error_at?: string | null;
+          last_error_title?: Json | null;
           last_kind?: string;
           last_success_at?: string | null;
           last_title?: Json | null;
@@ -732,6 +734,7 @@ export type Database = {
           enabled_at?: string;
           last_error?: string | null;
           last_error_at?: string | null;
+          last_error_title?: Json | null;
           last_kind?: string;
           last_success_at?: string | null;
           last_title?: Json | null;
