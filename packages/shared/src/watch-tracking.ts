@@ -41,6 +41,8 @@ export interface WatchDestinationStatus {
   lastSuccessAt: string | null;
   lastError: WatchDestinationError | null;
   lastErrorAt: string | null;
+  /** The title of the last failed write, with its name when it is known. */
+  lastErrorTitle: (WatchedTitleRef & { name?: string }) | null;
   /** Titles waiting for their turn or a retry. */
   pending: number;
 }
