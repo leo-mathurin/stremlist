@@ -25,7 +25,11 @@ import {
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { bingersProvider } from "../bingers";
 import type { ConnectionAccess } from "../types";
-import { SourceUnavailableError, UnknownTitleError } from "../types";
+import {
+  ActionRefusedError,
+  SourceUnavailableError,
+  UnknownTitleError,
+} from "../types";
 
 const server = useMswServer();
 const bingers = new FakeBingers();
@@ -459,7 +463,7 @@ describe("Bingers Actions", () => {
       { imdbId: "tt15239678", type: "movie" },
     );
     expect(bingers.actions).toEqual([
-      { actions: [{ action: "follow", title: "imdb:tt15239678" }] },
+      { actions: [{ action: "follow", title: "imdb:movie:tt15239678" }] },
     ]);
   });
 
@@ -486,7 +490,12 @@ describe("Bingers Actions", () => {
         { kind: "watchlist", add: true },
         { imdbId: STOPPED.imdb ?? "", type: "series" },
       ),
-    ).rejects.toThrow("Bingers keeps tt99000002 as stopped");
+    ).rejects.toThrow(
+      new ActionRefusedError(
+        "bingers",
+        "Bingers did not add it to your watchlist, because you stopped this show.",
+      ),
+    );
     expect(bingers.actions).toEqual([]);
   });
 
@@ -506,7 +515,7 @@ describe("Bingers Actions", () => {
       { imdbId: THE_WIRE.imdb ?? "", type: "series" },
     );
     expect(bingers.actions).toEqual([
-      { actions: [{ action: "unfollow", title: "imdb:tt0306414" }] },
+      { actions: [{ action: "unfollow", title: "imdb:show:tt0306414" }] },
     ]);
   });
 
@@ -529,12 +538,15 @@ describe("Bingers Actions", () => {
     );
     expect(bingers.scrobbles[0]).toEqual({
       items: [
-        { title: "imdb:tt15239678", watched_at: "2026-11-29T20:00:00.000Z" },
+        {
+          title: "imdb:movie:tt15239678",
+          watched_at: "2026-11-29T20:00:00.000Z",
+        },
       ],
     });
     expect(bingers.scrobbles).toHaveLength(3);
     expect(JSON.stringify(bingers.scrobbles[1])).toContain(
-      JSON.stringify({ title: "imdb:tt11280740", season: 1, episode: 1 }),
+      JSON.stringify({ title: "imdb:show:tt11280740", season: 1, episode: 1 }),
     );
   });
 
@@ -554,7 +566,7 @@ describe("Bingers Actions", () => {
         actions: [
           {
             action: "unwatch",
-            title: "imdb:tt11280740",
+            title: "imdb:show:tt11280740",
             season: 2,
             episode: 3,
           },

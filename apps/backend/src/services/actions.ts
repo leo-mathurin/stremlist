@@ -14,6 +14,7 @@ import {
   supportsAction,
 } from "../providers/registry";
 import type { ActionIntent, ActionTarget } from "../providers/types";
+import { ActionRefusedError } from "../providers/types";
 import type { Account } from "./accounts";
 import { getAccountLists } from "./accounts";
 import {
@@ -314,6 +315,8 @@ export interface ActionOutcome {
   provider: ProviderId;
   ok: boolean;
   error?: string;
+  /** Why the Provider refused the Action, for the user. */
+  message?: string;
 }
 
 /**
@@ -404,6 +407,14 @@ export async function performAction(
       try {
         await performOnConnection(connection, intent, target, lists);
       } catch (error) {
+        if (error instanceof ActionRefusedError) {
+          return {
+            provider,
+            ok: false,
+            error: "refused",
+            message: error.message,
+          };
+        }
         console.error(
           `Action ${intent.kind} on ${provider} failed for ${account.id}:`,
           error instanceof Error ? error.message : error,

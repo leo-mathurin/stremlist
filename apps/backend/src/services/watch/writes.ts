@@ -11,6 +11,7 @@ import { traktPlays } from "../../providers/trakt/actions";
 import {
   ConnectionExpiredError,
   UnknownTitleError,
+  ActionRefusedError,
 } from "../../providers/types";
 import { getAccountLists } from "../accounts";
 import { performOnConnection, SimklWriteBusyError } from "../actions";
@@ -156,7 +157,8 @@ function isUncertain(error: unknown) {
   if (error instanceof HttpError) return error.status >= 500;
   return !(
     error instanceof ConnectionExpiredError ||
-    error instanceof UnknownTitleError
+    error instanceof UnknownTitleError ||
+    error instanceof ActionRefusedError
   );
 }
 

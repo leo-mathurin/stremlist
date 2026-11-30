@@ -26,6 +26,7 @@ import type {
   SourceValidation,
 } from "./types";
 import {
+  ActionRefusedError,
   SourceUnavailableError,
   targetEpisodes,
   UnknownTitleError,
@@ -691,7 +692,7 @@ function checkResults(data: unknown, target: ActionTarget) {
 }
 
 function titleRef(target: ActionTarget) {
-  return `imdb:${target.imdbId}`;
+  return `imdb:${target.type === "movie" ? "movie" : "show"}:${target.imdbId}`;
 }
 
 async function statusOf(connection: ConnectionAccess, target: ActionTarget) {
@@ -715,6 +716,13 @@ function chunks<T>(items: T[], size = 100) {
   return out;
 }
 
+const REFUSALS = new Map([
+  ["watched", "you watched this movie"],
+  ["stopped", "you stopped this show"],
+  ["watch_later", "this show is in your Watch Later list"],
+  ["completed", "you finished this show"],
+]);
+
 async function performWatchlist(
   connection: ConnectionAccess,
   intent: Extract<ActionIntent, { kind: "watchlist" }>,
@@ -727,7 +735,10 @@ async function performWatchlist(
       : status === "not_started";
   if (intent.add) {
     if (status && !waiting && !intent.preserveExistingStatus) {
-      throw new Error(`Bingers keeps ${target.imdbId} as ${status}`);
+      throw new ActionRefusedError(
+        "bingers",
+        `Bingers did not add it to your watchlist, because ${REFUSALS.get(status) ?? "you started this show"}.`,
+      );
     }
     if (status) return;
   } else {
@@ -880,7 +891,8 @@ export const bingersProvider: ProviderAdapter = {
     ...client,
     scopes: ["library:read", "library:write", "offline_access", "profile"],
     extraParams: { resource: BINGERS_RESOURCE },
-    revoke: (token) => revokeToken(`${AUTH}/revoke`, token, client),
+    revoke: (accessToken, refreshToken) =>
+      revokeToken(`${AUTH}/revoke`, refreshToken ?? accessToken, client),
     fetchUsername,
   },
 };

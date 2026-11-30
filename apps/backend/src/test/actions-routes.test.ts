@@ -20,6 +20,7 @@ import { db, resetRpc } from "./helpers/mock-supabase.js";
 import { readJson, streamsBody } from "./helpers/json.js";
 import { useMswServer } from "./helpers/msw.test-utils.js";
 import { r2Objects, resetR2 } from "./helpers/r2.test-utils.js";
+import { FakeBingers, useBingersApp } from "./helpers/bingers.test-utils.js";
 import { FakeSimkl } from "./helpers/simkl.test-utils.js";
 import { FakeTrakt, useTraktApp } from "./helpers/trakt.test-utils.js";
 
@@ -31,6 +32,7 @@ useBackgroundTasks();
 const imdb = new FakeImdb();
 const trakt = new FakeTrakt();
 const simkl = new FakeSimkl();
+const bingers = new FakeBingers();
 
 const SYNCED = { not_found: { movies: [], shows: [] } };
 
@@ -114,6 +116,8 @@ beforeEach(() => {
   imdb.reset();
   trakt.reset();
   simkl.reset();
+  bingers.reset();
+  useBingersApp();
   imdb.titles.set(MOVIE, movie(MOVIE, { name: "The Title" }));
   imdb.titles.set(SERIES, movie(SERIES, { type: "series", name: "The Title" }));
   for (const path of [
@@ -131,6 +135,7 @@ beforeEach(() => {
     trakt.handler,
     cinemetaWithoutTitles,
     ...simkl.handlers,
+    bingers.handler,
   );
   vi.spyOn(console, "error");
 });
@@ -317,6 +322,31 @@ describe("Action pages", () => {
     const html = await res.text();
     expect(html).toContain("Something went wrong");
     expect(html).toContain("It did not work on Trakt.");
+  });
+
+  it("says why a Provider refused the Action", async () => {
+    bingers.follow(
+      {
+        id: "00000000-0000-4000-8000-000000000001",
+        kind: "show",
+        title: "The Title",
+        year: 2008,
+        imdb: SERIES,
+      },
+      { status: "stopped", followed_at: "2026-01-01T00:00:00.000Z" },
+    );
+    const account = seedActionAccount({ providers: ["bingers"] });
+
+    const res = await app.request(
+      `/${account.id}/actions/watchlist/add/series/${SERIES}`,
+    );
+
+    const html = await res.text();
+    expect(html).toContain(
+      "Bingers did not add it to your watchlist, because you stopped this show.",
+    );
+    expect(html).not.toContain("Try again later");
+    expect(bingers.actions).toEqual([]);
   });
 
   it("says what to do when no connected account can do the Action", async () => {

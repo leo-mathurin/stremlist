@@ -23,6 +23,7 @@ import {
 } from "../../test/helpers/mock-supabase";
 import { oneSecondLater } from "../../test/helpers/clock.test-utils";
 import { connectionRpcs } from "../../test/helpers/supabase/connection-rpcs";
+import { useBingersApp } from "../../test/helpers/bingers.test-utils";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { decryptSecret, encryptSecret } from "../../lib/crypto";
 import { SIMKL_API } from "../../providers/simkl/api";
@@ -253,6 +254,37 @@ describe("listConnections and deleteConnection", () => {
       [list.id, "users/leo/watchlist"],
       [otherList.id, "me/watchlist"],
     ]);
+  });
+
+  it("revokes the Bingers refresh token, as Bingers cannot revoke its JWT access tokens", async () => {
+    useBingersApp();
+    const revoked: string[] = [];
+    server.use(
+      http.post(
+        "https://api.bingers.app/auth/oauth2/revoke",
+        async ({ request }) => {
+          const token = new URLSearchParams(await request.text()).get("token");
+          revoked.push(token ?? "");
+          return token === "bingers-refresh"
+            ? new HttpResponse(null, { status: 200 })
+            : HttpResponse.json(
+                { error: "unsupported_token_type" },
+                { status: 400 },
+              );
+        },
+      ),
+    );
+    seedConnection(accountId, "bingers", {
+      accessToken: "bingers-jwt",
+      refreshToken: "bingers-refresh",
+    });
+    vi.spyOn(console, "error");
+
+    await deleteConnection(accountId, "bingers", []);
+
+    expect(revoked).toEqual(["bingers-refresh"]);
+    expect(console.error).not.toHaveBeenCalled();
+    expect(db.getTable("connections")).toEqual([]);
   });
 
   it("deletes the Connection of a turned-off Provider without calling it", async () => {

@@ -79,7 +79,9 @@ function summary(title: FakeTitle) {
  * catalog, the library of one user, custom lists, favorites and charts. It
  * keeps every request, applies follow, unfollow, watch and unwatch, and can
  * enforce the per-user rate limit (60 a minute, 1,000 an hour) with 429
- * answers. `fail` makes one path answer an error.
+ * answers. `fail` makes one path answer an error. Bingers refuses a whole
+ * request when an untyped IMDb ref matches both a show and a movie; the fake
+ * refuses every untyped IMDb ref.
  */
 export class FakeBingers {
   readonly titles = new Map<string, FakeTitle>();
@@ -165,8 +167,26 @@ export class FakeBingers {
   }
 
   private byImdb(ref: string) {
-    const imdb = ref.replace(/^imdb:/, "");
-    return [...this.titles.values()].find((title) => title.imdb === imdb);
+    const match = /^imdb:(?:(movie|show):)?(tt\d+)$/.exec(ref);
+    if (!match) return undefined;
+    const [, kind, imdb] = match;
+    return [...this.titles.values()].find(
+      (title) => title.imdb === imdb && (!kind || title.kind === kind),
+    );
+  }
+
+  private untyped(refs: string[]) {
+    const ref = refs.find((candidate) => candidate.startsWith("imdb:tt"));
+    if (!ref) return null;
+    return HttpResponse.json(
+      {
+        error: {
+          code: "bad_request",
+          message: `'${ref}' matches both a show and a movie`,
+        },
+      },
+      { status: 400 },
+    );
   }
 
   private limited(token: string) {
@@ -317,6 +337,8 @@ export class FakeBingers {
       }
       if (path === "/library/check") {
         const refs = (query.get("titles") ?? "").split(",");
+        const refused = this.untyped(refs);
+        if (refused) return refused;
         return HttpResponse.json({
           items: refs.map((ref) => {
             const title = this.byImdb(ref);
@@ -329,6 +351,8 @@ export class FakeBingers {
     }
     if (request.method === "POST" && path === "/scrobble") {
       const { items } = scrobbleBody.parse(body);
+      const refused = this.untyped(items.map((item) => item.title));
+      if (refused) return refused;
       this.scrobbles.push(body);
       return HttpResponse.json({
         results: items.map((item, index) => ({
@@ -340,6 +364,8 @@ export class FakeBingers {
     }
     if (request.method === "POST" && path === "/library/actions") {
       const { actions } = actionsBody.parse(body);
+      const refused = this.untyped(actions.map((action) => action.title));
+      if (refused) return refused;
       this.actions.push(body);
       return HttpResponse.json({
         results: actions.map((action, index) => {

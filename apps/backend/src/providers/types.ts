@@ -164,6 +164,20 @@ export class UnknownTitleError extends Error {
   }
 }
 
+/**
+ * The Provider cannot apply the Action to the Title as it is now, and a new
+ * try gives the same result. The message tells the user why.
+ */
+export class ActionRefusedError extends Error {
+  readonly provider: ProviderId;
+
+  constructor(provider: ProviderId, message: string) {
+    super(message);
+    this.name = "ActionRefusedError";
+    this.provider = provider;
+  }
+}
+
 export class ConnectionExpiredError extends Error {
   readonly provider: ProviderId;
 
@@ -298,8 +312,11 @@ export interface OAuthConfig {
    * token request, such as Bingers' `resource` (RFC 8707).
    */
   extraParams?: Record<string, string>;
-  /** Revoke a token when the user disconnects (best effort). */
-  revoke?(accessToken: string): Promise<void>;
+  /**
+   * Revoke the Connection's grant when the user disconnects (best effort).
+   * Each Provider chooses the token to send.
+   */
+  revoke?(accessToken: string, refreshToken?: string | null): Promise<void>;
   /** The Provider username to show on the configure page. */
   fetchUsername?(accessToken: string): Promise<string | null>;
 }
