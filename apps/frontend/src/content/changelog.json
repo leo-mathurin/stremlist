@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.21.0",
+    "date": "November 30, 2026",
+    "changes": [
+      {
+        "type": "enhancement",
+        "label": "Feature",
+        "text": "Connect Bingers to show your watchlist, shows in progress, history, lists and charts in Stremio, and mark titles watched there."
+      }
+    ]
+  },
+  {
     "version": "v2.20.0",
     "date": "November 27, 2026",
     "changes": [
