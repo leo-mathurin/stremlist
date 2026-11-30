@@ -171,13 +171,19 @@ canary reads: an empty watchlist fails its canary.
 Production uses this setup since 2026-11-17 (v2.8.0):
 
 - **Heartbeats:** IMDb, Letterboxd, JustWatch and SensCritique each have
-  their own heartbeat. Trakt, Simkl and MDBList share one heartbeat,
-  "Stremlist Trakt, Simkl, MDBList probe", because the free Better Stack
-  plan has 10 monitors and heartbeats in total.
+  their own heartbeat. Trakt, Simkl, MDBList and Bingers share one
+  heartbeat, "Stremlist Trakt, Simkl, MDBList, Bingers probe", because the
+  free Better Stack plan has 10 monitors and heartbeats in total. Bingers
+  joined it on 2026-11-30 (`BETTERSTACK_HEARTBEAT_URL_BINGERS` has the same
+  URL as the other three).
 - **Monitor Account:** `MONITOR_ACCOUNT_ID` names an Account that is
-  connected to the owner's Trakt, Simkl and MDBList accounts. It has no
-  Lists, no Stremio connection and no Actions, so it never writes to a
-  Provider. Do not delete it, and do not disconnect its Connections.
+  connected to the owner's Trakt, Simkl, MDBList and Bingers accounts. It
+  has no Lists, no Stremio connection and no Actions, so it never writes to
+  a Provider. Do not delete it, and do not disconnect its Connections.
+- **Bingers account:** the Bingers canaries read `me/library` and
+  `me/watchlist` with a minimum of 1, so keep at least one Title on the
+  owner's Bingers watchlist. The account needs the Legend or Icon plan: when
+  the plan ends, every Bingers canary fails.
 - **Empty Source lists:** some lists of the owner's accounts are empty. In
   `MONITOR_CANARY_REFS`, their types have a minimum of 0, so their canaries
   alert only when the read fails. When such a list gets Titles, set its
