@@ -468,8 +468,25 @@ describe("Bingers Actions", () => {
     await actions.perform(
       connection(),
       { kind: "watchlist", add: true },
-      { imdbId: SEVERANCE.imdb ?? "", type: "series" },
+      { imdbId: THE_WIRE.imdb ?? "", type: "series" },
     );
+    await actions.perform(
+      connection(),
+      { kind: "watchlist", add: true, preserveExistingStatus: true },
+      { imdbId: STOPPED.imdb ?? "", type: "series" },
+    );
+    expect(bingers.actions).toEqual([]);
+  });
+
+  it("refuses to move a started Title back to the watchlist", async () => {
+    seedLibrary();
+    await expect(
+      actions.perform(
+        connection(),
+        { kind: "watchlist", add: true },
+        { imdbId: STOPPED.imdb ?? "", type: "series" },
+      ),
+    ).rejects.toThrow("Bingers keeps tt99000002 as stopped");
     expect(bingers.actions).toEqual([]);
   });
 

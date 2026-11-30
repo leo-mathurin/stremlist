@@ -374,8 +374,13 @@ function readLibrary(connection: ConnectionAccess) {
   const cached = libraryReads.get(key);
   if (cached) return cached;
   const read = readLibraryPages(connection);
-  libraryReads.set(key, read);
-  read.catch(() => libraryReads.delete(key));
+  libraryReads.set(key, read, { ttlMs: Number.POSITIVE_INFINITY });
+  read.then(
+    () => {
+      if (libraryReads.get(key) === read) libraryReads.set(key, read);
+    },
+    () => libraryReads.delete(key),
+  );
   return read;
 }
 
@@ -710,18 +715,21 @@ function chunks<T>(items: T[], size = 100) {
 
 async function performWatchlist(
   connection: ConnectionAccess,
-  add: boolean,
+  intent: Extract<ActionIntent, { kind: "watchlist" }>,
   target: ActionTarget,
 ) {
   const status = await statusOf(connection, target);
-  if (add) {
+  const waiting =
+    target.type === "movie"
+      ? status === "to_watch" || status === "upcoming"
+      : status === "not_started";
+  if (intent.add) {
+    if (status && !waiting && !intent.preserveExistingStatus) {
+      throw new Error(`Bingers keeps ${target.imdbId} as ${status}`);
+    }
     if (status) return;
   } else {
     // WARNING: unfollow also deletes the Title's watch history on Bingers.
-    const waiting =
-      target.type === "movie"
-        ? status === "to_watch" || status === "upcoming"
-        : status === "not_started";
     if (!waiting) return;
   }
   checkResults(
@@ -729,7 +737,10 @@ async function performWatchlist(
       method: "POST",
       body: {
         actions: [
-          { action: add ? "follow" : "unfollow", title: titleRef(target) },
+          {
+            action: intent.add ? "follow" : "unfollow",
+            title: titleRef(target),
+          },
         ],
       },
     }),
@@ -783,7 +794,7 @@ async function perform(
 ) {
   try {
     if (intent.kind === "watchlist") {
-      await performWatchlist(connection, intent.add, target);
+      await performWatchlist(connection, intent, target);
     } else if (intent.kind === "watched") {
       await performWatched(connection, intent, target);
     } else {
@@ -853,6 +864,7 @@ export const bingersProvider: ProviderAdapter = {
             "me/completed",
             "me/watched",
             "me/history",
+            "me/library",
           ];
         case "rating":
           return [];
