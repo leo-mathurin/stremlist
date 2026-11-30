@@ -650,8 +650,10 @@ describe("Bingers Actions", () => {
   });
 
   it("marks stale the Source lists that each Action changes", () => {
-    expect(actions.affectedSources({ kind: "watchlist", add: true })).toEqual([
+    expect(actions.affectedSources({ kind: "watchlist", add: false })).toEqual([
       "me/watchlist",
+      "me/watch-next",
+      "me/watching",
       "me/upcoming",
       "me/library",
     ]);

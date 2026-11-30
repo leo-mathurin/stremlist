@@ -905,7 +905,13 @@ export const bingersProvider: ProviderAdapter = {
     affectedSources(intent) {
       switch (intent.kind) {
         case "watchlist":
-          return ["me/watchlist", "me/upcoming", "me/library"];
+          return [
+            "me/watchlist",
+            "me/watch-next",
+            "me/watching",
+            "me/upcoming",
+            "me/library",
+          ];
         case "watched":
           return [
             "me/watchlist",
