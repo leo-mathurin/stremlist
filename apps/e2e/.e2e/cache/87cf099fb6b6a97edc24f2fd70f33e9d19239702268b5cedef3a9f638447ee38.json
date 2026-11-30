@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-11-09T16:48:07.776Z",
+  "createdAt": "2026-11-30T12:13:04.618Z",
   "payload": {
     "actions": [
       {
@@ -51,7 +51,7 @@
       "callIndex": 0,
       "agent": "default"
     },
-    "summary": "Upgraded the install to private URL http://127.0.0.1:4314/sl_E2eFixtureAccount00003/manifest.json, confirmed with Done, and opened the new configure page. The new page is at /configure?account=sl_E2eFixtureAccount00003.",
+    "summary": "The configure page is open for the upgraded private install (account sl_E2eFixtureAccount00003); its Addon URL is present and the new configure page is showing.",
     "startPath": "/configure?account=ur99123456",
     "endPath": "/configure?account=sl_E2eFixtureAccount00003",
     "endAnchors": [
@@ -66,7 +66,7 @@
         "text": "Keep this Addon URL secret."
       },
       {
-        "text": "Connect Trakt, Simkl or MDBList to use Actions."
+        "text": "Connect Trakt, Simkl, MDBList or Bingers to use Actions."
       },
       {
         "role": "link",
@@ -77,12 +77,10 @@
         "name": "Actions are not available on LG and Samsung TVs, because Stremio cannot open web pages there."
       },
       {
-        "text": "It is the only key to your Stremlist: anyone who has it can see and change it, so do not share it. To come back here later, open Stremlist's settings in Stremio or paste this URL on the Stremlist home page."
+        "text": "Start with Stremio"
       },
       {
-        "role": "listitem",
-        "name": "Stremio lists an addon's entries in your addon order, and new addons go last. To see Actions at the top, move Stremlist just after Cinemeta with Stremio Addon Manager .",
-        "text": "Stremio lists an addon's entries in your addon order, and new addons go last. To see Actions at the top, move Stremlist just after Cinemeta with ."
+        "text": "Then choose which accounts to update."
       }
     ],
     "goneAnchors": [
@@ -114,6 +112,6 @@
         "text": "Optional"
       }
     ],
-    "endWaitMs": 13886
+    "endWaitMs": 27473
   }
 }
