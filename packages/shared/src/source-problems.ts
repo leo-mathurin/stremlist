@@ -95,6 +95,7 @@ export function sourceProblemCopy(
             title: "This JustWatch list is not shared",
             fix: "In JustWatch, open the list and choose Share to get its link.",
           } satisfies SourceProblemCopy;
+        case "bingers":
         case "letterboxd":
         case "mdblist":
         case "senscritique":

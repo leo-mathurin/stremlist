@@ -17,6 +17,7 @@ probes every Provider that Stremlist can check:
 | Trakt        | Reads the Trending chart, or `MONITOR_TRAKT_REF`                | `TRAKT_CLIENT_ID`   |
 | Simkl        | `GET /search/id` on the Simkl API                               | `SIMKL_CLIENT_ID`   |
 | MDBList      | `GET /lists/top` on the MDBList API; any answer below 500 is up | `MDBLIST_CLIENT_ID` |
+| Bingers      | `GET /v1/me` on the Bingers API, unsigned; a 401 is up          | `BINGERS_CLIENT_ID` |
 | JustWatch    | Reads `MONITOR_JUSTWATCH_REF`                                   | The reference       |
 | SensCritique | Reads `MONITOR_SENSCRITIQUE_REF`                                | The reference       |
 | Letterboxd   | Reads the official Top 500 list, or `MONITOR_LETTERBOXD_REF`    | Nothing             |
@@ -152,6 +153,7 @@ Canaries read through these references by default:
 | `simkl:trending/{type}/genre/{slug}`                                                           | `trending/movies/genre/horror`                   |
 | `letterboxd:users/{user}/lists/{slug}`                                                         | `users/official/lists/letterboxds-top-500-films` |
 | `trakt:me/*`, `simkl:me/*`, `mdblist:me/*`, `mdblist:official/*`, `mdblist:recommended/rising` | The monitor Account's Connection                 |
+| `bingers:me/library`, `bingers:me/watchlist`, `bingers:me/charts/trending/movie`               | The monitor Account's Connection (paid plan)     |
 
 The other types with variable parts (Trakt user lists, smart lists, MDBList
 lists, Letterboxd member pages) need an entry in `MONITOR_CANARY_REFS`. Pick

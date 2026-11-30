@@ -207,7 +207,10 @@ export async function deleteConnection(
     : null;
   if (stored) {
     try {
-      await getProvider(provider).oauth?.revoke?.(stored.accessToken);
+      await getProvider(provider).oauth?.revoke?.(
+        stored.accessToken,
+        stored.refreshToken,
+      );
     } catch (error) {
       console.error(
         `Failed to revoke the ${provider} token of ${accountId}:`,

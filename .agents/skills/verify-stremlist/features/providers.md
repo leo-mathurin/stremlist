@@ -26,6 +26,6 @@ For `providers.activity`, run the local `test/watch-tracking.e2e.ts` suite with 
 
 ## Gotchas
 
-- Fixtures exercise real adapters but do not log in to real Trakt, Simkl, or MDBList consent screens. Do not claim live OAuth from this pass.
+- Fixtures exercise real adapters but do not log in to real Trakt, Simkl, MDBList, or Bingers consent screens. Do not claim live OAuth from this pass.
 - Provider Actions can mutate real accounts outside fixtures. Keep the controlled fixture transport for routine verification.
 - Letterboxd reads public watchlists and lists without a Connection. `provider-links.e2e.ts` verifies stored configuration, movie/series Catalogs, and a shared upstream read across Accounts. Private lists and Actions remain unsupported.

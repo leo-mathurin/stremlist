@@ -105,7 +105,12 @@ function OutcomePage({
   outcomes: ActionOutcome[];
 }) {
   const ok = outcomes.filter((o) => o.ok).map((o) => o.provider);
-  const failed = outcomes.filter((o) => !o.ok).map((o) => o.provider);
+  const refused = outcomes.flatMap((o) =>
+    !o.ok && o.message ? [o.message] : [],
+  );
+  const failed = outcomes
+    .filter((o) => !o.ok && !o.message)
+    .map((o) => o.provider);
   if (outcomes.length === 0) {
     return (
       <Page title="Nothing to do">
@@ -122,6 +127,9 @@ function OutcomePage({
   return (
     <Page title={title}>
       {ok.length > 0 && <h1 class="ok">✓ {done(joinProviderLabels(ok))}</h1>}
+      {refused.map((message) => (
+        <p class="err">{message}</p>
+      ))}
       {failed.length > 0 && (
         <p class="err">
           It did not work on {joinProviderLabels(failed)}. Try again later, or

@@ -118,6 +118,13 @@ const PROBES: {
         ? serviceRead("https://api.mdblist.com/lists/top")
         : undefined,
   },
+  {
+    provider: "bingers",
+    read: () =>
+      clientId("bingers")
+        ? serviceRead("https://api.bingers.app/v1/me")
+        : undefined,
+  },
 ];
 
 type ProbeResult =

@@ -688,3 +688,107 @@ describe("POST /connections/:provider/complete", () => {
     expect(db.getTable("connections")).toEqual([]);
   });
 });
+
+describe("Bingers OAuth", () => {
+  const CLIENT_ID = "https://api.stremlist.test/oauth/bingers/client.json";
+  const BINGERS_TOKEN = "https://api.bingers.app/auth/oauth2/token";
+
+  function useBingers(clientId = CLIENT_ID) {
+    vi.stubEnv("BINGERS_CLIENT_ID", clientId);
+    vi.stubEnv("BACKEND_PUBLIC_URL", "https://api.stremlist.test");
+  }
+
+  it("serves its client metadata document at its client ID", async () => {
+    useBingers();
+    vi.stubEnv("FRONTEND_URL", "https://stremlist.test");
+
+    const res = await app.request("/oauth/bingers/client.json");
+
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({
+      client_id: CLIENT_ID,
+      client_name: "Stremlist",
+      logo_uri: "https://api.stremlist.test/oauth/bingers/logo.png",
+      tos_uri: "https://stremlist.test/terms",
+      redirect_uris: [
+        "https://api.stremlist.test/oauth/bingers/callback",
+        "http://localhost:7001/oauth/bingers/callback",
+      ],
+      grant_types: ["authorization_code", "refresh_token"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+      scope: "library:read library:write offline_access profile",
+    });
+  });
+
+  it("serves the logo on the client ID's host, the only host Bingers shows a logo from", async () => {
+    useBingers();
+    vi.stubEnv("FRONTEND_URL", "https://stremlist.test");
+
+    const res = await app.request("/oauth/bingers/logo.png");
+
+    expect(res.status).toBe(302);
+    expect(res.headers.get("Location")).toBe("https://stremlist.test/icon.png");
+  });
+
+  it("serves no document for a client ID on another backend", async () => {
+    useBingers("https://api.stremlist.com/oauth/bingers/client.json");
+    expect((await app.request("/oauth/bingers/client.json")).status).toBe(404);
+    vi.stubEnv("BINGERS_CLIENT_ID", "");
+    expect((await app.request("/oauth/bingers/client.json")).status).toBe(404);
+  });
+
+  it("binds the authorization and the tokens to the REST API", async () => {
+    useBingers();
+    const { authorizeUrl } = await startAuthorization(
+      accountId,
+      "bingers",
+      "https://api.stremlist.test",
+    );
+    const url = new URL(authorizeUrl);
+    expect(`${url.origin}${url.pathname}`).toBe(
+      "https://api.bingers.app/auth/oauth2/authorize",
+    );
+    expect(Object.fromEntries(url.searchParams)).toMatchObject({
+      client_id: CLIENT_ID,
+      redirect_uri: "https://api.stremlist.test/oauth/bingers/callback",
+      scope: "library:read library:write offline_access profile",
+      resource: "https://api.bingers.app/v1",
+      code_challenge_method: "S256",
+    });
+
+    seedState(accountId, { state: "state-bingers", provider: "bingers" });
+    server.use(
+      http.post(BINGERS_TOKEN, () =>
+        HttpResponse.json({
+          access_token: "bingers-access",
+          refresh_token: "bingers-refresh",
+          expires_in: 3600,
+          scope: "library:read library:write offline_access profile",
+        }),
+      ),
+      http.get("https://api.bingers.app/v1/me", () =>
+        HttpResponse.json({ handle: "leo" }),
+      ),
+    );
+
+    const res = await complete({ state: "state-bingers" }, "bingers");
+
+    expect(await res.json()).toEqual({ ok: true, accountId, created: false });
+    const [token] = requests.filter((request) => request.url === BINGERS_TOKEN);
+    expect(Object.fromEntries(new URLSearchParams(await token.text()))).toEqual(
+      {
+        client_id: CLIENT_ID,
+        resource: "https://api.bingers.app/v1",
+        grant_type: "authorization_code",
+        code: "code-1",
+        code_verifier: "verifier-xyz",
+        redirect_uri: "https://api.stremlist.test/oauth/bingers/callback",
+      },
+    );
+    const row = db
+      .getTable("connections")
+      .find((c) => c.provider === "bingers");
+    expect(row).toMatchObject({ provider_username: "leo" });
+  });
+});

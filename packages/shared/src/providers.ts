@@ -31,6 +31,7 @@ export const PROVIDER_IDS = [
   "justwatch",
   "senscritique",
   "letterboxd",
+  "bingers",
 ] as const;
 
 export type ProviderId = (typeof PROVIDER_IDS)[number];
@@ -108,6 +109,16 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     connection: "none",
     actions: [],
     linkExample: "https://letterboxd.com/username/watchlist/",
+  },
+  bingers: {
+    label: "Bingers",
+    availability: "available",
+    /** Bingers has no public API: every read uses the user's Connection. */
+    connection: "required",
+    actions: ["watchlist", "watched"],
+    linkExample: null,
+    connectNote:
+      "Bingers opens its API only to accounts with a Legend or Icon plan.",
   },
 };
 
@@ -769,6 +780,33 @@ export function parseSourceLink(input: string) {
   return null;
 }
 
+const BINGERS_CHART_LISTS = [
+  ["trending", "Trending"],
+  ["popular", "Popular"],
+  ["anticipated", "Most Anticipated"],
+] as const;
+const BINGERS_CHART_KINDS = [
+  ["movie", "Movies", "movie"],
+  ["show", "Shows", "series"],
+] as const;
+
+/**
+ * The charts of Bingers, per list and kind (`me/charts/trending/movie`).
+ * Trending has buttons in Quick add; the others are in the chart menu.
+ */
+export const BINGERS_CHARTS = BINGERS_CHART_LISTS.flatMap(([list, name]) =>
+  BINGERS_CHART_KINDS.map(([kind, noun, titleType]) => ({
+    ref: `me/charts/${list}/${kind}`,
+    list,
+    kind,
+    label: `${name} ${noun}`,
+    defaultDisplayMode: titleType,
+    titleType,
+    url: `https://bingers.app/explore/${kind}-${list}`,
+    menu: list !== "trending",
+  })),
+);
+
 /**
  * Source lists that a Connection unlocks, per Provider. The configure page
  * offers them as one-click additions after the user connects.
@@ -977,6 +1015,98 @@ export const CONNECTION_SOURCES: Partial<
       label: "JustWatch Streaming Charts",
       defaultDisplayMode: "split",
     },
+  ],
+  /**
+   * Bingers reads the library of the connected user and splits it by the
+   * status that Bingers gives each Title. The user's custom lists
+   * (`me/lists/{id}`) depend on the account; the backend lists them. The
+   * charts read through the Connection too (`me/charts/{list}/{kind}`).
+   */
+  bingers: [
+    {
+      ref: "me/watchlist",
+      kind: "watchlist",
+      label: "Watchlist",
+      defaultDisplayMode: "split",
+    },
+    {
+      ref: "me/watch-next",
+      kind: "up_next",
+      label: "Watch Next",
+      defaultDisplayMode: "series",
+      titleType: "series",
+    },
+    {
+      ref: "me/watching",
+      kind: "status",
+      label: "Watching",
+      defaultDisplayMode: "series",
+      titleType: "series",
+    },
+    {
+      ref: "me/upcoming",
+      kind: "status",
+      label: "Upcoming",
+      defaultDisplayMode: "split",
+    },
+    {
+      ref: "me/watch-later",
+      kind: "status",
+      label: "Watch Later",
+      defaultDisplayMode: "series",
+      titleType: "series",
+    },
+    {
+      ref: "me/stopped",
+      kind: "status",
+      label: "Stopped",
+      defaultDisplayMode: "series",
+      titleType: "series",
+    },
+    {
+      ref: "me/completed",
+      kind: "status",
+      label: "Completed Shows",
+      defaultDisplayMode: "series",
+      titleType: "series",
+    },
+    {
+      ref: "me/watched",
+      kind: "history",
+      label: "Watched Movies",
+      defaultDisplayMode: "movie",
+      titleType: "movie",
+    },
+    {
+      ref: "me/history",
+      kind: "history",
+      label: "History",
+      defaultDisplayMode: "split",
+    },
+    {
+      ref: "me/favorites",
+      kind: "list",
+      label: "Favorites",
+      defaultDisplayMode: "split",
+    },
+    {
+      ref: "me/library",
+      kind: "collection",
+      label: "Library",
+      defaultDisplayMode: "split",
+    },
+    ...BINGERS_CHARTS.map(
+      ({ ref, label, defaultDisplayMode, titleType, url, menu }) =>
+        ({
+          ref,
+          kind: "chart",
+          label,
+          defaultDisplayMode,
+          titleType,
+          url,
+          ...(menu ? { menu } : {}),
+        }) satisfies ConnectionSource,
+    ),
   ],
 };
 
@@ -1387,6 +1517,7 @@ const STORED_REF_FORMS: Partial<Record<ProviderId, readonly StoredRefForm[]>> =
         describe: ([, id]) => ({ kind: "chart", detail: id, url: null }),
       },
     ],
+    bingers: [accountListForm("me/lists/{id}")],
     letterboxd: [
       {
         pattern: /^(?:share|lbxshare|lbxshort)\//,
