@@ -80,7 +80,9 @@ export async function episodeTvdbIds(
       videos.some((v) => v.season === e.season && v.episode === e.episode),
     );
   let videos = await seriesVideos(imdbId);
-  if (!listed(videos)) videos = await seriesVideos(imdbId, true);
+  if (!listed(videos)) {
+    videos = await seriesVideos(imdbId, true).catch(() => videos);
+  }
   const ids = new Map<string, number>();
   for (const v of videos) {
     if (v.tvdb !== undefined) ids.set(`${v.season}:${v.episode}`, v.tvdb);
