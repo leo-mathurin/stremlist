@@ -380,19 +380,7 @@ test(
 
     await runCron();
     expect(watchedWrites("api.mdblist.com", "/sync/watched")).toEqual([
-      {
-        shows: [
-          expect.objectContaining({
-            ids: expect.objectContaining({ imdb: SHOW }),
-            seasons: [
-              {
-                number: 1,
-                episodes: [{ number: 2, watched_at: LAST_WATCHED }],
-              },
-            ],
-          }),
-        ],
-      },
+      { episodes: [{ ids: { tvdb: 349233 }, watched_at: LAST_WATCHED }] },
     ]);
     expect((await getWatchRows(accountId)).writes).toEqual([]);
   },

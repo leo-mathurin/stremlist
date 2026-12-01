@@ -22,6 +22,7 @@ const cinemetaMetaSchema = z.object({
             season: z.unknown().optional(),
             episode: z.unknown().optional(),
             released: z.unknown().optional(),
+            tvdb_id: z.unknown().optional(),
           }),
         )
         .optional(),
@@ -40,25 +41,53 @@ async function seriesVideos(imdbId: string, fresh = false) {
   if (!response.ok) throw new Error(`Cinemeta answered ${response.status}`);
   const body = cinemetaMetaSchema.parse(await response.json());
   const videos = stremioOrder(
-    (body.meta?.videos ?? []).flatMap(({ id, season, episode, released }) =>
-      typeof id === "string" &&
-      typeof season === "number" &&
-      typeof episode === "number" &&
-      Number.isInteger(season) &&
-      Number.isInteger(episode)
-        ? [
-            {
-              id,
-              season,
-              episode,
-              released: typeof released === "string" ? released : undefined,
-            },
-          ]
-        : [],
+    (body.meta?.videos ?? []).flatMap(
+      ({ id, season, episode, released, tvdb_id: tvdb }) =>
+        typeof id === "string" &&
+        typeof season === "number" &&
+        typeof episode === "number" &&
+        Number.isInteger(season) &&
+        Number.isInteger(episode)
+          ? [
+              {
+                id,
+                season,
+                episode,
+                released: typeof released === "string" ? released : undefined,
+                tvdb:
+                  typeof tvdb === "number" && Number.isInteger(tvdb) && tvdb > 0
+                    ? tvdb
+                    : undefined,
+              },
+            ]
+          : [],
     ),
   );
   videoLists.set(imdbId, videos);
   return videos;
+}
+
+/**
+ * The TVDB ID that Cinemeta gives for each of these episodes, by
+ * "season:episode". A list cached before one of them came out is read again.
+ */
+export async function episodeTvdbIds(
+  imdbId: string,
+  episodes: { season: number; episode: number }[],
+) {
+  const listed = (videos: SeriesVideo[]) =>
+    episodes.every((e) =>
+      videos.some((v) => v.season === e.season && v.episode === e.episode),
+    );
+  const cached = await seriesVideos(imdbId);
+  const videos = listed(cached)
+    ? cached
+    : [...cached, ...(await seriesVideos(imdbId, true).catch(() => []))];
+  const ids = new Map<string, number>();
+  for (const v of videos) {
+    if (v.tvdb !== undefined) ids.set(`${v.season}:${v.episode}`, v.tvdb);
+  }
+  return ids;
 }
 
 const titleNames = new LruCache<string, string>({

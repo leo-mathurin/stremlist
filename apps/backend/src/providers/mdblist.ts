@@ -2,6 +2,7 @@ import { asImdbId } from "@stremlist/shared/constants";
 import type { DisplayMode } from "@stremlist/shared/constants";
 import type { ConnectionSource } from "@stremlist/shared/providers";
 import { z } from "zod";
+import { episodeTvdbIds } from "../services/watch/library";
 import { tmdbExternalIdsStrategy } from "../titles/tmdb";
 import {
   HttpError,
@@ -584,13 +585,30 @@ async function readUpNext(connection: ConnectionAccess) {
   };
 }
 
-function watchedPayload(intent: ActionIntent, target: ActionTarget) {
+async function watchedPayload(intent: ActionIntent, target: ActionTarget) {
   const at = watchedAtOf(intent);
   const episodes = targetEpisodes(target);
-  if (target.type === "series" && episodes.length > 0) {
-    return { shows: [episodeItem(target, episodes, at.watched_at)] };
+  if (target.type !== "series" || episodes.length === 0) {
+    return { [bucketOf(target)]: [{ ids: syncIds(target), ...at }] };
   }
-  return { [bucketOf(target)]: [{ ids: syncIds(target), ...at }] };
+  const tvdb = await episodeTvdbIds(target.imdbId, episodes).catch(
+    (error: unknown) => {
+      console.warn("MDBList: no TVDB IDs from Cinemeta", error);
+      return new Map<string, number>();
+    },
+  );
+  const idOf = (e: { season: number; episode: number }) =>
+    tvdb.get(`${e.season}:${e.episode}`);
+  const byId = episodes.flatMap((e) => {
+    const id = idOf(e);
+    return id === undefined ? [] : [{ ids: { tvdb: id }, ...at }];
+  });
+  const rest = episodes.filter((e) => idOf(e) === undefined);
+  const body: SyncBody = {};
+  // WARNING: episode IDs under a show make MDBList mark the whole show.
+  if (byId.length > 0) body.episodes = byId;
+  if (rest.length > 0) body.shows = [episodeItem(target, rest, at.watched_at)];
+  return body;
 }
 
 async function perform(
@@ -610,7 +628,7 @@ async function perform(
     mustExist = intent.add;
   } else if (intent.kind === "watched") {
     path = intent.add ? "/sync/watched" : "/sync/watched/remove";
-    body = watchedPayload(intent, target);
+    body = await watchedPayload(intent, target);
     mustExist = intent.add;
   } else if (intent.rating === null) {
     path = "/sync/ratings/remove";

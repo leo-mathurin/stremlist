@@ -74,6 +74,7 @@
     "vite-plus": "1.7.0"
   },
   "overrides": {
+    "cross-spawn": "^7.1.0",
     "vite": "catalog:"
   }
 }

@@ -79,6 +79,8 @@ interface Call {
 }
 
 let calls: Call[];
+let cinemeta: Map<string, unknown[] | number>;
+let cinemetaReads: string[];
 let handler: (url: URL) => Response;
 let method = "GET";
 let handlerErrors: unknown[] = [];
@@ -129,10 +131,28 @@ const server = useMswServer();
 
 beforeEach(() => {
   calls = [];
+  cinemeta = new Map([
+    [
+      "tt0903747",
+      [
+        { id: "tt0903747:1:1", season: 1, episode: 1, tvdb_id: 349232 },
+        { id: "tt0903747:1:2", season: 1, episode: 2, tvdb_id: 349238 },
+      ],
+    ],
+  ]);
+  cinemetaReads = [];
   handlerErrors = [];
   handler = noAnswer;
   method = "GET";
   server.use(
+    http.get("https://v3-cinemeta.strem.io/meta/series/:file", ({ params }) => {
+      const imdbId = String(params.file).replace(/\.json$/, "");
+      cinemetaReads.push(imdbId);
+      const answer = cinemeta.get(imdbId) ?? 404;
+      return typeof answer === "number"
+        ? new Response(null, { status: answer })
+        : Response.json({ meta: { id: imdbId, videos: answer } });
+    }),
     http.all(/^https:\/\/(?:[a-z]+\.)?mdblist\.com\//, async ({ request }) => {
       const url = new URL(request.url);
       const text = await request.text();
@@ -868,14 +888,7 @@ describe("mdblistProvider.actions", () => {
       episode: { season, episode: number },
     }) satisfies ActionTarget;
   const movieBody = { movies: [{ ids: { imdb: "tt0111161" } }] };
-  const episodeBody = {
-    shows: [
-      {
-        ids: { imdb: "tt0903747" },
-        seasons: [{ number: 1, episodes: [{ number: 1 }] }],
-      },
-    ],
-  };
+  const episodeBody = { episodes: [{ ids: { tvdb: 349232 } }] };
 
   it.each<[string, ActionIntent, ActionTarget, unknown, string, unknown]>([
     [
@@ -971,6 +984,150 @@ describe("mdblistProvider.actions", () => {
     await expect(
       actions.perform(connection(), { kind: "watchlist", add: true }, movie),
     ).rejects.toThrow(/does not know/);
+  });
+
+  describe("episodes", () => {
+    const at = "2026-11-27T22:40:00.000Z";
+    const watched: ActionIntent = { kind: "watched", add: true, watchedAt: at };
+    const series = (
+      imdbId: string,
+      episodes: { season: number; episode: number }[],
+    ) => ({ imdbId, type: "series", episodes }) satisfies ActionTarget;
+    const seasonBody = (imdbId: string, season: number, numbers: number[]) => ({
+      ids: { imdb: imdbId },
+      seasons: [
+        {
+          number: season,
+          episodes: numbers.map((number) => ({ number, watched_at: at })),
+        },
+      ],
+    });
+
+    beforeEach(() => {
+      method = "POST";
+      handler = () => Response.json(synced);
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("sends an episode by its TVDB ID, not by Cinemeta's season and number", async () => {
+      cinemeta.set("tt21209876", [
+        { id: "tt21209876:2:1", season: 2, episode: 1, tvdb_id: 10414110 },
+      ]);
+      await actions.perform(
+        connection(),
+        watched,
+        series("tt21209876", [{ season: 2, episode: 1 }]),
+      );
+      expect(bodyOf(calls[0])).toEqual({
+        episodes: [{ ids: { tvdb: 10414110 }, watched_at: at }],
+      });
+    });
+
+    it("keeps the season and number of an episode with no TVDB ID", async () => {
+      cinemeta.set("tt0000101", [
+        { id: "tt0000101:1:1", season: 1, episode: 1, tvdb_id: 501 },
+        { id: "tt0000101:1:2", season: 1, episode: 2 },
+      ]);
+      await actions.perform(
+        connection(),
+        watched,
+        series("tt0000101", [
+          { season: 1, episode: 1 },
+          { season: 1, episode: 2 },
+        ]),
+      );
+      expect(bodyOf(calls[0])).toEqual({
+        episodes: [{ ids: { tvdb: 501 }, watched_at: at }],
+        shows: [seasonBody("tt0000101", 1, [2])],
+      });
+    });
+
+    it("keeps the season and number when Cinemeta fails", async () => {
+      cinemeta.set("tt0000102", 500);
+      const warn = vi.spyOn(console, "warn");
+      await actions.perform(
+        connection(),
+        watched,
+        series("tt0000102", [{ season: 3, episode: 4 }]),
+      );
+      expect(bodyOf(calls[0])).toEqual({
+        shows: [seasonBody("tt0000102", 3, [4])],
+      });
+      expect(warn).toHaveBeenCalledOnce();
+    });
+
+    it("reads Cinemeta again for an episode that came out after the cached list", async () => {
+      cinemeta.set("tt0000103", [
+        { id: "tt0000103:1:1", season: 1, episode: 1, tvdb_id: 601 },
+      ]);
+      await actions.perform(
+        connection(),
+        watched,
+        series("tt0000103", [{ season: 1, episode: 1 }]),
+      );
+      cinemeta.set("tt0000103", [
+        { id: "tt0000103:1:1", season: 1, episode: 1, tvdb_id: 601 },
+        { id: "tt0000103:1:2", season: 1, episode: 2, tvdb_id: 602 },
+      ]);
+      await actions.perform(
+        connection(),
+        watched,
+        series("tt0000103", [{ season: 1, episode: 2 }]),
+      );
+      expect(cinemetaReads).toEqual(["tt0000103", "tt0000103"]);
+      expect(bodyOf(calls[1])).toEqual({
+        episodes: [{ ids: { tvdb: 602 }, watched_at: at }],
+      });
+    });
+
+    it.each([
+      ["tt0000104", 503],
+      ["tt0000105", 404],
+    ])(
+      "keeps the cached TVDB IDs when Cinemeta reads the list of %s again with %i",
+      async (imdbId, status) => {
+        cinemeta.set(imdbId, [
+          { id: `${imdbId}:1:1`, season: 1, episode: 1, tvdb_id: 701 },
+        ]);
+        await actions.perform(
+          connection(),
+          watched,
+          series(imdbId, [{ season: 1, episode: 1 }]),
+        );
+        cinemeta.set(imdbId, status);
+        await actions.perform(
+          connection(),
+          watched,
+          series(imdbId, [
+            { season: 1, episode: 1 },
+            { season: 1, episode: 2 },
+          ]),
+        );
+        expect(bodyOf(calls[1])).toEqual({
+          episodes: [{ ids: { tvdb: 701 }, watched_at: at }],
+          shows: [seasonBody(imdbId, 1, [2])],
+        });
+      },
+    );
+
+    it("fails when MDBList does not know the episode", async () => {
+      handler = () =>
+        Response.json({
+          updated: { episodes: 0 },
+          not_found: {
+            movies: [],
+            shows: [],
+            seasons: [],
+            episodes: [{ ids: { tvdb: 349238 } }],
+          },
+        });
+      await expect(
+        actions.perform(connection(), watched, episode(1, 2)),
+      ).rejects.toThrow(/does not know/);
+    });
   });
 
   it("marks the Catalog of the changed Source list as stale", () => {

@@ -6,6 +6,8 @@ export interface SeriesVideo {
   season: number;
   episode: number;
   released?: string;
+  /** The episode's TVDB ID, when Cinemeta gives one. */
+  tvdb?: number;
 }
 
 interface WatchedField {
