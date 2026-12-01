@@ -79,10 +79,10 @@ export async function episodeTvdbIds(
     episodes.every((e) =>
       videos.some((v) => v.season === e.season && v.episode === e.episode),
     );
-  let videos = await seriesVideos(imdbId);
-  if (!listed(videos)) {
-    videos = await seriesVideos(imdbId, true).catch(() => videos);
-  }
+  const cached = await seriesVideos(imdbId);
+  const videos = listed(cached)
+    ? cached
+    : [...cached, ...(await seriesVideos(imdbId, true).catch(() => []))];
   const ids = new Map<string, number>();
   for (const v of videos) {
     if (v.tvdb !== undefined) ids.set(`${v.season}:${v.episode}`, v.tvdb);

@@ -1083,29 +1083,35 @@ describe("mdblistProvider.actions", () => {
       });
     });
 
-    it("keeps the cached TVDB IDs when Cinemeta fails to read the list again", async () => {
-      cinemeta.set("tt0000104", [
-        { id: "tt0000104:1:1", season: 1, episode: 1, tvdb_id: 701 },
-      ]);
-      await actions.perform(
-        connection(),
-        watched,
-        series("tt0000104", [{ season: 1, episode: 1 }]),
-      );
-      cinemeta.set("tt0000104", 503);
-      await actions.perform(
-        connection(),
-        watched,
-        series("tt0000104", [
-          { season: 1, episode: 1 },
-          { season: 1, episode: 2 },
-        ]),
-      );
-      expect(bodyOf(calls[1])).toEqual({
-        episodes: [{ ids: { tvdb: 701 }, watched_at: at }],
-        shows: [seasonBody("tt0000104", 1, [2])],
-      });
-    });
+    it.each([
+      ["tt0000104", 503],
+      ["tt0000105", 404],
+    ])(
+      "keeps the cached TVDB IDs when Cinemeta reads the list of %s again with %i",
+      async (imdbId, status) => {
+        cinemeta.set(imdbId, [
+          { id: `${imdbId}:1:1`, season: 1, episode: 1, tvdb_id: 701 },
+        ]);
+        await actions.perform(
+          connection(),
+          watched,
+          series(imdbId, [{ season: 1, episode: 1 }]),
+        );
+        cinemeta.set(imdbId, status);
+        await actions.perform(
+          connection(),
+          watched,
+          series(imdbId, [
+            { season: 1, episode: 1 },
+            { season: 1, episode: 2 },
+          ]),
+        );
+        expect(bodyOf(calls[1])).toEqual({
+          episodes: [{ ids: { tvdb: 701 }, watched_at: at }],
+          shows: [seasonBody(imdbId, 1, [2])],
+        });
+      },
+    );
 
     it("fails when MDBList does not know the episode", async () => {
       handler = () =>
