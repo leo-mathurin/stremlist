@@ -73,11 +73,12 @@ function cinemeta({ request, url }: FixtureRequest) {
   return json({
     meta: {
       id: "tt0903747",
-      videos: [1, 2, 3].map((episode) => ({
-        id: `tt0903747:1:${episode}`,
+      videos: [349232, 349233, 349235].map((tvdb, index) => ({
+        id: `tt0903747:1:${index + 1}`,
         season: 1,
-        episode,
-        released: `2008-01-${String(19 + episode).padStart(2, "0")}T00:00:00.000Z`,
+        episode: index + 1,
+        released: `2008-01-${String(20 + index).padStart(2, "0")}T00:00:00.000Z`,
+        tvdb_id: tvdb,
       })),
     },
   });

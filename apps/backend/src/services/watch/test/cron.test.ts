@@ -141,6 +141,10 @@ describe("the Watch tracking cron", () => {
     });
     rpcHandlers.set("finish_watch_writes", () => ({ data: null, error: null }));
     server.use(
+      http.get(
+        "https://v3-cinemeta.strem.io/meta/series/:file",
+        () => new HttpResponse(null, { status: 404 }),
+      ),
       http.post("https://api.mdblist.com/sync/watched", () =>
         HttpResponse.json({ not_found: { shows: 1 } }),
       ),
