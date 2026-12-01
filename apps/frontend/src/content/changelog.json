@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.21.2",
+    "date": "December 1, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "MDBList now gets anime episodes it refused before, and marks the right episode."
+      }
+    ]
+  },
+  {
     "version": "v2.21.1",
     "date": "November 30, 2026",
     "changes": [
