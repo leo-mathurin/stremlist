@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.22.0",
+    "date": "December 2, 2026",
+    "changes": [
+      {
+        "type": "enhancement",
+        "label": "Feature",
+        "text": "Sort lists by runtime, using the next unwatched episode runtime on Trakt and MDBList Up Next."
+      }
+    ]
+  },
+  {
     "version": "v2.21.2",
     "date": "December 1, 2026",
     "changes": [
