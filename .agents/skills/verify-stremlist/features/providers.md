@@ -15,9 +15,9 @@ An Account connects a Provider to read private Source lists and chooses where St
 
 Paste a Provider link on Home or Configure. Use Quick add or the Providers panel. A List that needs authorization offers a Connect or Connect again control. Actions settings appear on Configure. Stremio exposes Actions through addon metadata.
 
-## Driving it with toolkit and e2e integration
+## Driving it with real data, toolkit, and e2e integration
 
-Preconditions: toolkit fixtures advertise available Providers and Connections. Integration Provider specs start isolated fixture backends with dummy OAuth applications and intercepted Provider transports.
+Preconditions: verify Provider adapter changes against **real upstream APIs** first per [real-data verification](../references/live-data.md) (using the dedicated test/monitor Account Connections for OAuth Providers and live canary refs for public Providers). Then run toolkit and fixture-backed integration specs as deterministic regression checks.
 
 - Run `bun run test:toolkit:replay`. `toolkit/providers.e2e.ts`, `connect-security.e2e.ts` and `sync-status.e2e.ts` check the pasted-link, Quick add, Providers-panel, and List-recovery entry points. Require the selected Provider, resumed List, confirmation before disconnect, and saved Actions order.
 - Run `CI=1 bun run --filter @stremlist/e2e test:e2e --tag local test/provider-links.e2e.ts test/provider-connections.e2e.ts test/provider-actions.e2e.ts test/provider-contract.e2e.ts --trace on`. Require persisted Connection state, permitted outbound requests, Action receipts, and failure behavior asserted by those specs.
