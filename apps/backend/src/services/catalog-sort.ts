@@ -2,17 +2,24 @@ import type { SortOptions } from "@stremlist/shared/constants";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { shuffleArray } from "../utils";
 
-export type CatalogSort = Omit<SortOptions, "by"> & {
-  by: SortOptions["by"] | "runtime";
+export type CatalogSort = SortOptions & {
   /** Breaks ties of `by`. */
   tieBreak?: SortOptions;
 };
 
-export function runtimeMinutes(runtime?: string) {
+export interface EpisodeRuntime {
+  nextEpisodeRuntimeMinutes?: number;
+}
+
+function runtimeMinutes(runtime?: string) {
   const match = runtime?.match(/^(?:(\d+)h\s*)?(?:(\d+)m(?:in)?)?$/);
   if (!match || (!match[1] && !match[2])) return null;
   const minutes = Number(match[1] || 0) * 60 + Number(match[2] || 0);
   return minutes > 0 ? minutes : null;
+}
+
+export function titleRuntimeMinutes(meta: StremioMeta & EpisodeRuntime) {
+  return meta.nextEpisodeRuntimeMinutes ?? runtimeMinutes(meta.runtime);
 }
 
 function releaseTime(meta: StremioMeta & { latestEpisodeAt?: string }) {
@@ -20,7 +27,7 @@ function releaseTime(meta: StremioMeta & { latestEpisodeAt?: string }) {
 }
 
 export function sortCatalog<
-  T extends StremioMeta & { latestEpisodeAt?: string },
+  T extends StremioMeta & { latestEpisodeAt?: string } & EpisodeRuntime,
 >(metas: T[], sort: CatalogSort, generation: string) {
   const indices = metas.map((_, index) => index);
   const ranks: number[] = [];
@@ -42,7 +49,7 @@ export function sortCatalog<
         case "rating":
           return Number.parseFloat(meta.imdbRating ?? "") || 0;
         case "runtime":
-          return runtimeMinutes(meta.runtime) ?? NaN;
+          return titleRuntimeMinutes(meta) ?? NaN;
         case "released":
           return releaseTime(meta);
       }

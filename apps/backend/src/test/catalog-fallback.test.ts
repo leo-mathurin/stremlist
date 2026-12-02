@@ -362,6 +362,41 @@ describe("catalog dropdown filters", () => {
     expect(await names("--short.json")).toEqual(["Beta", "Alpha"]);
     expect(await names("--rated.json")).toEqual(["Alpha", "Beta"]);
   });
+
+  it("sorts and filters series by nextEpisodeRuntimeMinutes without leaking it to Stremio", async () => {
+    db.getTable("lists")[0].sort_option = "runtime-asc";
+    db.getTable("lists")[0].catalog_settings = { maxRuntime: 50 };
+    cache.reset();
+    cache.seed(UUID_1, [
+      {
+        ...movie("tt9000001", { name: "Long Finale", runtime: "25m" }),
+        type: "series",
+        nextEpisodeRuntimeMinutes: 75,
+      },
+      {
+        ...movie("tt9000002", { name: "Typical Fallback", runtime: "42m" }),
+        type: "series",
+      },
+      {
+        ...movie("tt9000003", { name: "Short Next", runtime: "60m" }),
+        type: "series",
+        nextEpisodeRuntimeMinutes: 28,
+      },
+    ]);
+
+    const res = await app.request(
+      `/${OWNER}/catalog/series/wl-${UUID_1}-series.json`,
+    );
+    expect(res.status).toBe(200);
+    const body = await readJson(res, metasBody);
+    expect(body.metas.map((meta) => meta.name)).toEqual([
+      "Short Next",
+      "Typical Fallback",
+    ]);
+    for (const meta of body.metas) {
+      expect("nextEpisodeRuntimeMinutes" in meta).toBe(false);
+    }
+  });
 });
 
 describe("catalog access through Account IDs and Legacy aliases", () => {

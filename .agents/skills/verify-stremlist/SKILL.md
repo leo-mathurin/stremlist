@@ -1,11 +1,19 @@
 ---
 name: verify-stremlist
-description: Verify Stremlist's configuration web UI and Stremio addon API with the existing toolkit replay, e2e integration, unit tests, and SQL checks. Use before handing off behavior changes or checking a release.
+description: Verify Stremlist's configuration web UI, Provider adapters, and Stremio addon API against real upstream data alongside toolkit replay, e2e integration, unit tests, and SQL checks. Use before handing off behavior changes or checking a release.
 ---
 
 # Verify Stremlist
 
-Read the [feature map](features/README.md), then select the affected journeys. Read [coverage and delivery criteria](references/coverage.md) before reporting completion. Run commands from the repository root unless a command sets another directory.
+Read the [feature map](features/README.md), then select the affected journeys. Read [real-data verification](references/live-data.md) and [coverage and delivery criteria](references/coverage.md) before reporting completion. Run commands from the repository root unless a command sets another directory.
+
+## Real data first
+
+Verify every change that touches a Provider adapter, metadata enrichment, poster source, catalog behavior on upstream fields, or Stremio integration against **real upstream APIs and real data** (follow [references/live-data.md](references/live-data.md)).
+
+- Use the dedicated test/monitor Account (`MONITOR_ACCOUNT_ID`) for OAuth Providers (`trakt`, `mdblist`, `simkl`, `bingers`) and live canary refs in `apps/backend/src/services/monitor/canaries.ts` for public Providers.
+- Treat unit tests, `test:toolkit:replay`, and fixture-backed `@local` integration specs as deterministic regression suites. They never substitute for real-data proof on external APIs.
+- If a Provider lacks a working test account or credential for the changed path, report `blocked` and ask to set up a test account instead of claiming verification from mocks.
 
 ## Launch
 

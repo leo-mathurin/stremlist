@@ -145,6 +145,7 @@ const upNextPageSchema = z.object({
       z.object({
         show: syncMediaSchema.nullish(),
         last_watched_at: z.string().nullish(),
+        next_episode: z.object({ runtime: z.number().nullish() }).nullish(),
       }),
     )
     .optional(),
@@ -444,8 +445,14 @@ function syncMediaEntry(
   return entry;
 }
 
+type SyncEntriesInput = Pick<SyncPage, "movies"> & {
+  shows?: (NonNullable<SyncPage["shows"]>[number] & {
+    next_episode?: { runtime?: number | null } | null;
+  })[];
+};
+
 function syncEntries(
-  sync: SyncPage,
+  sync: SyncEntriesInput,
   dateOf: (row: SyncRowDates) => string | null | undefined,
   { dated = true }: { dated?: boolean } = {},
 ) {
@@ -454,10 +461,21 @@ function syncEntries(
       entry: syncMediaEntry(row.movie, "movie"),
       at: dateOf(row),
     })),
-    ...(sync.shows ?? []).map((row) => ({
-      entry: syncMediaEntry(row.show, "series"),
-      at: dateOf(row),
-    })),
+    ...(sync.shows ?? []).map((row) => {
+      const entry = syncMediaEntry(row.show, "series");
+      const runtime = row.next_episode?.runtime;
+      const nextRuntime =
+        typeof runtime === "number" && Number.isFinite(runtime) && runtime > 0
+          ? Math.round(runtime)
+          : undefined;
+      return {
+        entry:
+          entry && nextRuntime !== undefined
+            ? { ...entry, nextEpisodeRuntimeMinutes: nextRuntime }
+            : entry,
+        at: dateOf(row),
+      };
+    }),
   ];
   const time = (at: string | null | undefined) => {
     const parsed = at ? Date.parse(at) : Number.NaN;

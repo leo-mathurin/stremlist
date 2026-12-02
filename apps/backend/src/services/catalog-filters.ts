@@ -7,8 +7,8 @@ import { parseSortOption } from "@stremlist/shared/constants";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { awaitsDigitalRelease } from "../titles/digital-release";
 import type { DigitalRelease } from "../titles/digital-release";
-import { runtimeMinutes } from "./catalog-sort";
-import type { CatalogSort } from "./catalog-sort";
+import { titleRuntimeMinutes } from "./catalog-sort";
+import type { CatalogSort, EpisodeRuntime } from "./catalog-sort";
 
 interface Selection {
   sort?: CatalogSort;
@@ -100,7 +100,9 @@ function matchesSearch(
   return localized !== undefined && normalizeSearch(localized).includes(query);
 }
 
-export function filterCatalog<T extends StremioMeta & DigitalRelease>(
+export function filterCatalog<
+  T extends StremioMeta & DigitalRelease & EpisodeRuntime,
+>(
   metas: T[],
   filters: CatalogSettings[],
   search?: string | null,
@@ -125,7 +127,7 @@ export function filterCatalog<T extends StremioMeta & DigitalRelease>(
             return false;
         }
         if (settings.maxRuntime !== undefined) {
-          const runtime = runtimeMinutes(meta.runtime);
+          const runtime = titleRuntimeMinutes(meta);
           if (runtime === null || runtime > settings.maxRuntime) return false;
         }
         if (

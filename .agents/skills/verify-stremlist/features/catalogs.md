@@ -17,9 +17,9 @@ An Account previews Titles before saving and installs an Addon URL so Stremio ca
 
 Paste a new List on Configure or choose `Preview Test catalog` for a saved List. Choose `Add New titles` in Quick add, then edit `Sort order` or open Settings to filter and move the List. After Save, use `Open Stremio Web` or copy the Addon URL. Stremio reads `/{account}/manifest.json` and the manifest's Catalog and metadata URLs.
 
-## Driving it with toolkit and e2e integration
+## Driving it with real data, toolkit, and e2e integration
 
-Preconditions: toolkit preview fixtures include known Titles and unresolved results. Integration fixtures include database rows and cache objects. Hosted Stremio Web and live IMDb require network access.
+Preconditions: when catalog sorting, filtering, enrichment, or poster logic depends on upstream fields, verify against real Provider and metadata APIs per [real-data verification](../references/live-data.md) first. Toolkit preview fixtures and integration fixtures serve as deterministic regression suites alongside live checks. Hosted Stremio Web and live IMDb require network access.
 
 - Run `bun run test:toolkit:replay`. `toolkit/catalog-preview.e2e.ts`, `new-titles.e2e.ts`, and `ui.e2e.ts` check preview requests, Title links, unsaved settings, copy fallback, and install-link construction. `toolkit/letterboxd-queue.e2e.ts` checks the queue states and that each retry sends the ticket.
 - For `catalogs.queue`, the backend tests `src/test/letterboxd-queue-catalog.test.ts` and the queue cases of `src/providers/test/letterboxd.test.ts` check the Stremio card, the stale Catalog served at once, the incomplete Catalog and its background read. `supabase/tests/letterboxd_queue.sql` checks the queue order in Postgres. `bun run --cwd apps/backend stress:letterboxd-gate --target pg --rate 40` loads it against a disposable Postgres.

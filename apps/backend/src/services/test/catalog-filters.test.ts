@@ -142,3 +142,25 @@ it("hides unreleased Titles: a future date, or no date and a later year", () => 
   ).toEqual(["tt20", "tt23", "tt24"]);
   expect(filterCatalog(titles, [{}])).toHaveLength(5);
 });
+
+it("uses nextEpisodeRuntimeMinutes for maxRuntime filters when present", () => {
+  const shows = [
+    {
+      ...movie("tt40", { runtime: "30m" }),
+      type: "series" as const,
+      nextEpisodeRuntimeMinutes: 95,
+    },
+    {
+      ...movie("tt41", { runtime: "100m" }),
+      type: "series" as const,
+      nextEpisodeRuntimeMinutes: 42,
+    },
+    {
+      ...movie("tt42", { runtime: "45m" }),
+      type: "series" as const,
+    },
+  ];
+  expect(
+    filterCatalog(shows, [{ maxRuntime: 60 }]).map((meta) => meta.id),
+  ).toEqual(["tt41", "tt42"]);
+});

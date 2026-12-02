@@ -214,6 +214,13 @@ function toSourceMeta(
   if (Number.isFinite(aired)) {
     linked.latestEpisodeAt = new Date(aired).toISOString();
   }
+  if (
+    typeof entry.nextEpisodeRuntimeMinutes === "number" &&
+    Number.isInteger(entry.nextEpisodeRuntimeMinutes) &&
+    entry.nextEpisodeRuntimeMinutes > 0
+  ) {
+    linked.nextEpisodeRuntimeMinutes = entry.nextEpisodeRuntimeMinutes;
+  }
   return linked;
 }
 

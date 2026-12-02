@@ -43,7 +43,10 @@ export const traktItemSchema = z.object({
    */
   progress: z
     .union([
-      z.object({ last_watched_at: z.string().nullish() }),
+      z.object({
+        last_watched_at: z.string().nullish(),
+        next_episode: z.object({ runtime: z.number().nullish() }).nullish(),
+      }),
       z.number().transform(() => null),
     ])
     .nullish(),

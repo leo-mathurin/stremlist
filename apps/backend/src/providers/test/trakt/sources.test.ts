@@ -507,12 +507,19 @@ describe("Trakt reads", () => {
       return json([
         {
           show: { ...pitt, last_aired: "2026-09-10T02:00:00.000Z" },
-          progress: { last_watched_at: "2026-09-01T00:00:00.000Z" },
+          progress: {
+            last_watched_at: "2026-09-01T00:00:00.000Z",
+            next_episode: { season: 1, number: 4, runtime: 52 },
+          },
         },
       ]);
     });
     expect(await fetchEntries("me/up-next", connection())).toMatchObject([
-      { imdbId: "tt31938062", latestEpisodeAt: "2026-09-10T02:00:00.000Z" },
+      {
+        imdbId: "tt31938062",
+        latestEpisodeAt: "2026-09-10T02:00:00.000Z",
+        nextEpisodeRuntimeMinutes: 52,
+      },
     ]);
   });
 
@@ -596,6 +603,45 @@ describe("Trakt reads", () => {
       ["tt31938062", "2026-11-18T02:00:00.000Z"],
       ["tt8111088", undefined],
     ]);
+  });
+
+  it("reads the next unwatched episode runtime from up next extended=full", async () => {
+    route("GET /users/hidden/dropped", []);
+    route("GET /users/hidden/progress_watched", []);
+    route("GET /sync/progress/up_next", (call) => {
+      expect(call.url.searchParams.get("extended")).toBe("full");
+      return json([
+        {
+          show: pitt,
+          progress: {
+            last_watched_at: "2026-11-12T20:00:00.000Z",
+            next_episode: { season: 1, number: 4, runtime: 63 },
+          },
+        },
+        {
+          show: mandalorian,
+          progress: {
+            last_watched_at: "2026-11-15T20:00:00.000Z",
+            next_episode: { season: 2, number: 3, runtime: 0 },
+          },
+        },
+        {
+          show: clerksShow,
+          progress: {
+            last_watched_at: "2026-11-16T20:00:00.000Z",
+            next_episode: null,
+          },
+        },
+      ]);
+    });
+    const entries = await fetchEntries("me/up-next", connection());
+    expect(entries.map((e) => [e.imdbId, e.nextEpisodeRuntimeMinutes])).toEqual(
+      [
+        ["tt31938062", 63],
+        ["tt8111088", undefined],
+        ["tt0206512", undefined],
+      ],
+    );
   });
 
   it("reads Continue Watching as paused movies and the shows of paused episodes", async () => {

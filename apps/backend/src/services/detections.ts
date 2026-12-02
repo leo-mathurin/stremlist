@@ -283,7 +283,9 @@ export async function getDetectedMetas(
         .map((metas) => metas.get(detection.imdbId))
         .find((found) => !!found);
     if (!meta) return [];
-    return [withDetectionLine(toFilterableMeta(meta), detection)];
+    const filterable = { ...toFilterableMeta(meta) };
+    delete filterable.nextEpisodeRuntimeMinutes;
+    return [withDetectionLine(filterable, detection)];
   });
 }
 

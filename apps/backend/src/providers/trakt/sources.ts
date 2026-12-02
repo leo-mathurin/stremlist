@@ -376,7 +376,7 @@ async function upNextEntries(connection: ConnectionAccess | null) {
   const readUpNext = async () => {
     try {
       return await traktGetAll(
-        "/sync/progress/up_next",
+        "/sync/progress/up_next?extended=full",
         traktItemSchema,
         connection,
         { maxItems: MAX_SOURCE_ITEMS },
@@ -412,10 +412,21 @@ async function upNextEntries(connection: ConnectionAccess | null) {
       if (typeof id === "number" && dropped.has(id)) return [];
       const entry = mediaToEntry(show, "series");
       const aired = show.last_aired;
+      const runtime = row.progress.next_episode?.runtime;
+      const nextRuntime =
+        typeof runtime === "number" && Number.isFinite(runtime) && runtime > 0
+          ? Math.round(runtime)
+          : undefined;
       return [
-        aired && Date.parse(aired) <= now
-          ? { ...entry, latestEpisodeAt: aired }
-          : entry,
+        {
+          ...entry,
+          ...(aired && Date.parse(aired) <= now
+            ? { latestEpisodeAt: aired }
+            : {}),
+          ...(nextRuntime !== undefined
+            ? { nextEpisodeRuntimeMinutes: nextRuntime }
+            : {}),
+        },
       ];
     }),
     complete: read.complete,

@@ -56,6 +56,12 @@ export interface SourceEntry {
    */
   latestEpisodeAt?: string;
   /**
+   * Runtime in minutes of the show's next unwatched episode (Trakt and
+   * MDBList Up Next). Runtime sorts and filters use it in place of the
+   * Title's typical runtime.
+   */
+  nextEpisodeRuntimeMinutes?: number;
+  /**
    * Full Stremio metadata, when the Provider already gives everything (IMDb).
    * Entries with `meta` skip the shared enrichment step.
    */

@@ -19,6 +19,7 @@ import { movie } from "../../test/helpers/account.fixture";
 import {
   mergeSourceCatalogs,
   sourceCaches,
+  toFilterableMeta,
   toStremioMeta,
   unusedSourceCaches,
 } from "../merged-lists";
@@ -329,18 +330,26 @@ describe("mergeSourceCatalogs", () => {
     ]);
   });
 
-  it("keeps the latest episode date of a show that is also in Up Next", () => {
+  it("keeps the latest episode date and next episode runtime of a show that is also in Up Next", () => {
+    const show = (id: string) => ({ ...dated(id), type: "series" as const });
     const upNext = {
-      ...dated("tt2"),
+      ...show("tt2"),
       latestEpisodeAt: "2026-10-21T20:00:00.000Z",
+      nextEpisodeRuntimeMinutes: 47,
     };
     const result = mergeSourceCatalogs(
-      [[dated("tt1"), dated("tt2")], [upNext]],
+      [[show("tt1"), show("tt2")], [upNext]],
       false,
     );
-    expect(result.map((meta) => [meta.id, meta.latestEpisodeAt])).toEqual([
-      ["tt1", undefined],
-      ["tt2", "2026-10-21T20:00:00.000Z"],
+    expect(
+      result.map((meta) => [
+        meta.id,
+        meta.latestEpisodeAt,
+        meta.nextEpisodeRuntimeMinutes,
+      ]),
+    ).toEqual([
+      ["tt1", undefined, undefined],
+      ["tt2", "2026-10-21T20:00:00.000Z", 47],
     ]);
   });
 
@@ -383,15 +392,21 @@ describe("mergeSourceCatalogs", () => {
   });
 
   it.each([undefined, "2020-01-01T00:00:00.000Z"])(
-    "never serves internal timestamps to Stremio (addedAt: %s)",
+    "never serves internal cache fields to Stremio (addedAt: %s)",
     (addedAt) => {
       const meta = {
         ...dated("tt1", addedAt),
         enrichedAt: "2026-01-01T00:00:00.000Z",
+        nextEpisodeRuntimeMinutes: 42,
       };
+      expect(toFilterableMeta(meta)).toEqual({
+        ...movie("tt1"),
+        nextEpisodeRuntimeMinutes: 42,
+      });
       expect(toStremioMeta(meta)).toEqual(movie("tt1"));
       expect(meta.addedAt).toBe(addedAt);
       expect(meta.enrichedAt).toBe("2026-01-01T00:00:00.000Z");
+      expect(meta.nextEpisodeRuntimeMinutes).toBe(42);
     },
   );
 });

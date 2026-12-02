@@ -72,10 +72,22 @@ export function withLinkBack(
 }
 
 function withDetailsOf(kept: SourceMeta, dropped: SourceMeta) {
-  const merged =
-    kept.latestEpisodeAt === undefined && dropped.latestEpisodeAt !== undefined
-      ? { ...kept, latestEpisodeAt: dropped.latestEpisodeAt }
-      : kept;
+  const extra: Partial<SourceMeta> = {};
+  if (
+    kept.latestEpisodeAt === undefined &&
+    dropped.latestEpisodeAt !== undefined
+  ) {
+    extra.latestEpisodeAt = dropped.latestEpisodeAt;
+  }
+  if (
+    kept.type === "series" &&
+    dropped.type === "series" &&
+    kept.nextEpisodeRuntimeMinutes === undefined &&
+    dropped.nextEpisodeRuntimeMinutes !== undefined
+  ) {
+    extra.nextEpisodeRuntimeMinutes = dropped.nextEpisodeRuntimeMinutes;
+  }
+  const merged = Object.keys(extra).length > 0 ? { ...kept, ...extra } : kept;
   const line = LINK_BACK.exec(dropped.description)?.[1];
   if (!line || merged.description.includes(line)) return merged;
   return {
@@ -140,6 +152,7 @@ export function mergeListCatalogs(
 const SOURCE_DATES = ["addedAt", "latestEpisodeAt", "enrichedAt"] as const;
 const CACHE_ONLY = [
   ...SOURCE_DATES,
+  "nextEpisodeRuntimeMinutes",
   "digitalReleased",
   "digitalCheckedAt",
 ] as const;
