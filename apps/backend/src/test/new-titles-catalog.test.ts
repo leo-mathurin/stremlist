@@ -436,4 +436,33 @@ describe("manifest", () => {
       `wl-${LIST_IDS[0]}-series`,
     ]);
   });
+
+  it("ignores Up Next nextEpisodeRuntimeMinutes when filtering New titles by maxRuntime", async () => {
+    seedNewTitlesAccount();
+    db.getTable("accounts")[0].new_titles_settings = {
+      catalogTitle: "Stremlist New titles",
+      sortOption: "detected_at-desc",
+      displayMode: "series",
+      position: 0,
+      catalogSettings: { maxRuntime: 50 },
+    };
+    seedList(accountId, {
+      id: LIST_IDS[0],
+      provider: "imdb",
+      source_ref: "ur1",
+      display_mode: "series",
+    });
+    cache.seed(LIST_IDS[0], [
+      {
+        ...series("tt0000010"),
+        name: "Typical 42m",
+        runtime: "42m",
+        nextEpisodeRuntimeMinutes: 75,
+      },
+    ]);
+    seedHistory("imdb", "ur1", "tt0000010");
+
+    const metas = await newTitles("series");
+    expect(ids(metas)).toEqual(["tt0000010"]);
+  });
 });

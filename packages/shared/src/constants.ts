@@ -16,6 +16,8 @@ export const SORT_OPTIONS = [
   { value: "released-asc", label: "Release Date (Oldest First)" },
   { value: "rating-desc", label: "IMDb Rating (Highest First)" },
   { value: "rating-asc", label: "IMDb Rating (Lowest First)" },
+  { value: "runtime-asc", label: "Runtime (Shortest First)" },
+  { value: "runtime-desc", label: "Runtime (Longest First)" },
 ] as const;
 
 export const DEFAULT_SORT_OPTION = "added_at-asc";
@@ -39,7 +41,8 @@ export type SortField =
   | "title"
   | "year"
   | "released"
-  | "rating";
+  | "rating"
+  | "runtime";
 export type SortOrder = "asc" | "desc";
 export interface SortOptions {
   by: SortField;
@@ -56,6 +59,7 @@ const VALID_SORT_FIELDS: readonly SortField[] = [
   "year",
   "released",
   "rating",
+  "runtime",
   "added_at",
   "random",
 ];

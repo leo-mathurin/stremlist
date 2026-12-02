@@ -700,9 +700,18 @@ describe("mdblistProvider.fetchSource", () => {
   });
 
   it("reads Up Next by offset, oldest watched first, undated", async () => {
-    const row = (show: unknown, at: string | null) => ({
+    const row = (
+      show: unknown,
+      at: string | null,
+      runtime?: number | null,
+    ) => ({
       show,
-      next_episode: { season: 1, episode: 2, display_code: "S01E02" },
+      next_episode: {
+        season: 1,
+        episode: 2,
+        display_code: "S01E02",
+        ...(runtime !== undefined ? { runtime } : {}),
+      },
       progress: { watched_episode_count: 1, total_episode_count: 62 },
       last_watched_at: at,
       is_newly_aired: false,
@@ -715,6 +724,7 @@ describe("mdblistProvider.fetchSource", () => {
                 row(
                   { ...RATED_BREAKING_BAD, year: 2008 },
                   "2026-11-10T20:00:00.000Z",
+                  0,
                 ),
               ],
               limit: 100,
@@ -729,6 +739,7 @@ describe("mdblistProvider.fetchSource", () => {
                     ids: { imdb: "tt11280740", tmdb: 95396 },
                   },
                   "2026-11-01T20:00:00.000Z",
+                  56,
                 ),
               ],
               limit: 100,
@@ -753,6 +764,7 @@ describe("mdblistProvider.fetchSource", () => {
         externalIds: { tmdb: { id: 95396, type: "series" } },
         title: "Severance",
         year: 2022,
+        nextEpisodeRuntimeMinutes: 56,
       },
       {
         type: "series",

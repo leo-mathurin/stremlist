@@ -42,6 +42,7 @@ const stremioMetaSchema = z.object({
   released: z.iso.datetime().optional(),
   addedAt: z.iso.datetime().optional(),
   latestEpisodeAt: z.iso.datetime().optional(),
+  nextEpisodeRuntimeMinutes: z.number().int().positive().optional(),
   enrichedAt: z.iso.datetime().optional(),
   digitalReleased: z.iso.datetime().optional(),
   digitalCheckedAt: z.iso.datetime().optional(),
@@ -49,13 +50,14 @@ const stremioMetaSchema = z.object({
 
 /**
  * A Title as the cache keeps it: its meta, when it joined its Source list
- * (ADR 0006) and when it came out to stream. These dates are never served
- * to Stremio.
+ * (ADR 0006), next-episode details, and when it came out to stream. These
+ * fields are never served to Stremio.
  */
 export type SourceMeta = StremioMeta &
   DigitalRelease & {
     addedAt?: string;
     latestEpisodeAt?: string;
+    nextEpisodeRuntimeMinutes?: number;
     enrichedAt?: string;
   };
 
