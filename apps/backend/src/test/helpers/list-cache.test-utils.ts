@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { connectionIdentitySchema } from "../../services/connection-identity";
 import type { ConnectionIdentity } from "../../services/connection-identity";
+import { clearPublicSourceReads } from "../../services/public-source-reads";
 import { forgetMemoryCache } from "../../services/list-cache";
 import type { SourceMeta, SourceCatalogData } from "../../services/list-cache";
 import { mapList } from "../../services/list-rows";
@@ -119,6 +120,7 @@ class ListCacheStore {
   }
 
   reset() {
+    clearPublicSourceReads();
     for (const key of r2Objects.keys()) {
       if (key.startsWith("watchlists/")) r2Objects.delete(key);
     }

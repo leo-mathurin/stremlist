@@ -1,6 +1,9 @@
 import type { MergeableList } from "@stremlist/shared/list-merge";
 import type { ProviderId, SourceId } from "@stremlist/shared/providers";
-import { sourceRequiresConnection } from "@stremlist/shared/providers";
+import {
+  PROVIDERS,
+  sourceRequiresConnection,
+} from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
 import { scheduleBackgroundTask } from "../lib/background";
 import type {
@@ -54,6 +57,7 @@ import {
   toStremioMeta,
   withLinkBack,
 } from "./merged-lists";
+import { readCatalogSource } from "./public-source-reads";
 import { listReadQueueMark } from "./read-queue";
 import type { RefreshOutcome } from "./sync-status";
 import { recordRefreshOutcome } from "./sync-status";
@@ -160,6 +164,7 @@ interface SourceRead extends Omit<ListRead, "sort"> {
   cacheKey: string;
   priority?: ReadPriority;
   queue?: Partial<QueuePolicy>;
+  revalidateSource?: boolean;
 }
 
 interface FreshList {
@@ -187,11 +192,12 @@ export async function providerContext(
   source: SourceId,
   connectionAccountId: string | null,
 ) {
-  const connection = connectionAccountId
-    ? await getConnectionAccess(connectionAccountId, source.provider, {
-        throwOnReadError: true,
-      })
-    : null;
+  const connection =
+    connectionAccountId && PROVIDERS[source.provider].connection !== "none"
+      ? await getConnectionAccess(connectionAccountId, source.provider, {
+          throwOnReadError: true,
+        })
+      : null;
   if (
     !connection &&
     sourceRequiresConnection(source.provider, source.sourceRef)
@@ -256,7 +262,7 @@ export interface BuiltCatalog {
   /** Titles with an IMDb ID but no metadata, so they are not shown. */
   withoutMetadata: number;
   /** The Provider read, cut short or not. */
-  snapshot: SourceSnapshot;
+  snapshot: SourceSnapshot & { fetchedAt?: number };
   /** The IMDb ID of each resolved entry. */
   imdbIds: ReadonlyMap<SourceEntry, string>;
 }
@@ -275,7 +281,9 @@ export async function buildCatalog(
   },
   ctx: ProviderContext,
 ) {
-  const snapshot = await adapter.fetchSource(config.sourceRef, ctx);
+  const snapshot = config.cacheKey
+    ? await readCatalogSource(adapter, config.sourceRef, ctx)
+    : await adapter.fetchSource(config.sourceRef, ctx);
   if (snapshot.entries.every((entry) => entry.meta)) {
     const metas = snapshot.entries.flatMap((entry) =>
       entry.meta ? [toSourceMeta(entry.meta, entry, config.provider)] : [],
@@ -416,7 +424,9 @@ async function readAndCacheList(
             cacheKey,
             resolveBudgetMs: rules.resolveBudgetMs,
           },
-          read.policy === "manual" ? { ...ctx, forceRefresh: true } : ctx,
+          read.policy === "manual" || read.revalidateSource
+            ? { ...ctx, forceRefresh: true }
+            : ctx,
         ),
       queue,
     );
@@ -434,16 +444,20 @@ async function readAndCacheList(
   const interrupted = built.snapshot.interrupted === true;
   const resume = { interrupted, ticket: queue.ticket };
   if (signal.aborted) return { data, cachedAt, generation: null, ...resume };
+  const validFrom = new Date(built.snapshot.fetchedAt ?? cachedAt);
   const storedAt =
     deferred > 0 || interrupted
       ? new Date(
-          cachedAt.getTime() -
-            Math.max(
-              freshnessOf(adapter, source.sourceRef) - RESUME_RESOLUTION_MS,
-              0,
-            ),
+          Math.min(
+            validFrom.getTime(),
+            cachedAt.getTime() -
+              Math.max(
+                freshnessOf(adapter, source.sourceRef) - RESUME_RESOLUTION_MS,
+                0,
+              ),
+          ),
         )
-      : cachedAt;
+      : validFrom;
   let generation: string | null = null;
   try {
     generation = await writeCachedList(
@@ -578,8 +592,10 @@ async function readSourceCatalog(read: SourceRead) {
   const freshnessMs = freshnessOf(adapter, source.sourceRef);
   const queued = adapter.queuedReads === true && read.policy === "catalog";
   let servable = false;
+  let revalidateSource = false;
   if (!rules.forceFresh) {
     const cached = await getCachedList(cacheKey, source);
+    revalidateSource = cached?.cachedAt.getTime() === 0;
     servable = !rules.noCacheFallback && (cached?.data.metas.length ?? 0) > 0;
     if (
       cached &&
@@ -609,6 +625,7 @@ async function readSourceCatalog(read: SourceRead) {
     const refresh = refreshList({
       ...read,
       priority: servable ? "background" : "interactive",
+      revalidateSource,
     });
     const coldCatalog = read.policy === "catalog" && !servable;
     if (coldCatalog) continueInBackground(read, refresh);

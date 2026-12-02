@@ -300,9 +300,10 @@ export interface ResolverStrategy {
   provider?: ProviderId;
   /**
    * Resolve the given entries. Returns a map from the entry's index in the
-   * input array to its IMDb ID; entries left out stay unresolved.
+   * input array to its IMDb ID. Omitted entries have no match. A null result
+   * means that the lookup failed and must be tried again.
    */
-  resolve(entries: SourceEntry[]): Promise<Map<number, string>>;
+  resolve(entries: SourceEntry[]): Promise<Map<number, string | null>>;
 }
 
 /** OAuth 2 authorization code flow (with PKCE) for a Provider's Connection. */

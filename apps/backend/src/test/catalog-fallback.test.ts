@@ -123,6 +123,16 @@ describe("catalog route degrades gracefully on fetch failure", () => {
     },
   );
 
+  it("serves public IMDb titles when the connections table cannot be read", async () => {
+    const account = seedAccount();
+    seedList(account.id, { id: UUID_1, source_ref: OWNER });
+    db.tableErrors.set("connections", "ECONNRESET");
+    imdb.watchlists.set(OWNER, [CACHED_MOVIE]);
+    const { res, body } = await catalog(".json", { key: account.id });
+    expect(res.status).toBe(200);
+    expect(ids(body)).toEqual([CACHED_MOVIE.id]);
+  });
+
   it("reports a failed Connection identity check as a temporary error", async () => {
     const account = seedAccount();
     seedConnection(account.id, "trakt");

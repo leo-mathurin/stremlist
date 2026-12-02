@@ -1,5 +1,6 @@
 import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
 import { z } from "zod";
+import { LruCache } from "../lib/lru";
 import { mapWithConcurrency } from "../lib/concurrency";
 import type { ResolverStrategy, SourceEntry } from "../providers/types";
 import { isTmdbConfigured, tmdbGet } from "./tmdb";
@@ -276,6 +277,32 @@ export async function matchOnTmdb(entry: SourceEntry) {
   return null;
 }
 
+const recentSearches = new LruCache<number, Promise<string | null>>({
+  maxEntries: 4000,
+  ttlMs: 2 * 60_000,
+});
+
+function searchProduct(entry: SourceEntry) {
+  const id = entry.externalIds?.senscritique;
+  if (id === undefined) return matchOnTmdb(entry);
+  const recent = recentSearches.get(id);
+  if (recent) return recent;
+  const pending = matchOnTmdb(entry);
+  recentSearches.set(id, pending);
+  void pending.then(
+    () => {
+      if (recentSearches.get(id) === pending) recentSearches.delete(id);
+    },
+    (error: unknown) => {
+      console.warn(
+        "TMDB search failed:",
+        error instanceof Error ? error.message : error,
+      );
+    },
+  );
+  return pending;
+}
+
 /**
  * Resolver strategy for entries without any external ID: a TMDB title search
  * checked against the director or the runtime. Use it last, after the exact
@@ -284,28 +311,16 @@ export async function matchOnTmdb(entry: SourceEntry) {
 export const tmdbSearchMatchStrategy: ResolverStrategy = {
   name: "tmdb-search-match",
   async resolve(entries) {
-    const found = new Map<number, string>();
+    const found = new Map<number, string | null>();
     if (!isTmdbConfigured()) return found;
-    let failures = 0;
-    let lastError: unknown;
     await mapWithConcurrency(entries, CONCURRENCY, async (entry, index) => {
       try {
-        const imdbId = await matchOnTmdb(entry);
+        const imdbId = await searchProduct(entry);
         if (imdbId) found.set(index, imdbId);
-      } catch (error) {
-        failures++;
-        lastError = error;
+      } catch {
+        found.set(index, null);
       }
     });
-    if (failures > 0 && failures === entries.length) {
-      throw lastError;
-    }
-    if (failures > 0) {
-      console.warn(
-        `TMDB search match failed for ${failures} entries:`,
-        lastError instanceof Error ? lastError.message : lastError,
-      );
-    }
     return found;
   },
 };
