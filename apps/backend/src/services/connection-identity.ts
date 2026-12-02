@@ -19,7 +19,6 @@ export async function isCurrentConnection(identity: ConnectionIdentity) {
     .eq("account_id", identity.accountId)
     .eq("provider", identity.provider)
     .maybeSingle();
-  return (
-    !error && !!data && data.authorization_version === identity.authorization
-  );
+  if (error) throw error;
+  return data?.authorization_version === identity.authorization;
 }

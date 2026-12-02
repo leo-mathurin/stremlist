@@ -59,7 +59,7 @@ function decode(row: Tables<"connections">) {
 async function readConnection(
   accountId: string,
   provider: ProviderId,
-  throwOnReadError = false,
+  throwOnReadError = true,
 ) {
   const { data, error } = await supabase
     .from("connections")
@@ -72,12 +72,16 @@ async function readConnection(
   return decode(data);
 }
 
-export async function listConnections(accountId: string) {
+export async function listConnections(
+  accountId: string,
+  { throwOnReadError = false } = {},
+) {
   const { data, error } = await supabase
     .from("connections")
     .select("provider, provider_username, created_at, needs_renewal_since")
     .eq("account_id", accountId);
   if (error) {
+    if (throwOnReadError) throw error;
     console.error(`Failed to list connections of ${accountId}:`, error.message);
     return [];
   }
@@ -339,7 +343,7 @@ export async function getConnectionAccess(
   const stored = await readConnection(
     accountId,
     provider,
-    options.throwOnReadError,
+    options.throwOnReadError ?? false,
   );
   if (!stored) return null;
   let current = stored;

@@ -49,7 +49,7 @@ function seedWatchlist(sortOption = "added_at-asc") {
 const imdb = new FakeImdb();
 const trakt = new FakeTrakt();
 const server = useMswServer();
-useBackgroundTasks();
+const background = useBackgroundTasks();
 
 function privateWatchlist() {
   imdb.watchlists.set(OWNER, "private");
@@ -102,6 +102,90 @@ afterEach(() => {
 });
 
 describe("catalog route degrades gracefully on fetch failure", () => {
+  it.each(["accounts", "lists", "connections"])(
+    "returns a server error when PostgREST cannot read %s",
+    async (table) => {
+      const account = seedAccount();
+      seedConnection(account.id, "trakt");
+      seedList(account.id, {
+        id: UUID_1,
+        provider: "trakt",
+        source_ref: "me/watchlist",
+      });
+      db.tableErrors.set(table, "ECONNRESET");
+
+      const { res, body } = await catalog(".json", { key: account.id });
+
+      expect(res.status).toBe(500);
+      expect(body.metas).toEqual([]);
+      expect(db.getTable("connections")[0].needs_renewal_since).toBeNull();
+      expect(trakt.requests).toEqual([]);
+    },
+  );
+
+  it("reports a failed Connection identity check as a temporary error", async () => {
+    const account = seedAccount();
+    seedConnection(account.id, "trakt");
+    seedList(account.id, {
+      id: UUID_1,
+      provider: "trakt",
+      source_ref: "me/watchlist",
+    });
+    server.use(
+      http.get("https://api.trakt.tv/users/me/watchlist", () => {
+        db.tableErrors.set("connections", "ECONNRESET");
+        return HttpResponse.json([]);
+      }),
+    );
+
+    const { res, body } = await catalog(".json", { key: account.id });
+
+    expect(res.status).toBe(500);
+    expect(body.metas).toEqual([]);
+    expect(db.getTable("connections")[0].needs_renewal_since).toBeNull();
+  });
+
+  it("serves a waiting card for a slow first IMDb read, then serves the cached titles", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    seedWatchlist();
+    imdb.watchlists.set(OWNER, [CACHED_MOVIE]);
+    const arrived = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        arrived.resolve();
+        await release.promise;
+        return imdb.answer(request);
+      }),
+    );
+
+    let response: Awaited<ReturnType<typeof catalog>> | undefined;
+    const pending = catalog().then((result) => {
+      response = result;
+    });
+    try {
+      await arrived.promise;
+      cache.delete(UUID_1);
+      server.use(
+        http.get(`*/watchlists/${UUID_1}/manifest.json`, async () => {
+          await release.promise;
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(response?.res.status).toBe(200);
+      expect(response?.body.metas[0]?.id).toBe("stremlist:queued:imdb");
+      expect(cache.get(UUID_1)).toBeNull();
+      expect(background.scheduled).toBeGreaterThan(0);
+    } finally {
+      release.resolve();
+      await pending;
+      await background.settle();
+    }
+    expect(cache.get(UUID_1)?.data.metas[0]?.id).toBe(CACHED_MOVIE.id);
+    expect(ids((await catalog()).body)).toEqual([CACHED_MOVIE.id]);
+    expect(imdb.requestsOf("WatchListPage")).toHaveLength(1);
+  });
+
   describe.each([
     ["a private watchlist", privateWatchlist],
     ["no watchlist", missingWatchlist],

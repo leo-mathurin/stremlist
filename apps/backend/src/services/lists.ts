@@ -61,7 +61,8 @@ import { deleteState } from "./watch/state";
 import { isTrackedNow } from "./watch/tracking";
 
 const RESUME_RESOLUTION_MS = 2 * 60_000;
-const CATALOG_WAIT_MS = 10_000;
+const CATALOG_WAIT_MS = 8_000;
+const QUEUED_CATALOG_WAIT_MS = 10_000;
 const CONTINUATION_WAIT_MS = 200_000;
 
 /**
@@ -78,6 +79,10 @@ export class ListUnavailableError extends Error {
    * background: the List shows soon.
    */
   readonly queued: boolean;
+
+  get hasInformationCard() {
+    return this.queued || this.reason !== "unavailable";
+  }
 
   constructor(
     source: SourceId,
@@ -183,7 +188,9 @@ export async function providerContext(
   connectionAccountId: string | null,
 ) {
   const connection = connectionAccountId
-    ? await getConnectionAccess(connectionAccountId, source.provider)
+    ? await getConnectionAccess(connectionAccountId, source.provider, {
+        throwOnReadError: true,
+      })
     : null;
   if (
     !connection &&
@@ -494,14 +501,13 @@ function refreshList(read: SourceRead, { supersede = false } = {}) {
 }
 
 function continueInBackground(read: SourceRead, refresh: InFlightRefresh) {
-  if (refresh.policy !== "catalog") return;
   scheduleBackgroundTask(async () => {
     const stopped = await refresh.promise.then(
       (fresh) => (fresh.interrupted ? { ticket: fresh.ticket } : null),
       (error: unknown) =>
         error instanceof SourceBusyError ? { ticket: error.ticket } : null,
     );
-    if (!stopped) return;
+    if (!stopped || refresh.policy !== "catalog") return;
     try {
       await refreshList({
         ...read,
@@ -604,9 +610,13 @@ async function readSourceCatalog(read: SourceRead) {
       ...read,
       priority: servable ? "background" : "interactive",
     });
-    if (queued) continueInBackground(read, refresh);
-    const fresh = await (queued
-      ? within(refresh.promise, CATALOG_WAIT_MS)
+    const coldCatalog = read.policy === "catalog" && !servable;
+    if (coldCatalog) continueInBackground(read, refresh);
+    const fresh = await (coldCatalog
+      ? within(
+          refresh.promise,
+          queued ? QUEUED_CATALOG_WAIT_MS : CATALOG_WAIT_MS,
+        )
       : refresh.promise);
     return {
       data: fresh.data,
@@ -616,14 +626,16 @@ async function readSourceCatalog(read: SourceRead) {
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     (error instanceof SourceBusyError ? console.warn : console.error)(
-      `Reading list ${cacheKey} (${source.provider}) failed, trying cache:`,
+      `Reading list ${cacheKey} (${source.provider}) did not finish:`,
       message,
     );
 
     const reason = sourceProblemReason(error);
     const revoked = await forgetRevokedCatalog(source, cacheKey, error);
     const providerDropped = reason === "needs_connection" || revoked;
-    if (!rules.noCacheFallback && !providerDropped) {
+    const waiting =
+      error instanceof SourceBusyError && read.policy === "catalog";
+    if (!rules.noCacheFallback && !providerDropped && !waiting) {
       const cached = await getCachedList(cacheKey, source);
       if (cached && cached.data.metas.length > 0) {
         await markAccountFetched(read.accountId, "last_cache_served_at");
@@ -694,6 +706,14 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
   for (const result of results) {
     if (result.status === "fulfilled") catalogs.push(result.value);
     else failures.push(result.reason);
+  }
+  if (read.policy === "catalog" && catalogs.length === 0) {
+    throw (
+      failures.find(
+        (error) =>
+          !(error instanceof ListUnavailableError && error.hasInformationCard),
+      ) ?? failures[0]
+    );
   }
   if (catalogs.length === 0 || (rules.noCacheFallback && failures.length > 0)) {
     throw failures[0];
