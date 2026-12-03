@@ -23,7 +23,7 @@ import { isRecord } from "../helpers/json";
 
 const PASTE = "Paste a link to a watchlist or list";
 
-test("both Plex renewal buttons explain account-wide access and revocation", async ({
+test("an expired Plex connection offers renewal in the provider and saved list", async ({
   app,
   browser,
   screen,
@@ -46,18 +46,18 @@ test("both Plex renewal buttons explain account-wide access and revocation", asy
   });
   await routeConnectionSources(browser, "plex");
   await app.open(`/configure?account=${accountId}`);
-  const note = "Plex grants account-wide access. Disconnect to revoke access.";
-  const provider = screen
-    .getByRole("listitem")
-    .filter({ hasText: "Plex" })
-    .filter({
-      has: screen.getByRole("button", "Connect again", { exact: true }),
-    });
-  await expect(provider.getByText(note, { exact: true })).toBeVisible();
-  const notice = screen.getByRole("status").filter({
-    has: screen.getByRole("button", "Connect again for Plex Watchlist"),
-  });
-  await expect(notice.getByText(note, { exact: true })).toBeVisible();
+  const provider = screen.getByRole("listitem").filter({ hasText: "Plex" });
+  await expect(
+    provider.getByRole("button", "Connect again", { exact: true }),
+  ).toBeVisible();
+  await expect(
+    screen.getByRole("button", "Connect again for Plex Watchlist"),
+  ).toBeVisible();
+  await expect(
+    screen.getByText(
+      /Plex grants account-wide access|Disconnect to revoke access/,
+    ),
+  ).toHaveCount(0);
 });
 
 test("a cancelled connect of a new setup creates no Account", async ({

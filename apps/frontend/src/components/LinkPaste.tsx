@@ -373,9 +373,6 @@ export default function LinkPaste({
               Show
             </Button>
           )}
-          {connectProvider === "plex" && (
-            <p className="mt-2">{PROVIDERS.plex.connectNote}</p>
-          )}
           {connectProvider && (
             <Button
               type="button"

@@ -11,8 +11,7 @@ import { routeToLoopback } from "../helpers/loopback-page.js";
 import { routePageTo } from "../helpers/page-backend.js";
 
 let backend: FixtureBackend;
-const disclosure =
-  "Plex grants account-wide access. Disconnect to revoke access.";
+const oldNote = /Plex grants account-wide access|Disconnect to revoke access/;
 
 test.beforeAll(async () => {
   backend = await startFixtureBackend("./provider.fixture.ts");
@@ -57,10 +56,13 @@ test(
   async ({ page }) => {
     const account = await openPlexSetup(page);
     const provider = page.getByRole("listitem").filter({ hasText: "Plex" });
-    await expect(provider.getByText(disclosure, { exact: true })).toBeVisible();
-    await provider
-      .getByRole("button", { name: "Connect", exact: true })
-      .click();
+    const connect = provider.getByRole("button", {
+      name: "Connect",
+      exact: true,
+    });
+    await expect(connect).toBeVisible();
+    await expect(provider.getByText(oldNote)).toHaveCount(0);
+    await connect.click();
     await approvePin(page, account);
     const picker = page.getByTestId("quick-add-plex");
     if ((await picker.getAttribute("aria-expanded")) !== "true")
@@ -91,9 +93,7 @@ test(
       .getByRole("group", { name: "Disconnect Plex?" })
       .getByRole("button", { name: "Disconnect", exact: true })
       .click();
-    await expect(
-      provider.getByRole("button", { name: "Connect", exact: true }),
-    ).toBeVisible();
+    await expect(connect).toBeVisible();
     expect(await getConnectionRow(account, "plex")).toBeNull();
     expect(
       backend
@@ -116,9 +116,13 @@ test(
     const add = page.getByRole("button", { name: "Add", exact: true });
     await input.fill(url);
     await add.click();
-    await page
-      .getByRole("button", { name: "Connect Plex", exact: true })
-      .click();
+    const connect = page.getByRole("button", {
+      name: "Connect Plex",
+      exact: true,
+    });
+    await expect(connect).toBeVisible();
+    await expect(page.getByText(oldNote)).toHaveCount(0);
+    await connect.click();
     await approvePin(page, account);
     const settings = page.getByRole("button", {
       name: "Settings for Weekend series",
