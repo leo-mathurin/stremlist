@@ -118,7 +118,7 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     actions: [],
     linkExample: "https://watch.plex.tv/u/username/watchlist",
     connectNote:
-      "Plex grants account-wide access. Stremlist reads up to 10,000 entries per list. Disconnect to revoke access.",
+      "Plex grants account-wide access. Disconnect to revoke access.",
   },
   bingers: {
     label: "Bingers",

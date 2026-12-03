@@ -1,3 +1,4 @@
+import { plexHosts } from "./plex.fixture.js";
 import type { FixtureRequest } from "./fetch.fixture.js";
 import {
   bearer,
@@ -804,6 +805,7 @@ installFetchFixture({
   log: process.env.E2E_PROVIDER_LOG,
   passthrough: process.env.TVDB_API_KEY ? ["api4.thetvdb.com"] : [],
   hosts: {
+    ...plexHosts,
     "letterboxd.com": letterboxd,
     "api.trakt.tv": trakt,
     "auth.trakt.tv": trakt,
