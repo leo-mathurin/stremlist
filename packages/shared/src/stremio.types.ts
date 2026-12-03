@@ -230,5 +230,9 @@ export interface StremioManifest {
     configurationRequired: boolean;
   };
   config?: StremioConfigOption[];
+  stremioAddonsConfig?: {
+    issuer: string;
+    signature: string;
+  };
   selfUrl?: string;
 }

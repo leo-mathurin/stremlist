@@ -200,6 +200,24 @@ describe("legacy manifest", () => {
 });
 
 describe("other manifests", () => {
+  it("serves the Stremio Addons verification in public and Account manifests", async () => {
+    const response = await app.request("/manifest.json");
+    expect(response.status).toBe(200);
+    const publicManifest = await readJson(response, stremioManifest);
+    const verification = publicManifest.stremioAddonsConfig;
+    expect(verification).toHaveProperty("issuer", "https://stremio-addons.net");
+    expect(verification).toHaveProperty("signature");
+
+    const account = seedAccount();
+    seedLegacyAccount(IMDB_USER);
+    expect((await manifest(account.id)).stremioAddonsConfig).toEqual(
+      verification,
+    );
+    expect((await manifest(IMDB_USER)).stremioAddonsConfig).toEqual(
+      verification,
+    );
+  });
+
   it("asks for configuration for an unknown Account ID", async () => {
     const value = await manifest("sl_0000000000000000000000");
 
