@@ -444,26 +444,20 @@ async function readAndCacheList(
   const interrupted = built.snapshot.interrupted === true;
   const resume = { interrupted, ticket: queue.ticket };
   if (signal.aborted) return { data, cachedAt, generation: null, ...resume };
-  const validFrom = new Date(built.snapshot.fetchedAt ?? cachedAt);
-  const storedAt =
-    deferred > 0 || interrupted
-      ? new Date(
-          Math.min(
-            validFrom.getTime(),
-            cachedAt.getTime() -
-              Math.max(
-                freshnessOf(adapter, source.sourceRef) - RESUME_RESOLUTION_MS,
-                0,
-              ),
-          ),
-        )
-      : validFrom;
+  let storedAt = built.snapshot.fetchedAt ?? cachedAt.getTime();
+  if (deferred > 0 || interrupted) {
+    const age = Math.max(
+      freshnessOf(adapter, source.sourceRef) - RESUME_RESOLUTION_MS,
+      0,
+    );
+    storedAt = Math.min(storedAt, cachedAt.getTime() - age);
+  }
   let generation: string | null = null;
   try {
     generation = await writeCachedList(
       cacheKey,
       data,
-      storedAt,
+      new Date(storedAt),
       source,
       connection?.identity,
       startedAt,

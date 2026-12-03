@@ -15,25 +15,24 @@ const reads = new LruCache<string, Promise<CatalogSnapshot>>({
   maxWeight: 64 * 1024 * 1024,
 });
 
-function canReadPublicly(
-  adapter: ProviderAdapter,
+const anonymousProviders = new Set<ProviderAdapter["id"]>([
+  "imdb",
+  "senscritique",
+  "justwatch",
+]);
+
+function sourceAccess(
+  provider: ProviderAdapter["id"],
   ref: string,
-  ctx: ProviderContext,
+  username?: string | null,
 ) {
-  if (adapter.id !== "trakt") {
-    return (
-      adapter.id === "imdb" ||
-      adapter.id === "senscritique" ||
-      adapter.id === "justwatch"
-    );
-  }
+  if (provider !== "trakt")
+    return anonymousProviders.has(provider) ? "public" : "direct";
   const source = parseTraktRef(ref);
-  if (!source || isPersonal(source)) return false;
-  return !(
-    "user" in source &&
-    source.user &&
-    source.user === ctx.connection?.username?.toLowerCase()
-  );
+  if (!source || isPersonal(source)) return "direct";
+  if ("user" in source)
+    return source.user === username?.toLowerCase() ? "direct" : "optional";
+  return source.kind === "shared_list" ? "optional" : "public";
 }
 
 function publicSnapshot(
@@ -76,10 +75,7 @@ function publicSnapshot(
   return pending;
 }
 
-function connectionMayGrantAccess(ref: string, error: unknown) {
-  const source = parseTraktRef(ref);
-  if (!source || !("user" in source || source.kind === "shared_list"))
-    return false;
+function accessDenied(error: unknown) {
   if (error instanceof HttpError) return error.status === 403;
   return (
     error instanceof SourceUnavailableError &&
@@ -95,15 +91,12 @@ export async function readCatalogSource(
   ref: string,
   ctx: ProviderContext,
 ) {
-  if (!canReadPublicly(adapter, ref, ctx)) return adapter.fetchSource(ref, ctx);
+  const access = sourceAccess(adapter.id, ref, ctx.connection?.username);
+  if (access === "direct") return adapter.fetchSource(ref, ctx);
   try {
     return await publicSnapshot(adapter, ref, ctx.forceRefresh === true);
   } catch (error) {
-    if (
-      adapter.id !== "trakt" ||
-      !ctx.connection ||
-      !connectionMayGrantAccess(ref, error)
-    )
+    if (access !== "optional" || !ctx.connection || !accessDenied(error))
       throw error;
     return adapter.fetchSource(ref, ctx);
   }

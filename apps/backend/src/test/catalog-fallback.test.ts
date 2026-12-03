@@ -102,9 +102,9 @@ afterEach(() => {
 });
 
 describe("catalog route degrades gracefully on fetch failure", () => {
-  it.each(["accounts", "lists", "connections"])(
+  it.each(["accounts", "lists", "connections", "identity"])(
     "returns a server error when PostgREST cannot read %s",
-    async (table) => {
+    async (lookup) => {
       const account = seedAccount();
       seedConnection(account.id, "trakt");
       seedList(account.id, {
@@ -112,10 +112,17 @@ describe("catalog route degrades gracefully on fetch failure", () => {
         provider: "trakt",
         source_ref: "me/watchlist",
       });
-      db.tableErrors.set(table, "ECONNRESET");
-
+      if (lookup === "identity") {
+        server.use(
+          http.get("https://api.trakt.tv/users/me/watchlist", () => {
+            db.tableErrors.set("connections", "ECONNRESET");
+            return HttpResponse.json([]);
+          }),
+        );
+      } else {
+        db.tableErrors.set(lookup, "ECONNRESET");
+      }
       const { res, body } = await catalog(".json", { key: account.id });
-
       expect(res.status).toBe(500);
       expect(body.metas).toEqual([]);
       expect(db.getTable("connections")[0].needs_renewal_since).toBeNull();
@@ -131,28 +138,6 @@ describe("catalog route degrades gracefully on fetch failure", () => {
     const { res, body } = await catalog(".json", { key: account.id });
     expect(res.status).toBe(200);
     expect(ids(body)).toEqual([CACHED_MOVIE.id]);
-  });
-
-  it("reports a failed Connection identity check as a temporary error", async () => {
-    const account = seedAccount();
-    seedConnection(account.id, "trakt");
-    seedList(account.id, {
-      id: UUID_1,
-      provider: "trakt",
-      source_ref: "me/watchlist",
-    });
-    server.use(
-      http.get("https://api.trakt.tv/users/me/watchlist", () => {
-        db.tableErrors.set("connections", "ECONNRESET");
-        return HttpResponse.json([]);
-      }),
-    );
-
-    const { res, body } = await catalog(".json", { key: account.id });
-
-    expect(res.status).toBe(500);
-    expect(body.metas).toEqual([]);
-    expect(db.getTable("connections")[0].needs_renewal_since).toBeNull();
   });
 
   it("serves a waiting card for a slow first IMDb read, then serves the cached titles", async () => {
