@@ -287,15 +287,11 @@ export async function buildCatalog(
     /** Time the ID resolver may spend on entries without an IMDb ID. */
     resolveBudgetMs?: number;
   },
-  ctx: ProviderContext & { connectionError?: unknown },
+  ctx: ProviderContext,
 ) {
-  const snapshot = await (
-    config.cacheKey
-      ? readCatalogSource(adapter, config.sourceRef, ctx)
-      : adapter.fetchSource(config.sourceRef, ctx)
-  ).catch((error: unknown) => {
-    throw ctx.connectionError ?? error;
-  });
+  const snapshot = config.cacheKey
+    ? await readCatalogSource(adapter, config.sourceRef, ctx)
+    : await adapter.fetchSource(config.sourceRef, ctx);
   if (snapshot.entries.every((entry) => entry.meta)) {
     const metas = snapshot.entries.flatMap((entry) =>
       entry.meta ? [toSourceMeta(entry.meta, entry, config.provider)] : [],
@@ -441,7 +437,9 @@ async function readAndCacheList(
             : ctx,
         ),
       queue,
-    );
+    ).catch((error: unknown) => {
+      throw ctx.connectionError ?? error;
+    });
   } catch (error) {
     if (!(error instanceof SourceBusyError))
       await record({ kind: "failed", problem: sourceProblemReason(error) });

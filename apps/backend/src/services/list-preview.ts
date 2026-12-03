@@ -122,10 +122,23 @@ async function readSource(
       `${request.provider} is turned off`,
     );
   }
-  const ctx = await providerContext(request, request.connectionAccountId);
-  const scope = ctx.connection
-    ? await connectionScope(ctx.connection)
-    : "public";
+  const { connection, connectionError } = await providerContext(
+    request,
+    request.connectionAccountId,
+  );
+  try {
+    return await sharedPreview(request, queue, connection);
+  } catch (error) {
+    throw connectionError ?? error;
+  }
+}
+
+async function sharedPreview(
+  request: ListSource,
+  queue: ReadQueue,
+  connection: ConnectionAccess | null,
+) {
+  const scope = connection ? await connectionScope(connection) : "public";
   const key = `${scope}:${request.provider}:${request.sourceRef}`;
 
   const cached = readings.get(key);
@@ -133,7 +146,7 @@ async function readSource(
 
   const built = withReadPriority(
     "interactive",
-    () => buildCatalog(getProvider(request.provider), request, ctx),
+    () => buildCatalog(getProvider(request.provider), request, { connection }),
     queue,
   );
   const reading: Reading = { built, expiresAt: Date.now() + READING_TTL_MS };
