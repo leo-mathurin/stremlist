@@ -117,8 +117,6 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     connection: "required",
     actions: [],
     linkExample: "https://watch.plex.tv/u/username/watchlist",
-    connectNote:
-      "Plex grants account-wide access. Disconnect to revoke access.",
   },
   bingers: {
     label: "Bingers",
