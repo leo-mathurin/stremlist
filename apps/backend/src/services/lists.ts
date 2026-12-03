@@ -2,7 +2,6 @@ import type { MergeableList } from "@stremlist/shared/list-merge";
 import type { ProviderId, SourceId } from "@stremlist/shared/providers";
 import {
   PROVIDERS,
-  PUBLIC_SOURCES,
   sourceRequiresConnection,
 } from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
@@ -13,7 +12,6 @@ import type {
   ReadQueue,
 } from "../providers/read-priority";
 import { readQueue, withReadPriority } from "../providers/read-priority";
-import { isChartRef } from "../providers/simkl/trending";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type {
   ProviderAdapter,
@@ -59,7 +57,7 @@ import {
   toStremioMeta,
   withLinkBack,
 } from "./merged-lists";
-import { readCatalogSource } from "./public-source-reads";
+import { readCatalogSource, sourceAccess } from "./public-source-reads";
 import { listReadQueueMark } from "./read-queue";
 import type { RefreshOutcome } from "./sync-status";
 import { recordRefreshOutcome } from "./sync-status";
@@ -186,33 +184,38 @@ interface InFlightRefresh {
 const inFlightRefreshes = new Map<string, InFlightRefresh>();
 
 /**
- * The Provider context of a Source list read. `connectionAccountId` is the
+ * The Provider context of a Source list read. `accountId` is the
  * Account whose Connection the read may use, or null when the request may
  * not use one (a Legacy alias, a new setup).
  */
 export async function providerContext(
   source: SourceId,
-  connectionAccountId: string | null,
+  accountId: string | null,
 ) {
   const { provider, sourceRef } = source;
-  const anonymous =
-    PROVIDERS[provider].connection === "none" ||
-    (provider === "simkl"
-      ? isChartRef(sourceRef)
-      : PUBLIC_SOURCES[provider]?.some(({ ref }) => ref === sourceRef));
-  const connection =
-    connectionAccountId && !anonymous
-      ? await getConnectionAccess(connectionAccountId, provider, {
-          throwOnReadError: true,
-        })
-      : null;
-  if (!connection && sourceRequiresConnection(provider, sourceRef)) {
+  const required = sourceRequiresConnection(provider, sourceRef);
+  const canUseConnection =
+    provider === "trakt"
+      ? sourceAccess(provider, sourceRef) !== "public"
+      : required && PROVIDERS[provider].connection !== "none";
+  if (accountId && canUseConnection) {
+    try {
+      const connection = await getConnectionAccess(accountId, provider, {
+        throwOnReadError: true,
+      });
+      if (connection) return { connection };
+    } catch (error) {
+      if (required) throw error;
+      return { connection: null, connectionError: error };
+    }
+  }
+  if (required) {
     throw new SourceUnavailableError(
       "needs_connection",
       `${source.provider} ${source.sourceRef} needs a Connection`,
     );
   }
-  return { connection };
+  return { connection: null };
 }
 
 function toSourceMeta(
@@ -284,11 +287,15 @@ export async function buildCatalog(
     /** Time the ID resolver may spend on entries without an IMDb ID. */
     resolveBudgetMs?: number;
   },
-  ctx: ProviderContext,
+  ctx: ProviderContext & { connectionError?: unknown },
 ) {
-  const snapshot = config.cacheKey
-    ? await readCatalogSource(adapter, config.sourceRef, ctx)
-    : await adapter.fetchSource(config.sourceRef, ctx);
+  const snapshot = await (
+    config.cacheKey
+      ? readCatalogSource(adapter, config.sourceRef, ctx)
+      : adapter.fetchSource(config.sourceRef, ctx)
+  ).catch((error: unknown) => {
+    throw ctx.connectionError ?? error;
+  });
   if (snapshot.entries.every((entry) => entry.meta)) {
     const metas = snapshot.entries.flatMap((entry) =>
       entry.meta ? [toSourceMeta(entry.meta, entry, config.provider)] : [],
@@ -523,12 +530,13 @@ function continueInBackground(read: SourceRead, refresh: InFlightRefresh) {
     );
     if (!stopped) return;
     try {
-      await refreshList({
+      const { cachedAt } = await refreshList({
         ...read,
         policy: "prewarm",
         priority: "interactive",
         queue: { maxWaitMs: CONTINUATION_WAIT_MS, ticket: stopped.ticket },
       }).promise;
+      await markAccountFetched(read.accountId, "last_fetched_at", cachedAt);
     } catch (error) {
       console.warn(
         `The background read of list ${read.cacheKey} (${read.source.provider}) stopped:`,

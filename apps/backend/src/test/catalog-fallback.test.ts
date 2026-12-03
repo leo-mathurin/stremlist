@@ -46,6 +46,16 @@ function seedWatchlist(sortOption = "added_at-asc") {
   });
 }
 
+function seedTraktList(
+  source_ref: string,
+  connection?: Parameters<typeof seedConnection>[2],
+) {
+  const { id } = seedAccount();
+  if (connection) seedConnection(id, "trakt", connection);
+  seedList(id, { id: UUID_1, provider: "trakt", source_ref });
+  return id;
+}
+
 const imdb = new FakeImdb();
 const trakt = new FakeTrakt();
 const server = useMswServer();
@@ -105,13 +115,7 @@ describe("catalog route degrades gracefully on fetch failure", () => {
   it.each(["accounts", "lists", "connections", "identity"])(
     "returns a server error when PostgREST cannot read %s",
     async (lookup) => {
-      const account = seedAccount();
-      seedConnection(account.id, "trakt");
-      seedList(account.id, {
-        id: UUID_1,
-        provider: "trakt",
-        source_ref: "me/watchlist",
-      });
+      const key = seedTraktList("me/watchlist", {});
       if (lookup === "identity") {
         server.use(
           http.get("https://api.trakt.tv/users/me/watchlist", () => {
@@ -122,7 +126,7 @@ describe("catalog route degrades gracefully on fetch failure", () => {
       } else {
         db.tableErrors.set(lookup, "ECONNRESET");
       }
-      const { res, body } = await catalog(".json", { key: account.id });
+      const { res, body } = await catalog(".json", { key });
       expect(res.status).toBe(500);
       expect(body.metas).toEqual([]);
       expect(db.getTable("connections")[0].needs_renewal_since).toBeNull();
@@ -139,6 +143,24 @@ describe("catalog route degrades gracefully on fetch failure", () => {
     expect(res.status).toBe(200);
     expect(ids(body)).toEqual([CACHED_MOVIE.id]);
   });
+
+  it.each([true, false])(
+    "tries a named Trakt watchlist anonymously during a Connection outage (public: %s)",
+    async (isPublic) => {
+      const ref = "users/friend/watchlist";
+      const key = seedTraktList(ref, {});
+      db.tableErrors.set("connections", "ECONNRESET");
+      if (isPublic) trakt.serve(`/${ref}`, [CACHED_MOVIE]);
+      else trakt.fail(`/${ref}`, 401);
+      imdb.titles.set(CACHED_MOVIE.id, CACHED_MOVIE);
+      const { res, body } = await catalog(".json", { key });
+      expect(
+        trakt.requestsOf(`/${ref}`).map((request) => request.token),
+      ).toEqual([null]);
+      expect(res.status).toBe(isPublic ? 200 : 500);
+      expect(ids(body)).toEqual(isPublic ? [CACHED_MOVIE.id] : []);
+    },
+  );
 
   it.each(["IMDb", "R2"])(
     "serves a waiting card when %s delays a cold catalog, then records the fill",
@@ -574,14 +596,8 @@ describe("information cards for Lists that cannot be read", () => {
     sourceRef: string,
     connection?: Parameters<typeof seedConnection>[2],
   ) {
-    const account = seedAccount();
-    if (connection) seedConnection(account.id, "trakt", connection);
-    seedList(account.id, {
-      id: UUID_1,
-      provider: "trakt",
-      source_ref: sourceRef,
-    });
-    const { res, body } = await catalog(".json", { key: account.id });
+    const key = seedTraktList(sourceRef, connection);
+    const { res, body } = await catalog(".json", { key });
     expect(res.status).toBe(200);
     return body;
   }

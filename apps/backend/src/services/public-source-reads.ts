@@ -17,7 +17,7 @@ const reads = new LruCache<string, Promise<CatalogSnapshot>>({
 
 const anonymousProviders = ["imdb", "senscritique", "justwatch"];
 
-function sourceAccess(
+export function sourceAccess(
   provider: ProviderAdapter["id"],
   ref: string,
   username?: string | null,
