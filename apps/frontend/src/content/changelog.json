@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.23.0",
+    "date": "December 3, 2026",
+    "changes": [
+      {
+        "type": "enhancement",
+        "label": "Feature",
+        "text": "Bring Plex watchlists and lists into Stremio."
+      }
+    ]
+  },
+  {
     "version": "v2.22.0",
     "date": "December 2, 2026",
     "changes": [
