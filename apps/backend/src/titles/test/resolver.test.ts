@@ -238,6 +238,31 @@ describe("resolveEntries", () => {
     });
   });
 
+  it("retries a failed entry while caching matches and misses across batches", async () => {
+    const entries = Array.from({ length: 51 }, (_, index) => tmdb(index + 1));
+    const partial: ResolverStrategy = {
+      name: "partial",
+      async resolve(batch) {
+        const matches = new Map<number, string | null>();
+        for (const [index, entry] of batch.entries()) {
+          const id = entry.externalIds?.tmdb?.id;
+          if (id === 1) matches.set(index, null);
+          if (id === 2 || id === 51) matches.set(index, tt(id));
+        }
+        return matches;
+      },
+    };
+    const first = await resolveEntries(adapter([partial]), entries);
+    expect(first.deferred).toBe(1);
+    expect(imdbIds(first)).toEqual([tt(2), tt(51)]);
+    expect(cacheRow("1")).toBeUndefined();
+    expect(cacheRow("3")).toMatchObject({ imdb_id: null });
+    const recovered = strategy("recovered", { 1: tt(1) });
+    const second = await resolveEntries(adapter([recovered]), entries);
+    expect(imdbIds(second)).toEqual([tt(1), tt(2), tt(51)]);
+    expect(recovered.calls).toEqual([[entries[0]]]);
+  });
+
   it("keeps going when a strategy throws", async () => {
     const broken: ResolverStrategy = {
       name: "broken",

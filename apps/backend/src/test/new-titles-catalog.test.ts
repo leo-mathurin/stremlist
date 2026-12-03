@@ -179,6 +179,21 @@ describe("New titles catalog", () => {
     expect(await newTitles()).toEqual([]);
   });
 
+  it("returns a server error when its only source's Connection cannot be read", async () => {
+    seedNewTitlesAccount();
+    seedList(accountId, {
+      id: LIST_IDS[0],
+      provider: "trakt",
+      source_ref: "me/watchlist",
+    });
+    db.tableErrors.set("connections", "ECONNRESET");
+    const res = await app.request(
+      `/${accountId}/catalog/movie/new-titles-movie.json`,
+    );
+
+    expect(res.status).toBe(500);
+  });
+
   it("still shows the other Lists while one history cannot be read", async () => {
     const { imdb, trakt } = await seedImdbAndTraktLists("Trakt picks");
     vi.setSystemTime(Date.now() + DAY_MS);

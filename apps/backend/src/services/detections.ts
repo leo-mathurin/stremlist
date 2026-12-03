@@ -154,10 +154,12 @@ async function loadHistories(accountId: string, sources: ListSource[]) {
   if (needsConnection) {
     try {
       connections = new Map(
-        (await listConnections(accountId)).map((connection) => [
-          connection.provider,
-          { user: connection.username, connectedAt: connection.connectedAt },
-        ]),
+        (await listConnections(accountId, { throwOnReadError: true })).map(
+          (connection) => [
+            connection.provider,
+            { user: connection.username, connectedAt: connection.connectedAt },
+          ],
+        ),
       );
     } catch (error) {
       logReadError(`the Connections of account ${accountId}`, error);
@@ -259,7 +261,12 @@ export async function getDetectedMetas(
     .filter(({ source }) => !included || included.has(sourceKey(source)));
   const sources = caches.map(({ source }) => source);
   if (sources.length === 0) return [];
-  const { histories } = await loadHistories(access.account.id, sources);
+  const { histories, unreadable } = await loadHistories(
+    access.account.id,
+    sources,
+  );
+  if (unreadable === sources.length)
+    throw new Error("Cannot read any source history");
   const detections = toDetections(lists, histories);
   if (detections.length === 0) return [];
 

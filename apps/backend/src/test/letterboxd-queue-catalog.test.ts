@@ -187,6 +187,9 @@ describe("a Stremio request for a busy Letterboxd", () => {
       queue.release();
     }
     await queue.nextTurn();
+    expect(db.getTable("accounts")[0].last_fetched_at).toBe(
+      new Date().toISOString(),
+    );
     expect(cache.get(LIST_ID)?.data.metas.map((meta) => meta.id)).toEqual([
       "tt0000001",
     ]);

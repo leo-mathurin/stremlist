@@ -16,6 +16,7 @@ import {
   candidateMatches,
   matchOnTmdb,
   samePerson,
+  tmdbSearchMatchStrategy,
 } from "../../titles/tmdb-match";
 import { wikidataImdbIds } from "../../titles/wikidata";
 import type { SensCritiqueProduct } from "../senscritique";
@@ -757,6 +758,19 @@ describe("TMDB search match", () => {
   beforeEach(() => {
     vi.stubEnv("TMDB_READ_ACCESS_TOKEN", "test-token");
     vi.stubEnv("TMDB_API_KEY", "");
+  });
+
+  it("backs off after a TMDB outage and retries without turning a failed lookup into a missing title", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    handler = () => new Response(null, { status: 503 });
+    const read = () => tmdbSearchMatchStrategy.resolve([pacificRim]);
+    expect((await read()).get(0)).toBeNull();
+    expect((await read()).get(0)).toBeNull();
+    expect(requests).toHaveLength(1);
+    vi.setSystemTime(Date.now() + 2 * 60_000 + 1);
+    handler = () => ({ results: [] });
+    expect((await read()).has(0)).toBe(false);
+    expect(requests.length).toBeGreaterThan(1);
   });
 
   it.each([

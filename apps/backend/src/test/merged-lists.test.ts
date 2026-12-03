@@ -337,6 +337,19 @@ describe("merged Catalog", () => {
     );
   });
 
+  it("reports a database failure when no source can be served, even if the first has an information card", async () => {
+    seedMergedList({
+      merged: [{ provider: "mdblist", sourceRef: "me/watchlist" }],
+    });
+    vi.stubEnv("DISABLED_PROVIDERS", "trakt");
+    db.tableErrors.set("connections", "ECONNRESET");
+
+    const { status, body } = await catalog();
+
+    expect(status).toBe(500);
+    expect(body.metas).toEqual([]);
+  });
+
   it("counts a merged List as failed on refresh when one Source list fails", async () => {
     db.getTable("accounts")[0].last_fetched_at = new Date(0).toISOString();
     traktSources({

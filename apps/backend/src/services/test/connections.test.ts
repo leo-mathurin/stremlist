@@ -474,6 +474,17 @@ describe("getConnectionAccess", () => {
     expect(tokenRequests).toEqual([]);
   });
 
+  it("keeps a database read failure distinct from an expired Connection while waiting for a refresh", async () => {
+    seedConnection(accountId, "trakt", { expiresAt: ago() });
+    leaseTaken(() => db.tableErrors.set("connections", "ECONNRESET"));
+
+    await expect(accessToken()).rejects.toMatchObject({
+      message: "ECONNRESET",
+    });
+    expect(connectionRow().needs_renewal_since).toBeNull();
+    expect(tokenRequests).toEqual([]);
+  });
+
   it("keeps a still-valid token when the other refresher never finishes", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
     seedConnection(accountId, "trakt", {

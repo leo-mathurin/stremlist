@@ -172,7 +172,9 @@ export async function resolveEntries(
           );
           for (const [position, imdbId] of found) {
             const item = position >= 0 ? chunk.at(position) : undefined;
-            if (item && IMDB_TITLE_ID_PATTERN.test(imdbId)) {
+            if (!item) continue;
+            if (imdbId === null) retry.add(item.index);
+            else if (IMDB_TITLE_ID_PATTERN.test(imdbId)) {
               results.set(item.index, { imdbId, strategy: strategy.name });
             }
           }
@@ -200,7 +202,7 @@ export async function resolveEntries(
         strategy: results.get(index)?.strategy ?? null,
       })),
     );
-    if (completed.length < batch.length) break;
+    if (completed.length === 0) break;
   }
   const deferred = toResolve.length - attempted;
 

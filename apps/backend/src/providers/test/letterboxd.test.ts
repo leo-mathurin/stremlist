@@ -298,6 +298,15 @@ describe("Letterboxd public reads", () => {
       filmUrl,
       `${LETTERBOXD}/film/film-3/`,
     ]);
+    const cached = await letterboxdProvider.fetchSource(
+      "users/alice/lists/mixed",
+      context,
+    );
+    expect(cached.entries).toEqual(result.entries);
+    expect(letterboxd.urls).toEqual([
+      `${LETTERBOXD}${listPath}`,
+      `${LETTERBOXD}${nextPage}`,
+    ]);
     const resolution = resolveEntries(
       letterboxdProvider,
       result.entries.slice(1, 2),

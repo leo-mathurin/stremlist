@@ -385,13 +385,29 @@ describe("previewList: Unresolved entries", () => {
 });
 
 describe("previewList: problems", () => {
-  it("explains a private Source list", async () => {
+  it("reports a shared private-list refusal according to each preview's Connection lookup", async () => {
     trakt.fail(ITEMS, 401);
-
-    await expect(previewList(request())).resolves.toEqual({
-      ok: false,
-      reason: "private",
-    });
+    db.tableErrors.set("connections", "ECONNRESET");
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    server.use(
+      http.get(TRAKT_API + ITEMS, async ({ request }) => {
+        started.resolve();
+        await release.promise;
+        return trakt.answer(request);
+      }),
+    );
+    const account = previewList(
+      request({ connectionAccountId: seedAccount().id }),
+    );
+    await started.promise;
+    const anonymous = previewList(request());
+    release.resolve();
+    expect(await Promise.all([account, anonymous])).toEqual([
+      { ok: false, reason: "unavailable" },
+      { ok: false, reason: "private" },
+    ]);
+    expect(trakt.requestsOf(ITEMS)).toHaveLength(1);
   });
 
   it("asks for a Connection without reading when the request may not use one", async () => {

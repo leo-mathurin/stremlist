@@ -204,7 +204,7 @@ async function serveCatalog(c: Context) {
   } catch (err) {
     if (
       err instanceof ListUnavailableError &&
-      (err.queued || err.reason !== "unavailable") &&
+      err.hasInformationCard &&
       titleType
     ) {
       console.warn(

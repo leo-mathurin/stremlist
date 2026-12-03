@@ -40,11 +40,14 @@ import { FakeWikidata } from "../../test/helpers/wikidata.test-utils";
 import { encryptSecret } from "../../lib/crypto";
 import { currentReadPriority } from "../../providers/read-priority";
 import { clearTrendingReads } from "../../providers/simkl/trending";
+import { traktProvider } from "../../providers/trakt";
+import { readCatalogSource } from "../public-source-reads";
 import { TRAKT_API, TRAKT_AUTH } from "../../providers/trakt/api";
 import * as listCache from "../list-cache";
 import type { ListRead } from "../lists";
 import {
   getListCatalog,
+  providerContext,
   ListUnavailableError,
   disconnectProvider,
 } from "../lists";
@@ -281,6 +284,118 @@ describe("getListCatalog", () => {
     expect(listCache.writeCachedList).toHaveBeenCalledOnce();
   });
 
+  it("shares a public IMDb read across Lists and keeps the original freshness deadline", async () => {
+    imdb.lists.set(SOURCE_REF, [MOVIE]);
+    const start = Date.now();
+    const [first, second] = await Promise.all([
+      readList(config({ policy: "prewarm" })),
+      readList(config({ listId: OTHER_LIST_ID, allowConnection: true })),
+    ]);
+    expect(first.metas).toEqual(second.metas);
+    expect(imdb.requestsOf("ListPage")).toHaveLength(1);
+    vi.setSystemTime(start + 5 * 60_000);
+    cache.delete(OTHER_LIST_ID);
+    await readList(config({ listId: OTHER_LIST_ID }));
+    expect(imdb.requestsOf("ListPage")).toHaveLength(1);
+    vi.setSystemTime(start + 10 * 60_000 + 5_000);
+    await readList(config({ listId: OTHER_LIST_ID }));
+    expect(imdb.requestsOf("ListPage")).toHaveLength(2);
+  });
+
+  it("reuses an IMDb privacy refusal until expiry or a manual refresh", async () => {
+    imdb.lists.set(SOURCE_REF, "private");
+    const request = config();
+    const other = config({ listId: OTHER_LIST_ID });
+    const refusal = { reason: "private" };
+    await expect(readList(request)).rejects.toMatchObject(refusal);
+    await expect(readList(other)).rejects.toMatchObject(refusal);
+    expect(imdb.requestsOf("ListPage")).toHaveLength(1);
+    vi.setSystemTime(Date.now() + 11 * 60_000);
+    await expect(readList(request)).rejects.toMatchObject(refusal);
+    imdb.lists.set(SOURCE_REF, [MOVIE]);
+    const manual = await readList({ ...request, policy: "manual" });
+    expect(manual.metas).toEqual([MOVIE]);
+    expect((await readList(other)).metas).toEqual(manual.metas);
+    expect(imdb.requestsOf("ListPage")).toHaveLength(3);
+  });
+
+  it("retries an IMDb read after a temporary failure", async () => {
+    imdbDown();
+    await expect(readList(config())).rejects.toThrow();
+    server.use(imdb.handler);
+    imdb.lists.set(SOURCE_REF, [MOVIE]);
+    expect((await readList(config())).metas).toEqual([MOVIE]);
+  });
+
+  it.each([
+    ["trakt", "trending"],
+    ["simkl", "trending/movies"],
+    ["simkl", "trending/movies/genre/horror"],
+  ] as const)(
+    "reads %s %s without a Connection lookup",
+    async (provider, sourceRef) => {
+      db.tableErrors.set("connections", "ECONNRESET");
+      await expect(
+        providerContext({ provider, sourceRef }, seedAccount().id),
+      ).resolves.toEqual({ connection: null });
+    },
+  );
+
+  it("does not retry a shared Trakt outage through either account's Connection", async () => {
+    const source = {
+      provider: "trakt",
+      sourceRef: "users/friend/watchlist",
+    } as const;
+    const path = "/" + source.sourceRef;
+    trakt.fail(path, 503);
+    const contexts = await Promise.all(
+      [seedAccount(), seedAccount()].map(({ id }) => {
+        seedConnection(id, "trakt");
+        return providerContext(source, id);
+      }),
+    );
+    const results = await Promise.allSettled(
+      contexts.map((ctx) =>
+        readCatalogSource(traktProvider, source.sourceRef, ctx),
+      ),
+    );
+    expect(results.map(({ status }) => status)).toEqual([
+      "rejected",
+      "rejected",
+    ]);
+    expect(trakt.requestsOf(path).map(({ token }) => token)).toEqual([null]);
+  });
+
+  it("keeps a private Trakt fallback local to the account that can read it", async () => {
+    const friendWatchlistPath = "/users/friend/watchlist";
+    serveTrakt(friendWatchlistPath, [MOVIE]);
+    const tokens: (string | null)[] = [];
+    server.use(
+      http.get(TRAKT_API + friendWatchlistPath, ({ request }) => {
+        const token = request.headers.get("authorization");
+        tokens.push(token);
+        return token === "Bearer friend-access"
+          ? trakt.answer(request)
+          : new HttpResponse(null, { status: 401 });
+      }),
+    );
+    const account = seedAccount();
+    seedConnection(account.id, "trakt", { accessToken: "friend-access" });
+    const read = config({
+      provider: "trakt",
+      sourceRef: friendWatchlistPath.slice(1),
+      allowConnection: true,
+      accountId: account.id,
+    });
+    expect((await readList(read)).metas.map(({ id }) => id)).toEqual([
+      MOVIE.id,
+    ]);
+    await expect(
+      readList({ ...read, accountId: seedAccount().id, listId: OTHER_LIST_ID }),
+    ).rejects.toMatchObject({ reason: "private" });
+    expect(tokens).toEqual([null, "Bearer friend-access", null]);
+  });
+
   it("does not share a read between a Connection request and a public one", async () => {
     serveTrakt(WATCHLIST, [MOVIE]);
     const account = seedAccount();
@@ -332,7 +447,7 @@ describe("getListCatalog", () => {
       }),
     );
     await readList(config());
-    cache.seed(LIST_ID, [MOVIE], new Date(Date.now() - 2 * 60 * 60_000));
+    vi.setSystemTime(Date.now() + 2 * 60 * 60_000);
     await readList(config());
 
     expect(priorities).toEqual(["interactive", "background"]);

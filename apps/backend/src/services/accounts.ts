@@ -134,7 +134,8 @@ export async function resolveAccountKey(key: string) {
     .select("*")
     .eq(via === "private" ? "id" : "legacy_imdb_user_id", key)
     .maybeSingle();
-  if (error || !data || (via === "private" && data.legacy_imdb_user_id)) {
+  if (error) throw error;
+  if (!data || (via === "private" && data.legacy_imdb_user_id)) {
     return null;
   }
   return { account: mapAccount(data), via } satisfies AccountAccess;
@@ -221,7 +222,8 @@ export async function getVisibleListById(
     .eq("account_id", access.account.id)
     .eq("id", listId)
     .maybeSingle();
-  if (error || !data) return null;
+  if (error) throw error;
+  if (!data) return null;
   const list = mapList(data);
   return list && visibleLists(access, [list]).length > 0 ? list : null;
 }
