@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.23.1",
+    "date": "December 3, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Remove the extra text beside the Plex connection buttons."
+      }
+    ]
+  },
+  {
     "version": "v2.23.0",
     "date": "December 3, 2026",
     "changes": [
