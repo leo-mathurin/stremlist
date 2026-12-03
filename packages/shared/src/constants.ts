@@ -167,6 +167,11 @@ export const BASE_MANIFEST: StremioManifest = {
     },
   ],
   logo: "https://stremlist.com/icon.png",
+  stremioAddonsConfig: {
+    issuer: "https://stremio-addons.net",
+    signature:
+      "eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4Q0JDLUhTMjU2In0..HE85BqK405BIUYau15ehCQ.1Wu3eBoENEFDu7TwJMm3h8eCa06hoNVjvzS44cCmUf869n2r5XRsQ6unLAUOBTaDxgWPKLAx1PC14bYrUK1rmM4BpRKTatuKairDoIg7re4hknf8xRVAtfi1oPXi0lqT.hnUfYslmfl1eGm00543DGw",
+  },
   behaviorHints: {
     configurable: true,
     configurationRequired: false,
