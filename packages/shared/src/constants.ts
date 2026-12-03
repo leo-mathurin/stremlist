@@ -170,7 +170,7 @@ export const BASE_MANIFEST: StremioManifest = {
   stremioAddonsConfig: {
     issuer: "https://stremio-addons.net",
     signature:
-      "eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4Q0JDLUhTMjU2In0..HE85BqK405BIUYau15ehCQ.1Wu3eBoENEFDu7TwJMm3h8eCa06hoNVjvzS44cCmUf869n2r5XRsQ6unLAUOBTaDxgWPKLAx1PC14bYrUK1rmM4BpRKTatuKairDoIg7re4hknf8xRVAtfi1oPXi0lqT.hnUfYslmfl1eGm00543DGw",
+      "eyJhbGciOiJkaXIiLCJlbmMiOiJBMTI4Q0JDLUhTMjU2In0..81R8QZsncjN9z_gXwNb1FA.Ysga_7EOTMFkAfRM72KLk_Xh-ov7bsGnDKkY0o7o9E7-lq2iJxhV0e7lrjYlMu9AZ9iWq0ykzNWdb1dIyW3hMD1vxTXxECwZBB-xRTEOpd0WtxC5i9-lnkeR8rWNYi5k.xiC9NzARzz3fvJgucBh4SQ",
   },
   behaviorHints: {
     configurable: true,
