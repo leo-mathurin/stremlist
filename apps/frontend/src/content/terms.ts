@@ -83,11 +83,11 @@ export const LEGAL_SECTIONS: LegalSection[] = [
             },
             {
               label: "Connections:",
-              text: "the username and OAuth tokens of each Provider account that you connect. Tokens are encrypted with AES-256-GCM before they are stored. When you disconnect a Provider, we ask it to cancel the tokens, then delete them and the data of the private lists that it gave access to.",
+              text: "the username and access tokens of each Provider account that you connect. Tokens are encrypted with AES-256-GCM before they are stored. When you disconnect a Provider, we ask it to cancel the tokens, then delete them and the data of the private lists that it gave access to. For Plex, we keep the encrypted token until Plex confirms sign-out, so we can retry if the request fails.",
             },
             {
               label: "List cache:",
-              text: 'a cached copy of your lists (titles, IDs, metadata). It refreshes when you use "Refresh now", about every 10 minutes for your own lists on IMDb, Trakt, Simkl, MDBList and Bingers, and about every 6 hours for charts, public lists of other users and other Providers. It keeps your catalogs available if a Provider is down. Each refresh makes a new copy. Old copies are deleted automatically after about 30 days.',
+              text: 'a cached copy of your lists (titles, IDs, metadata). It refreshes when you use "Refresh now", about every 10 minutes for your own lists on IMDb, Trakt, Simkl, MDBList, Bingers and Plex, and about every 6 hours for charts, public lists of other users and other Providers. It keeps your catalogs available if a Provider is down. Each refresh makes a new copy. Old copies are deleted automatically after about 30 days.',
             },
             {
               label: "New titles history:",

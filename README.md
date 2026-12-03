@@ -2,13 +2,13 @@
 
 ![Stremlist OG Image](https://stremlist.com/og-image.png)
 
-Stremlist is a Stremio addon that shows your watchlists and lists from IMDb, Trakt, Simkl, MDBList, JustWatch, SensCritique, Letterboxd and Bingers as catalogs in Stremio, so you can browse your saved movies and TV shows directly inside Stremio. It also works in [Nuvio](https://github.com/NuvioMedia/NuvioMobile), a Stremio-compatible app. With a connected Trakt, Simkl, MDBList or Bingers account, it can also add titles to your watchlist and mark them as watched from Stremio, and rate them on Trakt, Simkl and MDBList.
+Stremlist is a Stremio addon that shows your watchlists and lists from IMDb, Trakt, Simkl, MDBList, JustWatch, SensCritique, Letterboxd, Bingers and Plex as catalogs in Stremio, so you can browse your saved movies and TV shows directly inside Stremio. It also works in [Nuvio](https://github.com/NuvioMedia/NuvioMobile), a Stremio-compatible app. With a connected Trakt, Simkl, MDBList or Bingers account, it can also add titles to your watchlist and mark them as watched from Stremio, and rate them on Trakt, Simkl and MDBList.
 
 The vocabulary used in the code and in these docs (Account, Provider, Source list, List, Catalog, Title, Connection, Action) is defined in [`CONTEXT.md`](CONTEXT.md). Architecture decisions and Provider constraints are in [`docs/architecture.md`](docs/architecture.md).
 
 ## Features
 
-- IMDb, Trakt, Simkl, MDBList, JustWatch, SensCritique, Letterboxd and Bingers lists, including merged Lists
+- IMDb, Trakt, Simkl, MDBList, JustWatch, SensCritique, Letterboxd, Bingers and Plex lists, including merged Lists
 - Catalog sorting, genre/decade/runtime/rating filters, search and extra home catalogs
 - A "New titles" catalog of entries detected after the first complete synchronization
 - Optional Trakt, Simkl, MDBList and Bingers Actions and RPDB rating posters
@@ -267,4 +267,4 @@ ISC
 
 ## Disclaimer
 
-This project is not affiliated with Stremio or with any of the services it reads lists from (IMDb, Trakt, Simkl, MDBList, JustWatch, SensCritique, Letterboxd, Bingers). Their names and logos are trademarks of their owners and are used only to say that Stremlist works with them. IMDb and all related logos are trademarks of IMDb.com, Inc. or its affiliates.
+This project is not affiliated with Stremio or with any of the services it reads lists from (IMDb, Trakt, Simkl, MDBList, JustWatch, SensCritique, Letterboxd, Bingers, Plex). Their names and logos are trademarks of their owners and are used only to say that Stremlist works with them. IMDb and all related logos are trademarks of IMDb.com, Inc. or its affiliates.

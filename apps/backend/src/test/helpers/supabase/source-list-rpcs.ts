@@ -25,6 +25,13 @@ function recordListRefresh(args: RpcArgs) {
     title_count: failed
       ? (existing?.title_count ?? null)
       : (args.p_title_count ?? null),
+    access_denied_at:
+      args.p_provider === "plex" &&
+      ["not_found", "private", "needs_connection"].includes(
+        String(args.p_failure_reason),
+      )
+        ? at
+        : (existing?.access_denied_at ?? null),
     failure_reason: args.p_failure_reason ?? null,
     failing_since: failed ? (existing?.failing_since ?? at) : null,
   };

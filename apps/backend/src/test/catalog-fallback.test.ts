@@ -452,6 +452,36 @@ describe("catalog access through Account IDs and Legacy aliases", () => {
 });
 
 describe("information cards for Lists that cannot be read", () => {
+  it("drops cached Plex titles after a denied read, keeping fallback only while access is uncertain", async () => {
+    const { id } = seedAccount();
+    seedConnection(id, "plex", {
+      accessToken: JSON.stringify({
+        clientId: "00000000-0000-4000-8000-000000000001",
+        token: "test-device",
+      }),
+    });
+    const sourceRef = "users/test/lists/abcd";
+    seedList(id, { id: UUID_1, provider: "plex", source_ref: sourceRef });
+    cache.seed(UUID_1, [CACHED_MOVIE], twoDaysAgo(), {
+      provider: "plex",
+      sourceRef,
+    });
+    const api = "https://community.plex.tv/api";
+    server.use(http.post(api, () => new HttpResponse(null, { status: 503 })));
+    expect(ids((await catalog(".json", { key: id })).body)).toEqual([
+      CACHED_MOVIE.id,
+    ]);
+    cache.unwritable.add(UUID_1);
+    server.use(http.post(api, () => new HttpResponse(null, { status: 403 })));
+    expect(ids((await catalog(".json", { key: id })).body)).toEqual([
+      "stremlist:unavailable:private",
+    ]);
+    server.use(http.post(api, () => new HttpResponse(null, { status: 503 })));
+    expect(ids((await catalog(".json", { key: id })).body)).not.toContain(
+      CACHED_MOVIE.id,
+    );
+  });
+
   async function traktCatalog(
     sourceRef: string,
     connection?: Parameters<typeof seedConnection>[2],

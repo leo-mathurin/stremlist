@@ -28,6 +28,7 @@ export const PROVIDER_LOGOS: Record<
   mdblist: { src: "/providers/mdblist.png" },
 
   justwatch: { src: "/providers/justwatch.png", backdrop: "bg-justwatch" },
+  plex: { src: "/providers/plex.png" },
   senscritique: { src: "/providers/senscritique.png" },
   letterboxd: { src: "/providers/letterboxd.svg" },
   bingers: { src: "/providers/bingers.svg" },

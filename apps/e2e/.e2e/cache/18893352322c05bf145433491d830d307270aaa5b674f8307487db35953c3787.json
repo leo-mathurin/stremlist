@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-11-10T14:12:56.971Z",
+  "createdAt": "2026-12-03T11:21:29.774Z",
   "payload": {
     "actions": [
       {
@@ -60,7 +60,7 @@
       "callIndex": 0,
       "agent": "default"
     },
-    "summary": "The link is now present as an IMDb list (ls99123456), named “Weekend films.” The saved catalog is confirmed by the “Saved! Reinstall Stremlist in Stremio to see your changes.” message.",
+    "summary": "The requested IMDb list is present as a catalog named “Weekend films,” linked to https://www.imdb.com/list/ls99123456/. The save completed successfully, confirmed by the “Saved! Choose how Stremio gets your changes.” toast.",
     "startPath": "/configure?account=sl_E2eFixtureAccount00001",
     "endPath": "/configure?account=sl_E2eFixtureAccount00001",
     "endAnchors": [
@@ -74,7 +74,7 @@
         "placeholder": "Paste a link to any list"
       },
       {
-        "text": "IMDb, Trakt, MDBList, JustWatch, SensCritique and Letterboxd links work."
+        "text": "IMDb, Trakt, MDBList, JustWatch, SensCritique, Letterboxd and Plex links work."
       },
       {
         "text": "Update Stremio with your changes"
@@ -95,7 +95,7 @@
     "goneAnchors": [
       {
         "role": "alert",
-        "name": "We do not recognize this link. Paste a link to a watchlist or list on IMDb, Trakt, MDBList, JustWatch, SensCritique or Letterboxd."
+        "name": "We do not recognize this link. Paste a link to a watchlist or list on IMDb, Trakt, MDBList, JustWatch, SensCritique, Letterboxd or Plex."
       },
       {
         "role": "textbox",
@@ -107,7 +107,7 @@
         "text": "No supported site recognized yet."
       },
       {
-        "text": "We do not recognize this link. Paste a link to a watchlist or list on IMDb, Trakt, MDBList, JustWatch, SensCritique or Letterboxd."
+        "text": "We do not recognize this link. Paste a link to a watchlist or list on IMDb, Trakt, MDBList, JustWatch, SensCritique, Letterboxd or Plex."
       },
       {
         "text": "No lists yet"
@@ -116,12 +116,13 @@
         "text": "Paste a link to a watchlist or list in the Providers panel, or pick one below."
       },
       {
-        "text": "0 of 10 lists"
+        "text": "0 of 50 lists"
       },
       {
-        "text": "No new titles detected yet."
+        "role": "heading",
+        "name": "Install or reinstall in Stremio"
       }
     ],
-    "endWaitMs": 67279
+    "endWaitMs": 80190
   }
 }

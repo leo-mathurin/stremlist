@@ -150,7 +150,7 @@ const pages: readonly MarkdownPage[] = [
     title: HOME.title,
     seoTitle: SITE.title,
     description: SITE.description,
-    summary: `${SITE.description} Paste public list links or connect a Trakt, Simkl, MDBList or Bingers account to create catalogs in Stremio.`,
+    summary: `${SITE.description} Paste public list links or connect a Trakt, Simkl, MDBList, Bingers or Plex account to create catalogs in Stremio.`,
     updated: "2026-11-09",
     section: "Core pages",
     render: home,

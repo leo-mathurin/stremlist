@@ -4,6 +4,7 @@ import { imdbProvider } from "./imdb";
 import { justwatchProvider } from "./justwatch";
 import { letterboxdProvider } from "./letterboxd";
 import { mdblistProvider } from "./mdblist";
+import { plexProvider } from "./plex";
 import { senscritiqueProvider } from "./senscritique";
 import { simklProvider } from "./simkl";
 import { traktProvider } from "./trakt";
@@ -16,6 +17,7 @@ const ADAPTERS: Record<ProviderId, ProviderAdapter> = {
   trakt: traktProvider,
   simkl: simklProvider,
   mdblist: mdblistProvider,
+  plex: plexProvider,
   justwatch: justwatchProvider,
   senscritique: senscritiqueProvider,
   letterboxd: letterboxdProvider,

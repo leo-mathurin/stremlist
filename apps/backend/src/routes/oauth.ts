@@ -51,7 +51,8 @@ oauth.get("/oauth/:provider/callback", (c) => {
     return c.redirect(url.toString());
   }
   const answer = new URLSearchParams({ oauth: provider, state });
-  if (code && !error) answer.set("code", code);
+  if (provider === "plex" && !error) answer.set("code", "pin");
+  else if (code && !error) answer.set("code", code);
   else
     answer.set("oauth_error", error === "access_denied" ? "denied" : "failed");
   url.hash = answer.toString();

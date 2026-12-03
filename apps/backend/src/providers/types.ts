@@ -354,6 +354,7 @@ export interface ProviderAdapter {
   /** Ordered ID resolution strategies for this Provider's entries. */
   resolverStrategies?: ResolverStrategy[];
   actions?: ProviderActions;
+  account?: Pick<OAuthConfig, "revoke" | "fetchUsername">;
   oauth?: OAuthConfig;
   /**
    * Source lists that this Account's Connection unlocks besides the static

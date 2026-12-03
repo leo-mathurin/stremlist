@@ -8,6 +8,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { scheduleBackgroundTask } from "../../lib/background";
 import { backendOrigin } from "../../lib/urls";
+import { registerPlexGrant } from "../../services/plex-grants";
 import { isProviderAvailable } from "../../providers/availability";
 import { currentProviderOutages } from "../../providers/outages";
 import { getProvider, isProviderEnabled } from "../../providers/registry";
@@ -162,12 +163,13 @@ const connections = new Hono()
           pending.codeVerifier,
           redirect,
         );
+        if (provider === "plex") await registerPlexGrant(tokens.accessToken);
         let username: string | null = null;
         try {
           username =
-            (await getProvider(provider).oauth?.fetchUsername?.(
-              tokens.accessToken,
-            )) ?? null;
+            (await (
+              getProvider(provider).account ?? getProvider(provider).oauth
+            )?.fetchUsername?.(tokens.accessToken)) ?? null;
         } catch (usernameError) {
           console.error(
             `Fetching the ${provider} username failed:`,

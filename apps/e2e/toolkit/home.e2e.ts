@@ -48,6 +48,7 @@ test("Home shows every Provider, the live count and the help sections", async ({
     "SensCritique",
     "Letterboxd",
     "Bingers",
+    "Plex",
   ]);
 
   await expect(screen.getByText("people use Stremlist")).toBeVisible();

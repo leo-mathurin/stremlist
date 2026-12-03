@@ -32,6 +32,7 @@ export const PROVIDER_IDS = [
   "senscritique",
   "letterboxd",
   "bingers",
+  "plex",
 ] as const;
 
 export type ProviderId = (typeof PROVIDER_IDS)[number];
@@ -109,6 +110,15 @@ export const PROVIDERS: Record<ProviderId, ProviderInfo> = {
     connection: "none",
     actions: [],
     linkExample: "https://letterboxd.com/username/watchlist/",
+  },
+  plex: {
+    label: "Plex",
+    availability: "available",
+    connection: "required",
+    actions: [],
+    linkExample: "https://watch.plex.tv/u/username/watchlist",
+    connectNote:
+      "Plex grants account-wide access. Stremlist reads up to 10,000 entries per list. Disconnect to revoke access.",
   },
   bingers: {
     label: "Bingers",
@@ -759,7 +769,45 @@ function parseLetterboxdLink(input: string) {
   return null;
 }
 
+const PLEX_PROFILE_LIST =
+  /^users\/([\w.-]+)\/(watchlist|watch-history|ratings|lists\/[\w.-]+)$/;
+
+/** Plex resolves a custom list by the first part of its slug, even after a rename. */
+export function plexListRef(username: string, slug: string) {
+  return `users/${username}/lists/${slug.split("-")[0]}`;
+}
+
+function parsePlexLink(input: string) {
+  const url = toUrl(input);
+  if (!url || url.hostname !== "watch.plex.tv") return null;
+  if (/^\/watchlist\/all\/?$/.test(url.pathname))
+    return {
+      provider: "plex",
+      sourceRef: "me/watchlist",
+      kind: "watchlist",
+    } satisfies ParsedSourceLink;
+  const ref = url.pathname.replace(/^\/u\//, "users/").replace(/\/$/, "");
+  const match = PLEX_PROFILE_LIST.exec(ref);
+  if (!match) return null;
+  const [, user, section] = match;
+  const sourceRef = section.startsWith("lists/")
+    ? plexListRef(user, section.slice(6))
+    : ref;
+  return {
+    provider: "plex",
+    sourceRef,
+    kind: plexProfileKind(section),
+  } satisfies ParsedSourceLink;
+}
+
+function plexProfileKind(section: string) {
+  if (section === "watchlist") return "watchlist";
+  if (section === "watch-history") return "history";
+  return "list";
+}
+
 const LINK_PARSERS: ((input: string) => ParsedSourceLink | null)[] = [
+  parsePlexLink,
   parseTraktLink,
   parseMdblistLink,
   parseJustwatchLink,
@@ -814,6 +862,27 @@ export const BINGERS_CHARTS = BINGERS_CHART_LISTS.flatMap(([list, name]) =>
 export const CONNECTION_SOURCES: Partial<
   Record<ProviderId, ConnectionSource[]>
 > = {
+  plex: [
+    {
+      ref: "me/watchlist",
+      kind: "watchlist",
+      label: "Watchlist",
+      defaultDisplayMode: "split",
+      url: "https://watch.plex.tv/watchlist/all",
+    },
+    {
+      ref: "me/watch-history",
+      kind: "history",
+      label: "Watch History",
+      defaultDisplayMode: "split",
+    },
+    {
+      ref: "me/ratings",
+      kind: "list",
+      label: "Ratings",
+      defaultDisplayMode: "split",
+    },
+  ],
   trakt: [
     {
       ref: "me/watchlist",
@@ -1349,6 +1418,26 @@ const STORED_REF_FORMS: Partial<Record<ProviderId, readonly StoredRefForm[]>> =
           kind: "watchlist",
           detail: ref,
           url: `https://www.imdb.com/user/${ref}/watchlist`,
+        }),
+      },
+    ],
+    plex: [
+      {
+        pattern: PLEX_PROFILE_LIST,
+        type: "users/{user}/{list}",
+        describe: ([, user, section]) => ({
+          kind: plexProfileKind(section),
+          detail: user,
+          url: `https://watch.plex.tv/u/${user}/${section}`,
+        }),
+      },
+      {
+        pattern: /^servers\/[\w-]+\/(library|playlist|collection)\/\d+$/,
+        type: "servers/{server}/{list}/{id}",
+        describe: ([, kind]) => ({
+          kind: kind === "collection" ? "collection" : "list",
+          detail: "Plex Media Server",
+          url: null,
         }),
       },
     ],

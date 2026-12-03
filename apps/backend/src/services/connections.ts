@@ -2,8 +2,9 @@ import type { Tables } from "@stremlist/shared/database";
 import type { ConnectionSource, ProviderId } from "@stremlist/shared/providers";
 import { CONNECTION_SOURCES, isProviderId } from "@stremlist/shared/providers";
 import { randomUUID } from "node:crypto";
-import { decryptSecret, encryptSecret } from "../lib/crypto";
+import { decryptSecret, encryptSecret, encryptStable } from "../lib/crypto";
 import { supabase } from "../lib/supabase";
+import { revokePendingPlexGrants } from "./plex-grants";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type { ConnectionAccess } from "../providers/types";
 import { ConnectionExpiredError } from "../providers/types";
@@ -136,7 +137,10 @@ export async function saveConnection(
     p_account_id: accountId,
     p_provider: provider,
     p_provider_username: username,
-    p_access_token: encryptSecret(tokens.accessToken),
+    p_access_token:
+      provider === "plex"
+        ? encryptStable(tokens.accessToken)
+        : encryptSecret(tokens.accessToken),
     p_refresh_token: tokens.refreshToken
       ? encryptSecret(tokens.refreshToken)
       : null,
@@ -144,7 +148,15 @@ export async function saveConnection(
     p_scope: tokens.scope,
     p_redirect_uri: redirectUri,
   });
-  if (error) throw error;
+  if (error) {
+    if (
+      provider !== "plex" ||
+      (await readConnection(accountId, provider, true))?.accessToken !==
+        tokens.accessToken
+    )
+      throw error;
+  }
+  if (provider === "plex") await revokePendingPlexGrants(accountId);
 }
 
 async function updateTokens(
@@ -202,15 +214,15 @@ export async function deleteConnection(
   provider: ProviderId,
   sources: { listId: string; sourceRef: string }[],
 ) {
-  const stored = isProviderEnabled(provider)
-    ? await readConnection(accountId, provider)
-    : null;
+  const stored =
+    provider !== "plex" && isProviderEnabled(provider)
+      ? await readConnection(accountId, provider)
+      : null;
   if (stored) {
     try {
-      await getProvider(provider).oauth?.revoke?.(
-        stored.accessToken,
-        stored.refreshToken,
-      );
+      await (
+        getProvider(provider).account ?? getProvider(provider).oauth
+      )?.revoke?.(stored.accessToken, stored.refreshToken);
     } catch (error) {
       console.error(
         `Failed to revoke the ${provider} token of ${accountId}:`,
@@ -225,6 +237,7 @@ export async function deleteConnection(
     p_source_refs: sources.map((source) => source.sourceRef),
   });
   if (error) throw error;
+  if (provider === "plex") await revokePendingPlexGrants(accountId);
 }
 
 function isFresh(connection: StoredConnection) {

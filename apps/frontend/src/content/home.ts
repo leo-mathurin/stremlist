@@ -4,13 +4,13 @@ export const HOME = {
     "Paste a link to any watchlist or list, or connect your account. Each one shows up as its own row in Stremio.",
   providersTitle: "Many sites, one addon",
   providersLead:
-    "Paste a link from any of these sites, or connect your Trakt, Simkl, MDBList or Bingers account.",
+    "Paste a link from any of these sites, or connect your Trakt, Simkl, MDBList, Bingers or Plex account.",
   pasteTitle: "Paste a link",
   pasteBody:
     "Any public watchlist or list from a supported site. Stremlist finds the site and the list for you.",
   connectTitle: "Connect an account",
   connectBody:
-    "Add your private lists from Trakt, Simkl, MDBList or Bingers, and use Actions in Stremio.",
+    "Add your private lists from Trakt, Simkl, MDBList, Bingers or Plex.",
   previewTitle: "Every List is a row in Stremio",
   previewLead:
     "Stremlist reads each List and shows it in Stremio as its own catalog, next to your other addons.",
@@ -32,7 +32,7 @@ export const HOME = {
 export const STEPS = [
   [
     "Add your Lists",
-    "Paste links to watchlists and lists, or connect your Trakt, Simkl, MDBList or Bingers account. Mix as many sites as you like.",
+    "Paste links to watchlists and lists, or connect your Trakt, Simkl, MDBList, Bingers or Plex account. Mix as many sites as you like.",
   ],
   [
     "Arrange your rows",

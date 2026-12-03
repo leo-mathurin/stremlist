@@ -6,6 +6,8 @@ import { supabase } from "../lib/supabase";
 import { providerFetch } from "../providers/http";
 import { getProvider } from "../providers/registry";
 
+import { beginPlexGrant, exchangePlexGrant } from "../providers/plex/auth";
+
 const STATE_TTL_MS = 15 * 60_000;
 
 export interface OAuthTokens {
@@ -29,7 +31,7 @@ function getOAuthConfig(provider: ProviderId) {
 }
 
 export function isOAuthConfigured(provider: ProviderId) {
-  return !!getProvider(provider).oauth?.clientId();
+  return provider === "plex" || !!getProvider(provider).oauth?.clientId();
 }
 
 /**
@@ -63,10 +65,13 @@ export async function startAuthorization(
   provider: ProviderId,
   origin: string,
 ) {
-  const config = getOAuthConfig(provider);
   const state = randomToken();
-  const verifier = randomToken(48);
   const browserKey = randomToken();
+  const callback = redirectUri(provider, origin);
+  const { authorizeUrl, verifier } =
+    provider === "plex"
+      ? await beginPlexGrant(callback + "?state=" + encodeURIComponent(state))
+      : oauthAuthorization(provider, callback, state);
 
   const { error } = await supabase.from("oauth_states").insert({
     state,
@@ -78,10 +83,20 @@ export async function startAuthorization(
   });
   if (error) throw error;
 
+  return { authorizeUrl, browserKey };
+}
+
+function oauthAuthorization(
+  provider: ProviderId,
+  callback: string,
+  state: string,
+) {
+  const config = getOAuthConfig(provider);
+  const verifier = randomToken(48);
   const url = new URL(config.authorizeUrl);
   url.searchParams.set("response_type", "code");
   url.searchParams.set("client_id", config.clientId() ?? "");
-  url.searchParams.set("redirect_uri", redirectUri(provider, origin));
+  url.searchParams.set("redirect_uri", callback);
   url.searchParams.set("state", state);
   url.searchParams.set("code_challenge", pkceChallenge(verifier));
   url.searchParams.set("code_challenge_method", "S256");
@@ -90,7 +105,7 @@ export async function startAuthorization(
   for (const [name, value] of Object.entries(config.extraParams ?? {})) {
     url.searchParams.set(name, value);
   }
-  return { authorizeUrl: url.toString(), browserKey };
+  return { authorizeUrl: url.toString(), verifier };
 }
 
 /**
@@ -172,6 +187,7 @@ export function exchangeCode(
   codeVerifier: string,
   redirect: string,
 ) {
+  if (provider === "plex") return exchangePlexGrant(codeVerifier);
   return requestTokens(provider, {
     grant_type: "authorization_code",
     code,

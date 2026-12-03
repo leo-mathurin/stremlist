@@ -187,6 +187,17 @@ export const CANARIES = {
    * and me/watchlist check it; the monitor Account must keep a Title in its
    * Bingers watchlist. The other status lists filter the same read.
    */
+  "plex:me/watchlist": { min: 1 },
+  "plex:me/watch-history": {
+    none: "The monitor account has no Plex watch history fixture.",
+  },
+  "plex:me/ratings": {
+    none: "The monitor account has no Plex ratings fixture.",
+  },
+  "plex:users/{user}/{list}": { ref: "users/Plex/lists/Twc8", min: 1 },
+  "plex:servers/{server}/{list}/{id}": {
+    none: "The monitor has no permanently shared Plex Media Server.",
+  },
   "bingers:me/library": { min: 1 },
   "bingers:me/watchlist": { min: 1 },
   "bingers:me/watch-next": {
