@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-11-05T18:21:29.705Z",
+  "createdAt": "2026-12-03T11:22:35.962Z",
   "payload": {
     "actions": [
       {
@@ -42,7 +42,7 @@
       "callIndex": 0,
       "agent": "default"
     },
-    "summary": "The IMDb profile list is already added as “IMDb Watchlist” (ur99123456), and the addon is ready with its Addon URL shown. Stopping here without opening Stremio.",
+    "summary": "The IMDb profile list is already added as IMDb Watchlist for user ur99123456, and its preview shows 2 titles. The addon URL is ready and the screen shows the installation choice “Open Stremio Web”; I stopped here without opening Stremio.",
     "startPath": "/",
     "endPath": "/configure?account=sl_E2eFixtureAccount00001",
     "endAnchors": [
@@ -63,7 +63,7 @@
         "name": "Add"
       },
       {
-        "text": "IMDb, Trakt, MDBList, JustWatch, SensCritique and Letterboxd links work."
+        "text": "IMDb, Trakt, MDBList, JustWatch, SensCritique, Letterboxd and Plex links work."
       },
       {
         "text": "Paste a link"
@@ -103,9 +103,9 @@
         "name": "Many sites, one addon"
       },
       {
-        "text": "Paste a link from any of these sites, or connect your Trakt, Simkl or MDBList account."
+        "text": "Paste a link from any of these sites, or connect your Trakt, Simkl, MDBList, Bingers or Plex account."
       }
     ],
-    "endWaitMs": 40859
+    "endWaitMs": 53395
   }
 }

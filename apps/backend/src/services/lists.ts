@@ -445,6 +445,7 @@ async function readAndCacheList(
       storedAt,
       source,
       connection?.identity,
+      startedAt,
     );
   } catch (error) {
     console.error(`Failed to cache list ${cacheKey} in R2:`, error);
@@ -648,11 +649,12 @@ async function forgetRevokedCatalog(
   cacheKey: string,
   error: unknown,
 ) {
-  if (
-    source.provider !== "letterboxd" ||
-    sourceProblemReason(error) !== "not_found"
-  )
-    return false;
+  const reason = sourceProblemReason(error);
+  const revoked =
+    source.provider === "plex"
+      ? ["private", "not_found", "needs_connection"].includes(reason)
+      : source.provider === "letterboxd" && reason === "not_found";
+  if (!revoked) return false;
   await deleteCachedList(cacheKey).catch((deleteError: unknown) => {
     console.error(
       `Clearing the revoked Catalog ${cacheKey} failed:`,

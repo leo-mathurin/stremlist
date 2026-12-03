@@ -25,6 +25,7 @@ function status(overrides: Partial<Status> = {}) {
     senscritique: up,
     letterboxd: up,
     bingers: up,
+    plex: up,
     ...overrides,
   } satisfies Status;
 }

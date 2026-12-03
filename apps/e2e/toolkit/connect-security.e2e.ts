@@ -6,6 +6,10 @@ import {
   baseRoutes,
   captureConfig,
   configuration,
+  connected,
+  providerStatus,
+  routeConnectionSources,
+  row,
   imdbUser,
   legacyConfiguration,
   resolved,
@@ -18,6 +22,43 @@ import {
 import { isRecord } from "../helpers/json";
 
 const PASTE = "Paste a link to a watchlist or list";
+
+test("both Plex renewal buttons explain account-wide access and revocation", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await baseRoutes(browser, providerStatus({ plex: { connectable: true } }));
+  await routeConfig(browser, {
+    ...configuration,
+    lists: [
+      {
+        ...row,
+        provider: "plex",
+        sourceRef: "me/watchlist",
+        catalogTitle: "Plex Watchlist",
+      },
+    ],
+    connections: [
+      { ...connected("plex"), needsRenewalSince: new Date().toISOString() },
+    ],
+    syncStatus: {},
+  });
+  await routeConnectionSources(browser, "plex");
+  await app.open(`/configure?account=${accountId}`);
+  const note = "Plex grants account-wide access. Disconnect to revoke access.";
+  const provider = screen
+    .getByRole("listitem")
+    .filter({ hasText: "Plex" })
+    .filter({
+      has: screen.getByRole("button", "Connect again", { exact: true }),
+    });
+  await expect(provider.getByText(note, { exact: true })).toBeVisible();
+  const notice = screen.getByRole("status").filter({
+    has: screen.getByRole("button", "Connect again for Plex Watchlist"),
+  });
+  await expect(notice.getByText(note, { exact: true })).toBeVisible();
+});
 
 test("a cancelled connect of a new setup creates no Account", async ({
   app,

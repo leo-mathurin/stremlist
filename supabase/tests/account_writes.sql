@@ -175,6 +175,30 @@ BEGIN
     '75555555-5555-4555-8555-555555555555:trakt:me/watchlist'
   ], format('Only the given statuses of this Account go, got %s', syncs);
 
+  INSERT INTO public.plex_grant_revocations(sealed_token) VALUES ('first-device'), ('second-device');
+  PERFORM public.save_connection(acc, 'plex', 'viewer', 'first-device', NULL, NULL, NULL, 'callback');
+  ASSERT NOT EXISTS (SELECT 1 FROM public.plex_grant_revocations WHERE sealed_token = 'first-device');
+  PERFORM public.save_connection(acc, 'plex', 'viewer', 'second-device', NULL, NULL, NULL, 'callback');
+  ASSERT EXISTS (SELECT 1 FROM public.plex_grant_revocations WHERE sealed_token = 'first-device' AND retry_at <= now());
+  PERFORM public.delete_connection(acc, 'plex', '{}', '{}');
+  ASSERT EXISTS (SELECT 1 FROM public.plex_grant_revocations WHERE sealed_token = 'second-device' AND retry_at <= now());
+  ASSERT (SELECT count(*) = 2 FROM public.claim_plex_revocations(acc));
+  ASSERT (SELECT count(*) = 0 FROM public.claim_plex_revocations(acc));
+  UPDATE public.plex_grant_revocations SET retry_at = clock_timestamp() WHERE sealed_token = 'first-device';
+  ASSERT (SELECT sealed_token = 'first-device' FROM public.claim_plex_revocations(acc));
+  BEGIN
+    PERFORM public.save_connection(acc, 'plex', 'viewer', 'first-device', NULL, NULL, NULL, 'callback');
+    RAISE EXCEPTION 'Installed a grant after it was claimed for sign-out';
+  EXCEPTION WHEN raise_exception THEN
+    ASSERT SQLERRM = 'Plex authorization expired';
+  END;
+  PERFORM public.record_list_refresh('73333333-3333-4333-8333-333333333333', 'plex', 'me/watchlist', 'private', NULL);
+  PERFORM public.record_list_refresh('73333333-3333-4333-8333-333333333333', 'plex', 'me/watchlist', 'unavailable', NULL);
+  ASSERT EXISTS (SELECT 1 FROM public.list_sync_status WHERE list_id = '73333333-3333-4333-8333-333333333333'
+    AND provider = 'plex' AND access_denied_at IS NOT NULL AND failure_reason = 'unavailable');
+  ASSERT NOT has_table_privilege('anon','public.plex_grant_revocations','SELECT');
+  ASSERT NOT has_table_privilege('authenticated','public.plex_grant_revocations','SELECT');
+
   ASSERT NOT has_function_privilege('anon', 'public.save_connection(text,text,text,text,text,timestamptz,text,text)', 'EXECUTE');
   ASSERT NOT has_function_privilege('authenticated', 'public.save_connection(text,text,text,text,text,timestamptz,text,text)', 'EXECUTE');
   ASSERT has_function_privilege('service_role', 'public.save_connection(text,text,text,text,text,timestamptz,text,text)', 'EXECUTE');

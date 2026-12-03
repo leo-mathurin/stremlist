@@ -27,6 +27,7 @@ function defaultProviderStatus() {
     simkl: defaultStatus("simkl"),
     mdblist: defaultStatus("mdblist"),
     justwatch: defaultStatus("justwatch"),
+    plex: defaultStatus("plex"),
     senscritique: defaultStatus("senscritique"),
     letterboxd: defaultStatus("letterboxd"),
     bingers: defaultStatus("bingers"),

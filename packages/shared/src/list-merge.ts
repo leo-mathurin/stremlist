@@ -113,6 +113,7 @@ export function sourceHasAddedDates(provider: ProviderId, ref: string) {
       return /^users\/[^/]+\/diary$/.test(ref);
     case "bingers":
       return ref.startsWith("me/") && !/^me\/(?:charts\/|favorites$)/.test(ref);
+    case "plex":
     case "justwatch":
     case "senscritique":
       return false;

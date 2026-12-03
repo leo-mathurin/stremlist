@@ -11,6 +11,7 @@ import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
+import { supabase } from "../lib/supabase";
 import { LruCache } from "../lib/lru";
 import type { DigitalRelease } from "../titles/digital-release";
 import { getR2Bucket, getR2Client } from "../lib/r2";
@@ -75,6 +76,7 @@ const cacheManifestSchema = z.object({
   version: z.literal(CACHE_FORMAT_VERSION),
   generation: z.guid(),
   cachedAt: z.iso.datetime(),
+  readStartedAt: z.iso.datetime().optional(),
   catalogKey: z.string(),
   metaKeys: z.array(z.string()),
   source: z.string().optional(),
@@ -118,9 +120,31 @@ function sourceKey(source: CacheSource) {
   return `${source.provider}:${source.sourceRef}`;
 }
 
-async function servesSource(manifest: CacheManifest, source?: CacheSource) {
+async function servesSource(
+  listId: string,
+  manifest: CacheManifest,
+  source?: CacheSource,
+) {
   if (manifest.connection) {
     if (!(await isCurrentConnection(manifest.connection))) return false;
+    if (manifest.connection.provider === "plex") {
+      const ref = manifest.source?.slice("plex:".length);
+      if (!ref) return false;
+      const { data, error } = await supabase
+        .from("list_sync_status")
+        .select("access_denied_at")
+        .eq("list_id", listId.split("/")[0])
+        .eq("provider", "plex")
+        .eq("source_ref", ref)
+        .maybeSingle();
+      if (
+        error ||
+        (data?.access_denied_at &&
+          Date.parse(manifest.readStartedAt ?? manifest.cachedAt) <=
+            Date.parse(data.access_denied_at))
+      )
+        return false;
+    }
   } else if (
     source &&
     isProviderId(source.provider) &&
@@ -330,7 +354,8 @@ export async function getCachedListSummary(
 ) {
   try {
     const manifest = await readManifest(listId);
-    if (!manifest || !(await servesSource(manifest, source))) return null;
+    if (!manifest || !(await servesSource(listId, manifest, source)))
+      return null;
     return manifest.genres ?? null;
   } catch (error) {
     console.error(`Failed to read R2 cache summary for ${listId}:`, error);
@@ -348,7 +373,7 @@ export async function getCachedListInfo(listId: string, source?: CacheSource) {
     const manifest = await readManifest(listId);
     if (
       !manifest ||
-      !(await servesSource(manifest, source)) ||
+      !(await servesSource(listId, manifest, source)) ||
       new Date(manifest.cachedAt).getTime() <= 0
     ) {
       return null;
@@ -376,7 +401,7 @@ export async function getCachedList(listId: string, source?: CacheSource) {
     if (
       !current ||
       current.catalog.metas.length === 0 ||
-      !(await servesSource(current.manifest, source))
+      !(await servesSource(listId, current.manifest, source))
     ) {
       return null;
     }
@@ -398,6 +423,7 @@ export async function writeCachedList(
   cachedAt = new Date(),
   source?: CacheSource,
   connection?: ConnectionIdentity,
+  readStartedAt?: Date,
 ) {
   const metas = uniqueMetas(listData.metas);
   if (metas.length === 0) {
@@ -416,6 +442,8 @@ export async function writeCachedList(
     version: CACHE_FORMAT_VERSION,
     generation,
     cachedAt: cachedAt.toISOString(),
+    ...(connection?.provider === "plex" &&
+      readStartedAt && { readStartedAt: readStartedAt.toISOString() }),
     catalogKey: nextCatalogKey,
     metaKeys: catalog.metas.map(metaKey).sort(),
     ...(source ? { source: sourceKey(source) } : {}),
@@ -458,14 +486,14 @@ export async function findCachedMeta(
     const manifest = await readManifest(listId);
     if (
       !manifest ||
-      !(await servesSource(manifest, source)) ||
+      !(await servesSource(listId, manifest, source)) ||
       !hasSortedKey(manifest.metaKeys, target)
     )
       return null;
     const current = await readCatalogWithManifestRefresh(listId, manifest);
     if (
       !current ||
-      !(await servesSource(current.manifest, source)) ||
+      !(await servesSource(listId, current.manifest, source)) ||
       !hasSortedKey(current.manifest.metaKeys, target)
     ) {
       return null;

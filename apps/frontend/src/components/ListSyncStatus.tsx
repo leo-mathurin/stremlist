@@ -212,7 +212,14 @@ export function ListSyncNotice({
           : "bg-warning-50 text-warning-900 ring-warning-200",
       )}
     >
-      <p className="min-w-0 flex-1 text-pretty tabular-nums">{body}</p>
+      <p className="min-w-0 flex-1 text-pretty tabular-nums">
+        {body}
+        {sync.kind === "connection" && onConnect && provider === "plex" && (
+          <span className="mt-1 block text-xs">
+            {PROVIDERS.plex.connectNote}
+          </span>
+        )}
+      </p>
       {sync.kind === "connection" && onConnect && (
         <Button
           type="button"

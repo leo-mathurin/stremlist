@@ -18,7 +18,7 @@ import {
 import type { ProviderId } from "@stremlist/shared/providers";
 import AddonInstallActions from "./AddonInstallActions";
 import { ProviderMark } from "./brand";
-import { CONNECTABLE_PROVIDERS } from "@/lib/provider-groups";
+import { ACTION_PROVIDERS, CONNECTABLE_PROVIDERS } from "@/lib/provider-groups";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
@@ -209,7 +209,7 @@ export default function LegacyChecklist({
           trailing={<ProviderStack providers={CONNECTABLE_PROVIDERS} />}
         >
           <p className="mb-4 text-sm text-pretty text-black/60">
-            {`Connect ${joinProviderLabels(CONNECTABLE_PROVIDERS, "or")}, and rate or mark as watched from Stremio. Your lists come with you.`}
+            {`Connect ${joinProviderLabels(ACTION_PROVIDERS, "or")}, and rate or mark as watched from Stremio. Your lists come with you.`}
           </p>
           <UpgradeStep
             upgradedTo={upgradedTo}

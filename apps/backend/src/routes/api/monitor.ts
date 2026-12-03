@@ -13,6 +13,7 @@ import {
   STATUS_PAGE_PROVIDERS,
 } from "../../providers/status-pages";
 import { SIMKL_API } from "../../providers/simkl/api";
+import { revokePendingPlexGrants } from "../../services/plex-grants";
 import { scheduleBackgroundTask } from "../../lib/background";
 import { failureMessage } from "../../lib/connection-reset";
 import {
@@ -207,7 +208,10 @@ const monitor = new Hono().get("/monitor", async (c) => {
     claimListChecks(),
   ]);
   const results = checks.flatMap(({ probe }) => (probe ? [probe] : []));
-  if (claimed) scheduleBackgroundTask(() => runListChecks(results));
+  if (claimed) {
+    scheduleBackgroundTask(() => revokePendingPlexGrants());
+    scheduleBackgroundTask(() => runListChecks(results));
+  }
   const statusPages = Object.fromEntries(
     checks
       .filter(({ provider }) => STATUS_PAGE_PROVIDERS.includes(provider))

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-11-05T18:21:48.352Z",
+  "createdAt": "2026-12-03T11:23:07.519Z",
   "payload": {
     "actions": [
       {
@@ -42,7 +42,7 @@
       "callIndex": 0,
       "agent": "default"
     },
-    "summary": "The recorded Open flow has already taken effect: configuration for the existing account is open, and its Addon URL field shows http://127.0.0.1:4314/sl_E2eFixtureAccount00001/manifest.json.",
+    "summary": "The recorded Open action has taken effect: the existing Stremlist configuration is open, and its Addon URL field shows http://127.0.0.1:4314/sl_E2eFixtureAccount00001/manifest.json.",
     "startPath": "/",
     "endPath": "/configure?account=sl_E2eFixtureAccount00001",
     "endAnchors": [
@@ -63,7 +63,7 @@
         "name": "Add"
       },
       {
-        "text": "IMDb, Trakt, MDBList, JustWatch, SensCritique and Letterboxd links work."
+        "text": "IMDb, Trakt, MDBList, JustWatch, SensCritique, Letterboxd and Plex links work."
       },
       {
         "text": "Paste a link"
@@ -99,13 +99,13 @@
         "text": "2 people use Stremlist"
       },
       {
-        "role": "heading",
-        "name": "Many sites, one addon"
+        "text": "people use Stremlist"
       },
       {
-        "text": "Paste a link from any of these sites, or connect your Trakt, Simkl or MDBList account."
+        "role": "heading",
+        "name": "Many sites, one addon"
       }
     ],
-    "endWaitMs": 27306
+    "endWaitMs": 40163
   }
 }

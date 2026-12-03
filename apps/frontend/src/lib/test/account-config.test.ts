@@ -15,7 +15,7 @@ import { ACTION_PROVIDERS, CONNECTABLE_PROVIDERS } from "../provider-groups.ts";
 test("names the Providers with Connections and with Actions", () => {
   assert.equal(
     joinProviderLabels(CONNECTABLE_PROVIDERS),
-    "Trakt, Simkl, MDBList and Bingers",
+    "Trakt, Simkl, MDBList, Bingers and Plex",
   );
   assert.equal(
     joinProviderLabels(ACTION_PROVIDERS, "or"),

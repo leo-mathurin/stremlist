@@ -45,7 +45,9 @@ const IMDB_POPULAR = new Set([
 ]);
 
 function isOwnList(ref: string) {
-  return /^(me\/(lists|smart-lists|external)\/|users\/|lists\/)/.test(ref);
+  return /^(me\/(lists|smart-lists|external)\/|users\/|servers\/|lists\/)/.test(
+    ref,
+  );
 }
 
 /**

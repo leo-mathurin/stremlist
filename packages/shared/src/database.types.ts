@@ -371,6 +371,7 @@ export type Database = {
       };
       list_sync_status: {
         Row: {
+          access_denied_at: string | null;
           failing_since: string | null;
           failure_reason: string | null;
           last_attempt_at: string;
@@ -382,6 +383,7 @@ export type Database = {
         };
         ComputedFields: never;
         Insert: {
+          access_denied_at?: string | null;
           failing_since?: string | null;
           failure_reason?: string | null;
           last_attempt_at: string;
@@ -392,6 +394,7 @@ export type Database = {
           title_count?: number | null;
         };
         Update: {
+          access_denied_at?: string | null;
           failing_since?: string | null;
           failure_reason?: string | null;
           last_attempt_at?: string;
@@ -528,6 +531,28 @@ export type Database = {
             referencedColumns: ["id"];
           },
         ];
+      };
+      plex_grant_revocations: {
+        Row: {
+          account_id: string | null;
+          attach_before: string | null;
+          retry_at: string;
+          sealed_token: string;
+        };
+        ComputedFields: never;
+        Insert: {
+          account_id?: string | null;
+          attach_before?: string | null;
+          retry_at?: string;
+          sealed_token: string;
+        };
+        Update: {
+          account_id?: string | null;
+          attach_before?: string | null;
+          retry_at?: string;
+          sealed_token?: string;
+        };
+        Relationships: [];
       };
       provider_outages: {
         Row: {
@@ -1054,6 +1079,12 @@ export type Database = {
       claim_monitor_run: {
         Args: { p_interval_seconds: number; p_name: string };
         Returns: boolean;
+      };
+      claim_plex_revocations: {
+        Args: { p_account_id?: string };
+        Returns: {
+          sealed_token: string;
+        }[];
       };
       claim_simkl_write: {
         Args: {
