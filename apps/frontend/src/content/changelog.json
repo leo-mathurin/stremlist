@@ -1,5 +1,31 @@
 [
   {
+    "version": "v2.23.2",
+    "date": "December 3, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Slow lists show a waiting card, and database errors no longer appear as empty catalogs."
+      },
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Shared lists load faster and missing titles are retried after temporary failures."
+      },
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Public charts stay available during connection errors and slow cache reads return sooner."
+      },
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Public Trakt lists stay available during connection errors."
+      }
+    ]
+  },
+  {
     "version": "v2.23.1",
     "date": "December 3, 2026",
     "changes": [
