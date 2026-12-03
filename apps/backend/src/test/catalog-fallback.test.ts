@@ -126,7 +126,7 @@ describe("catalog route degrades gracefully on fetch failure", () => {
       expect(res.status).toBe(500);
       expect(body.metas).toEqual([]);
       expect(db.getTable("connections")[0].needs_renewal_since).toBeNull();
-      expect(trakt.requests).toEqual([]);
+      if (lookup !== "identity") expect(trakt.requests).toEqual([]);
     },
   );
 
@@ -140,46 +140,55 @@ describe("catalog route degrades gracefully on fetch failure", () => {
     expect(ids(body)).toEqual([CACHED_MOVIE.id]);
   });
 
-  it("serves a waiting card for a slow first IMDb read, then serves the cached titles", async () => {
-    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
-    seedWatchlist();
-    imdb.watchlists.set(OWNER, [CACHED_MOVIE]);
-    const arrived = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    server.use(
-      http.post(IMDB_GRAPHQL, async ({ request }) => {
+  it.each(["IMDb", "R2"])(
+    "serves a waiting card when %s delays a cold catalog, then records the fill",
+    async (slow) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      seedWatchlist();
+      imdb.watchlists.set(OWNER, [CACHED_MOVIE]);
+      const arrived = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      const previous = db.getTable("accounts")[0].last_fetched_at;
+      async function stall() {
         arrived.resolve();
         await release.promise;
-        return imdb.answer(request);
-      }),
-    );
-
-    let response: Awaited<ReturnType<typeof catalog>> | undefined;
-    const pending = catalog().then((result) => {
-      response = result;
-    });
-    try {
-      await arrived.promise;
-      cache.delete(UUID_1);
+      }
+      let blockManifest = slow === "R2";
       server.use(
         http.get(`*/watchlists/${UUID_1}/manifest.json`, async () => {
-          await release.promise;
+          if (blockManifest) await stall();
+        }),
+        http.post(IMDB_GRAPHQL, async ({ request }) => {
+          if (slow === "IMDb") {
+            blockManifest = true;
+            await stall();
+          }
+          return imdb.answer(request);
         }),
       );
-      await vi.advanceTimersByTimeAsync(9_999);
-      expect(response?.res.status).toBe(200);
-      expect(response?.body.metas[0]?.id).toBe("stremlist:queued:imdb");
-      expect(cache.get(UUID_1)).toBeNull();
-      expect(background.scheduled).toBeGreaterThan(0);
-    } finally {
-      release.resolve();
-      await pending;
-      await background.settle();
-    }
-    expect(cache.get(UUID_1)?.data.metas[0]?.id).toBe(CACHED_MOVIE.id);
-    expect(ids((await catalog()).body)).toEqual([CACHED_MOVIE.id]);
-    expect(imdb.requestsOf("WatchListPage")).toHaveLength(1);
-  });
+      let response: Awaited<ReturnType<typeof catalog>> | undefined;
+      const pending = catalog().then((result) => {
+        response = result;
+      });
+      try {
+        await arrived.promise;
+        cache.delete(UUID_1);
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(response?.res.status).toBe(200);
+        expect(response?.body.metas[0]?.id).toBe("stremlist:queued:imdb");
+        expect(cache.get(UUID_1)).toBeNull();
+        expect(background.scheduled).toBeGreaterThan(0);
+      } finally {
+        release.resolve();
+        await pending;
+        await background.settle();
+      }
+      expect(db.getTable("accounts")[0].last_fetched_at).not.toEqual(previous);
+      expect(cache.get(UUID_1)?.data.metas[0]?.id).toBe(CACHED_MOVIE.id);
+      expect(ids((await catalog()).body)).toEqual([CACHED_MOVIE.id]);
+      expect(imdb.requestsOf("WatchListPage")).toHaveLength(1);
+    },
+  );
 
   describe.each([
     ["a private watchlist", privateWatchlist],

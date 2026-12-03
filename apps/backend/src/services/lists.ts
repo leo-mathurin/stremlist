@@ -2,6 +2,7 @@ import type { MergeableList } from "@stremlist/shared/list-merge";
 import type { ProviderId, SourceId } from "@stremlist/shared/providers";
 import {
   PROVIDERS,
+  PUBLIC_SOURCES,
   sourceRequiresConnection,
 } from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
@@ -12,6 +13,7 @@ import type {
   ReadQueue,
 } from "../providers/read-priority";
 import { readQueue, withReadPriority } from "../providers/read-priority";
+import { isChartRef } from "../providers/simkl/trending";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type {
   ProviderAdapter,
@@ -192,16 +194,19 @@ export async function providerContext(
   source: SourceId,
   connectionAccountId: string | null,
 ) {
+  const { provider, sourceRef } = source;
+  const anonymous =
+    PROVIDERS[provider].connection === "none" ||
+    (provider === "simkl"
+      ? isChartRef(sourceRef)
+      : PUBLIC_SOURCES[provider]?.some(({ ref }) => ref === sourceRef));
   const connection =
-    connectionAccountId && PROVIDERS[source.provider].connection !== "none"
-      ? await getConnectionAccess(connectionAccountId, source.provider, {
+    connectionAccountId && !anonymous
+      ? await getConnectionAccess(connectionAccountId, provider, {
           throwOnReadError: true,
         })
       : null;
-  if (
-    !connection &&
-    sourceRequiresConnection(source.provider, source.sourceRef)
-  ) {
+  if (!connection && sourceRequiresConnection(provider, sourceRef)) {
     throw new SourceUnavailableError(
       "needs_connection",
       `${source.provider} ${source.sourceRef} needs a Connection`,
@@ -509,13 +514,14 @@ function refreshList(read: SourceRead, { supersede = false } = {}) {
 }
 
 function continueInBackground(read: SourceRead, refresh: InFlightRefresh) {
+  if (refresh.policy !== "catalog") return;
   scheduleBackgroundTask(async () => {
     const stopped = await refresh.promise.then(
       (fresh) => (fresh.interrupted ? { ticket: fresh.ticket } : null),
       (error: unknown) =>
         error instanceof SourceBusyError ? { ticket: error.ticket } : null,
     );
-    if (!stopped || refresh.policy !== "catalog") return;
+    if (!stopped) return;
     try {
       await refreshList({
         ...read,
@@ -530,22 +536,6 @@ function continueInBackground(read: SourceRead, refresh: InFlightRefresh) {
       );
     }
   });
-}
-
-async function within<T>(promise: Promise<T>, ms: number) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      promise,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => {
-          reject(new SourceBusyError(ms, {}, "The read goes on"));
-        }, ms);
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 function contentGeneration(listId: string, data: SourceCatalogData) {
@@ -580,6 +570,33 @@ interface SourceCatalog {
 }
 
 async function readSourceCatalog(read: SourceRead) {
+  if (read.policy !== "catalog") return loadSourceCatalog(read);
+  const wait = getProvider(read.source.provider).queuedReads
+    ? QUEUED_CATALOG_WAIT_MS
+    : CATALOG_WAIT_MS;
+  const deadline = Promise.withResolvers<null>();
+  const timer = setTimeout(deadline.resolve, wait, null);
+  const work = loadSourceCatalog(read, () => clearTimeout(timer));
+  try {
+    const catalog = await Promise.race([work, deadline.promise]);
+    if (catalog) return catalog;
+    scheduleBackgroundTask(async () => {
+      const { readAt } = await work;
+      if (readAt)
+        await markAccountFetched(read.accountId, "last_fetched_at", readAt);
+    });
+    throw new ListUnavailableError(
+      read.source,
+      "unavailable",
+      "The read goes on",
+      { queued: true },
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
   const { source, cacheKey } = read;
   const rules = READ_POLICIES[read.policy];
   const adapter = getProvider(source.provider);
@@ -591,6 +608,7 @@ async function readSourceCatalog(read: SourceRead) {
     const cached = await getCachedList(cacheKey, source);
     revalidateSource = cached?.cachedAt.getTime() === 0;
     servable = !rules.noCacheFallback && (cached?.data.metas.length ?? 0) > 0;
+    if (servable) onServable?.();
     if (
       cached &&
       cached.data.metas.length > 0 &&
@@ -621,14 +639,8 @@ async function readSourceCatalog(read: SourceRead) {
       priority: servable ? "background" : "interactive",
       revalidateSource,
     });
-    const coldCatalog = read.policy === "catalog" && !servable;
-    if (coldCatalog) continueInBackground(read, refresh);
-    const fresh = await (coldCatalog
-      ? within(
-          refresh.promise,
-          queued ? QUEUED_CATALOG_WAIT_MS : CATALOG_WAIT_MS,
-        )
-      : refresh.promise);
+    if (queued) continueInBackground(read, refresh);
+    const fresh = await refresh.promise;
     return {
       data: fresh.data,
       generation: fresh.generation ?? contentGeneration(cacheKey, fresh.data),

@@ -40,11 +40,14 @@ import { FakeWikidata } from "../../test/helpers/wikidata.test-utils";
 import { encryptSecret } from "../../lib/crypto";
 import { currentReadPriority } from "../../providers/read-priority";
 import { clearTrendingReads } from "../../providers/simkl/trending";
+import { traktProvider } from "../../providers/trakt";
+import { readCatalogSource } from "../public-source-reads";
 import { TRAKT_API, TRAKT_AUTH } from "../../providers/trakt/api";
 import * as listCache from "../list-cache";
 import type { ListRead } from "../lists";
 import {
   getListCatalog,
+  providerContext,
   ListUnavailableError,
   disconnectProvider,
 } from "../lists";
@@ -137,20 +140,6 @@ function config(overrides: Partial<TestRead> = {}) {
     ...overrides,
   };
   return read;
-}
-
-const friendWatchlistPath = "/users/friend/watchlist";
-
-function readFriendWatchlist(accountId: string, listId: string) {
-  return readList(
-    config({
-      accountId,
-      listId,
-      provider: "trakt",
-      sourceRef: friendWatchlistPath.slice(1),
-      allowConnection: true,
-    }),
-  );
 }
 
 function revokedLetterboxdShare(path: string) {
@@ -338,24 +327,47 @@ describe("getListCatalog", () => {
     expect((await readList(config())).metas).toEqual([MOVIE]);
   });
 
-  it("does not retry a public Trakt outage through each account's Connection", async () => {
-    trakt.fail(friendWatchlistPath, 503);
-    const reads = [LIST_ID, OTHER_LIST_ID].map((listId) => {
-      const account = seedAccount();
-      seedConnection(account.id, "trakt");
-      return readFriendWatchlist(account.id, listId);
-    });
-    const results = await Promise.allSettled(reads);
-    expect(results.map((result) => result.status)).toEqual([
+  it.each([
+    ["trakt", "trending"],
+    ["simkl", "trending/movies"],
+    ["simkl", "trending/movies/genre/horror"],
+  ] as const)(
+    "reads %s %s without a Connection lookup",
+    async (provider, sourceRef) => {
+      db.tableErrors.set("connections", "ECONNRESET");
+      await expect(
+        providerContext({ provider, sourceRef }, seedAccount().id),
+      ).resolves.toEqual({ connection: null });
+    },
+  );
+
+  it("does not retry a shared Trakt outage through either account's Connection", async () => {
+    const source = {
+      provider: "trakt",
+      sourceRef: "users/friend/watchlist",
+    } as const;
+    const path = "/" + source.sourceRef;
+    trakt.fail(path, 503);
+    const contexts = await Promise.all(
+      [seedAccount(), seedAccount()].map(({ id }) => {
+        seedConnection(id, "trakt");
+        return providerContext(source, id);
+      }),
+    );
+    const results = await Promise.allSettled(
+      contexts.map((ctx) =>
+        readCatalogSource(traktProvider, source.sourceRef, ctx),
+      ),
+    );
+    expect(results.map(({ status }) => status)).toEqual([
       "rejected",
       "rejected",
     ]);
-    expect(
-      trakt.requestsOf(friendWatchlistPath).map(({ token }) => token),
-    ).toEqual([null]);
+    expect(trakt.requestsOf(path).map(({ token }) => token)).toEqual([null]);
   });
 
   it("keeps a private Trakt fallback local to the account that can read it", async () => {
+    const friendWatchlistPath = "/users/friend/watchlist";
     serveTrakt(friendWatchlistPath, [MOVIE]);
     const tokens: (string | null)[] = [];
     server.use(
@@ -369,10 +381,17 @@ describe("getListCatalog", () => {
     );
     const account = seedAccount();
     seedConnection(account.id, "trakt", { accessToken: "friend-access" });
-    const catalog = await readFriendWatchlist(account.id, LIST_ID);
-    expect(catalog.metas.map(({ id }) => id)).toEqual([MOVIE.id]);
+    const read = config({
+      provider: "trakt",
+      sourceRef: friendWatchlistPath.slice(1),
+      allowConnection: true,
+      accountId: account.id,
+    });
+    expect((await readList(read)).metas.map(({ id }) => id)).toEqual([
+      MOVIE.id,
+    ]);
     await expect(
-      readFriendWatchlist(seedAccount().id, OTHER_LIST_ID),
+      readList({ ...read, accountId: seedAccount().id, listId: OTHER_LIST_ID }),
     ).rejects.toMatchObject({ reason: "private" });
     expect(tokens).toEqual([null, "Bearer friend-access", null]);
   });

@@ -15,11 +15,7 @@ const reads = new LruCache<string, Promise<CatalogSnapshot>>({
   maxWeight: 64 * 1024 * 1024,
 });
 
-const anonymousProviders = new Set<ProviderAdapter["id"]>([
-  "imdb",
-  "senscritique",
-  "justwatch",
-]);
+const anonymousProviders = ["imdb", "senscritique", "justwatch"];
 
 function sourceAccess(
   provider: ProviderAdapter["id"],
@@ -27,7 +23,7 @@ function sourceAccess(
   username?: string | null,
 ) {
   if (provider !== "trakt")
-    return anonymousProviders.has(provider) ? "public" : "direct";
+    return anonymousProviders.includes(provider) ? "public" : "direct";
   const source = parseTraktRef(ref);
   if (!source || isPersonal(source)) return "direct";
   if ("user" in source)
