@@ -159,9 +159,7 @@ export async function metadataById(
   serverHeaders?: Record<string, string>,
 ) {
   const found = new Map<string, Metadata>();
-  const unique = [...new Set(ids)];
-  for (let i = 0; i < unique.length; i += 50) {
-    const chunk = unique.slice(i, i + 50);
+  async function readBatch(chunk: string[]) {
     try {
       const data = await get(
         origin + "/library/metadata/" + chunk.map(encodeURIComponent).join(","),
@@ -192,7 +190,16 @@ export async function metadataById(
         )
       )
         throw error;
+      if (chunk.length > 1) {
+        const middle = Math.ceil(chunk.length / 2);
+        await readBatch(chunk.slice(0, middle));
+        await readBatch(chunk.slice(middle));
+      }
     }
+  }
+  const unique = [...new Set(ids)];
+  for (let i = 0; i < unique.length; i += 50) {
+    await readBatch(unique.slice(i, i + 50));
   }
   return found;
 }

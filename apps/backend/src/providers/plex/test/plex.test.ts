@@ -193,6 +193,27 @@ describe("Plex source reads", () => {
     );
     expect([...found.keys()]).toEqual(ids.slice(1));
   });
+  it("isolates a deleted title when Discover refuses the entire metadata batch", async () => {
+    server.use(
+      http.get(DISCOVER + "/library/metadata/:ids", ({ params }) => {
+        const ids = String(params.ids).split(",");
+        if (ids.includes("2")) return new HttpResponse(null, { status: 404 });
+        return HttpResponse.json({
+          MediaContainer: {
+            size: ids.length,
+            Metadata: ids.map((ratingKey) => ({ ratingKey, type: "movie" })),
+          },
+        });
+      }),
+    );
+    const found = await metadataById(plexReader(connection("batch-404")), [
+      "1",
+      "2",
+      "3",
+      "4",
+    ]);
+    expect([...found.keys()]).toEqual(["1", "3", "4"]);
+  });
   it("recognizes the Community response after an owner deletes a custom list", async () => {
     server.use(
       http.post("https://community.plex.tv/api", () =>
