@@ -27,10 +27,12 @@ const MEMORY_CACHE_TTL_MS = 60_000;
 const MEMORY_CACHE_MAX_ENTRIES = 100;
 const CATALOG_MEMORY_MAX_WEIGHT = 24 * 1024 * 1024;
 /**
- * Re-upload an unchanged catalog blob before the 30-day R2 lifecycle rule
- * (`expire-inactive-cache`) deletes it.
+ * Reuse an unchanged catalog blob for at most one day. The 30-day R2 lifecycle
+ * rule (`expire-inactive-cache`) counts from the upload, so a short window
+ * keeps the blob alive at least 29 days after the last refresh, close to the
+ * manifest that points to it.
  */
-export const GENERATION_MAX_REUSE_AGE_MS = 20 * 24 * 60 * 60_000;
+export const GENERATION_MAX_REUSE_AGE_MS = 24 * 60 * 60_000;
 const MAX_MANIFEST_WRITE_ATTEMPTS = 4;
 
 const stremioMetaSchema = z.object({
@@ -426,8 +428,13 @@ export async function getCachedList(listId: string, source?: CacheSource) {
   }
 }
 
-function contentHashOf(catalogJson: string) {
-  return createHash("sha256").update(catalogJson).digest("hex");
+function hashIgnoringEnrichedAt(catalog: CatalogObject) {
+  const metas = catalog.metas.map(
+    ({ enrichedAt: _enrichedAt, ...meta }) => meta,
+  );
+  return createHash("sha256")
+    .update(JSON.stringify({ ...catalog, metas }))
+    .digest("hex");
 }
 
 function canReuseGeneration(
@@ -485,7 +492,7 @@ export async function writeCachedList(
     metas,
   });
   const catalogJson = JSON.stringify(catalog);
-  const contentHash = contentHashOf(catalogJson);
+  const contentHash = hashIgnoringEnrichedAt(catalog);
   const metaKeys = catalog.metas.map(metaKey).sort();
   const genres = {
     movie: collectGenres(catalog.metas, "movie"),

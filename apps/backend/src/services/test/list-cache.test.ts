@@ -589,7 +589,30 @@ describe("R2 watchlist cache", () => {
     expect((await getCachedList(id))?.data.metas).toEqual([third]);
   });
 
-  it("reuses unchanged generations under 20 days, uploads on change, and re-uploads after 20 days", async () => {
+  it("reuses a generation when only enrichedAt changed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.parse("2026-10-01T00:00:00.000Z");
+    vi.setSystemTime(start);
+    const id = watchlistId();
+    const gen1 = await writeCachedList(
+      id,
+      { metas: [{ ...MOVIE, enrichedAt: new Date(start).toISOString() }] },
+      new Date(start),
+    );
+
+    const later = start + 10 * 60_000;
+    vi.setSystemTime(later);
+    r2Puts.count = 0;
+    const gen2 = await writeCachedList(
+      id,
+      { metas: [{ ...MOVIE, enrichedAt: new Date(later).toISOString() }] },
+      new Date(later),
+    );
+    expect(gen2).toBe(gen1);
+    expect(r2Puts.count).toBe(1);
+  });
+
+  it("reuses unchanged generations for one day, uploads on change, and re-uploads after one day", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-10-01T00:00:00.000Z");
     vi.setSystemTime(start);
