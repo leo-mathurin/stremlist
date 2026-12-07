@@ -362,7 +362,7 @@ export async function deleteAccount(accountId: string) {
   }
 }
 
-const LAST_FETCHED_THROTTLE_MS = 2 * 60_000;
+const LAST_FETCHED_THROTTLE_MS = 30_000;
 const recentFetchedWrites = new LruCache<string, true>({
   maxEntries: 10_000,
   ttlMs: LAST_FETCHED_THROTTLE_MS,
@@ -377,7 +377,7 @@ export function forgetLastFetchedThrottle() {
  * Remember when the Account was last read from its Providers. Never throws:
  * a failed write is logged and must not fail the read that it describes.
  * Catalog-path callers pass `{ throttle: true }` to skip repeat writes within
- * two minutes on the same instance; manual refreshes never throttle.
+ * 30 seconds on the same instance; manual refreshes never throttle.
  */
 export async function markAccountFetched(
   accountId: string,

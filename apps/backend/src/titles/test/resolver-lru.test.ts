@@ -99,7 +99,7 @@ describe("resolver process LRU", () => {
     expect(titleIdMapReads()).toHaveLength(0);
   });
 
-  it("caches unresolved rows until retry_after and queries again once retry_after passes", async () => {
+  it("keeps unresolved rows out of memory so a mapping resolved elsewhere shows on the next read", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-12-07T12:00:00.000Z");
     vi.setSystemTime(start);
@@ -115,7 +115,7 @@ describe("resolver process LRU", () => {
       tmdb(7),
     ]);
     expect(beforeExpiry.unresolvedEntries).toHaveLength(1);
-    expect(titleIdMapReads()).toHaveLength(0);
+    expect(titleIdMapReads()).toHaveLength(1);
 
     vi.setSystemTime(start + DAY + 1_000);
     postgrestRequests.length = 0;

@@ -9,7 +9,10 @@ import {
 } from "vite-plus/test";
 import { z } from "zod";
 import app from "../../index.js";
-import { forgetAccountContextCache } from "../account-context.js";
+import {
+  forgetAccountContextCache,
+  getAccountContext,
+} from "../account-context.js";
 import { forgetLastFetchedThrottle } from "../accounts.js";
 import { getConnectionAccess } from "../connections.js";
 import {
@@ -317,6 +320,23 @@ describe("Stremio hot path request counts and etag validation", () => {
     ).toHaveLength(1);
   });
 
+  it("does not join a context RPC that started more than 50 ms earlier", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.parse("2026-12-07T12:00:00.000Z");
+    vi.setSystemTime(start);
+    const account = seedAccount();
+
+    clearLog();
+    const first = getAccountContext(account.id);
+    vi.setSystemTime(start + 60);
+    const second = getAccountContext(account.id);
+    expect(second).not.toBe(first);
+    await Promise.all([first, second]);
+    expect(
+      postgrestRequests.filter((r) => r.rpc === "stremio_account_context"),
+    ).toHaveLength(2);
+  });
+
   it("never caches a null context so a legacy key created on /manifest.json is visible immediately", async () => {
     const legacyKey = "ur55555555";
     const before = await app.request(
@@ -606,7 +626,7 @@ describe("PATCH accounts diet", () => {
       ),
     ).toHaveLength(1);
 
-    vi.setSystemTime(start + 30_000);
+    vi.setSystemTime(start + 20_000);
     clearLog();
     await app.request(
       `/${account.id}/catalog/movie/wl-${LIST_IDS[1]}-movie.json`,
@@ -632,7 +652,7 @@ describe("PATCH accounts diet", () => {
       new Date(start + 90_000).toISOString(),
     );
 
-    vi.setSystemTime(start + 90_000 + 2 * 60_000 + 1_000);
+    vi.setSystemTime(start + 90_000 + 30_000 + 1_000);
     cache.delete(LIST_IDS[0]);
     clearLog();
     await app.request(

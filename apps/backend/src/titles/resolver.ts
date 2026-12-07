@@ -47,23 +47,13 @@ function cacheKey(key: ResolutionKey) {
   return `${key.namespace}\u0000${key.externalId}`;
 }
 
-function rememberRow(row: CacheRow, now = Date.now()) {
+function rememberRow(row: CacheRow) {
   const key = cacheKey({
     namespace: row.namespace,
     externalId: row.external_id,
   });
-  if (row.imdb_id) {
-    memoryCache.set(key, row);
-    return;
-  }
-  if (row.retry_after) {
-    const remainingMs = Date.parse(row.retry_after) - now;
-    if (remainingMs > 0) {
-      memoryCache.set(key, row, { ttlMs: remainingMs });
-      return;
-    }
-  }
-  memoryCache.delete(key);
+  if (row.imdb_id) memoryCache.set(key, row);
+  else memoryCache.delete(key);
 }
 
 /** For tests: forget cached `title_id_map` rows in memory. */
@@ -88,7 +78,6 @@ async function readCache(keys: ResolutionKey[]) {
     ids.push(key.externalId);
     byNamespace.set(key.namespace, ids);
   }
-  const now = Date.now();
   for (const [namespace, ids] of byNamespace) {
     for (let start = 0; start < ids.length; start += CACHE_QUERY_CHUNK) {
       const { data, error } = await supabase
@@ -105,7 +94,7 @@ async function readCache(keys: ResolutionKey[]) {
           cacheKey({ namespace: row.namespace, externalId: row.external_id }),
           row,
         );
-        rememberRow(row, now);
+        rememberRow(row);
       }
     }
   }
@@ -144,7 +133,7 @@ async function writeCache(
     return;
   }
   for (const record of records) {
-    rememberRow(record, now);
+    rememberRow(record);
   }
 }
 

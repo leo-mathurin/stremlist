@@ -64,7 +64,11 @@ const etagOnlySchema = z.object({
 });
 
 const cache = new LruCache<string, CachedContext>({ maxEntries: 5_000 });
-const inFlight = new Map<string, Promise<AccountContext | null>>();
+const JOIN_WINDOW_MS = 50;
+const inFlight = new Map<
+  string,
+  { promise: Promise<AccountContext | null>; startedAt: number }
+>();
 
 function parseContext(
   data: z.infer<typeof fullContextSchema>,
@@ -130,7 +134,9 @@ async function fetchAccountContext(
 /**
  * Load an Account's Stremio read context in one database-validated RPC call.
  * Always validates the cached etag against Postgres (zero staleness), never
- * caches null results, and coalesces concurrent requests for the same key.
+ * caches null results, and coalesces requests for the same key only with an
+ * RPC that started less than 50 ms earlier, so a joined answer is never older
+ * than one short round trip.
  */
 export function getAccountContext(key: string) {
   const via: AddonAccess | null = ACCOUNT_ID_PATTERN.test(key)
@@ -140,14 +146,17 @@ export function getAccountContext(key: string) {
       : null;
   if (!via) return Promise.resolve(null);
 
+  const now = Date.now();
   const running = inFlight.get(key);
-  if (running) return running;
+  if (running && now - running.startedAt < JOIN_WINDOW_MS) {
+    return running.promise;
+  }
 
   const cached = cache.get(key);
   const promise = fetchAccountContext(key, via, cached).finally(() => {
-    if (inFlight.get(key) === promise) inFlight.delete(key);
+    if (inFlight.get(key)?.promise === promise) inFlight.delete(key);
   });
-  inFlight.set(key, promise);
+  inFlight.set(key, { promise, startedAt: now });
   return promise;
 }
 
