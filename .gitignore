@@ -50,6 +50,9 @@ lerna-debug.log*
 # Supabase CLI local state
 supabase/.temp/
 
+# Wrangler local state
+.wrangler/
+
 # Test artifacts
 test-results/
 
