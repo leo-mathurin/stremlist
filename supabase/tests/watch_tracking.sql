@@ -261,4 +261,132 @@ BEGIN
   ASSERT (SELECT count(*) FROM public.watch_sweep_accounts(ARRAY[8]::smallint[])) = 0;
 END;
 $$;
+
+-- Preflight: sees due rows and expired leases, ignores held leases and future
+-- rows, reports the Simkl backlog, and mutates nothing.
+DO $$
+DECLARE
+  p jsonb;
+  lease uuid := gen_random_uuid();
+  reads_before jsonb;
+  writes_before jsonb;
+  gate_before jsonb;
+  cursor_before jsonb;
+BEGIN
+  DELETE FROM public.watch_reads;
+  DELETE FROM public.watch_writes;
+  INSERT INTO public.watch_tracking (account_id, sweep_slot, baseline_at)
+  VALUES ('sl_watchtrackingtest000000', 7, now())
+  ON CONFLICT (account_id) DO NOTHING;
+  INSERT INTO public.connections (account_id, provider, provider_username, access_token, redirect_uri)
+  VALUES ('sl_watchtrackingtest000000', 'simkl', 'alice', 'enc', 'http://127.0.0.1:7001/oauth/simkl/callback')
+  ON CONFLICT (account_id, provider) DO NOTHING;
+  INSERT INTO public.watch_destinations (account_id, provider)
+  VALUES ('sl_watchtrackingtest000000', 'trakt'), ('sl_watchtrackingtest000000', 'simkl')
+  ON CONFLICT (account_id, provider) DO NOTHING;
+
+  -- Idle queues.
+  p := public.watch_cron_preflight();
+  ASSERT NOT (p->>'reads_due')::boolean
+    AND NOT (p->>'writes_due')::boolean
+    AND NOT (p->>'simkl_writes_due')::boolean
+    AND (p->>'simkl_backlog_seconds')::double precision = 0, p::text;
+
+  -- Future rows are ignored.
+  INSERT INTO public.watch_reads (
+    account_id, item_id, item_type, video_id, due_at, phase, cycle_started_at
+  ) VALUES (
+    'sl_watchtrackingtest000000', 'tt0000100', 'movie', 'tt0000100',
+    now() + interval '5 minutes', 'warmup', now()
+  );
+  INSERT INTO public.watch_writes (
+    account_id, provider, imdb_id, item_type, watched_at, due_at
+  ) VALUES
+    ('sl_watchtrackingtest000000', 'trakt', 'tt0000101', 'movie', now(), now() + interval '5 minutes'),
+    ('sl_watchtrackingtest000000', 'simkl', 'tt0000102', 'movie', now(), now() + interval '5 minutes');
+  p := public.watch_cron_preflight();
+  ASSERT NOT (p->>'reads_due')::boolean
+    AND NOT (p->>'writes_due')::boolean
+    AND NOT (p->>'simkl_writes_due')::boolean
+    AND (p->>'simkl_backlog_seconds')::double precision = 0, p::text;
+
+  -- Due read: seen when unlocked, ignored when lease is held, seen when lease expired.
+  UPDATE public.watch_reads SET due_at = now() - interval '1 second'
+  WHERE account_id = 'sl_watchtrackingtest000000' AND item_id = 'tt0000100';
+  p := public.watch_cron_preflight();
+  ASSERT (p->>'reads_due')::boolean AND NOT (p->>'writes_due')::boolean AND NOT (p->>'simkl_writes_due')::boolean, p::text;
+  UPDATE public.watch_reads SET locked_until = now() + interval '60 seconds', lease_token = lease
+  WHERE account_id = 'sl_watchtrackingtest000000' AND item_id = 'tt0000100';
+  p := public.watch_cron_preflight();
+  ASSERT NOT (p->>'reads_due')::boolean, 'held read lease must be ignored: ' || p::text;
+  UPDATE public.watch_reads SET locked_until = now() - interval '1 second'
+  WHERE account_id = 'sl_watchtrackingtest000000' AND item_id = 'tt0000100';
+  p := public.watch_cron_preflight();
+  ASSERT (p->>'reads_due')::boolean, 'expired read lease must be seen: ' || p::text;
+
+  -- Non-Simkl write: due, held lease, expired lease.
+  UPDATE public.watch_writes SET due_at = now() - interval '1 second'
+  WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'trakt';
+  p := public.watch_cron_preflight();
+  ASSERT (p->>'writes_due')::boolean AND NOT (p->>'simkl_writes_due')::boolean, p::text;
+  UPDATE public.watch_writes SET locked_until = now() + interval '60 seconds', lease_token = lease
+  WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'trakt';
+  p := public.watch_cron_preflight();
+  ASSERT NOT (p->>'writes_due')::boolean, 'held non-Simkl write lease must be ignored: ' || p::text;
+  UPDATE public.watch_writes SET locked_until = now() - interval '1 second'
+  WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'trakt';
+  p := public.watch_cron_preflight();
+  ASSERT (p->>'writes_due')::boolean, 'expired non-Simkl write lease must be seen: ' || p::text;
+
+  -- Simkl write: due, backlog seconds match watch_simkl_backlog, held lease, expired lease, retry.
+  UPDATE public.watch_writes
+  SET due_at = now() - interval '1 second', detected_at = now() - interval '12 minutes'
+  WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl';
+  p := public.watch_cron_preflight();
+  ASSERT (p->>'simkl_writes_due')::boolean
+    AND (p->>'simkl_backlog_seconds')::double precision = public.watch_simkl_backlog()
+    AND (p->>'simkl_backlog_seconds')::double precision >= 700, p::text;
+  UPDATE public.watch_writes SET locked_until = now() + interval '60 seconds', lease_token = lease
+  WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl';
+  p := public.watch_cron_preflight();
+  ASSERT NOT (p->>'simkl_writes_due')::boolean
+    AND (p->>'simkl_backlog_seconds')::double precision = public.watch_simkl_backlog()
+    AND (p->>'simkl_backlog_seconds')::double precision >= 700,
+    'held Simkl lease hides due flag while backlog matches watch_simkl_backlog: ' || p::text;
+  UPDATE public.watch_writes SET locked_until = now() - interval '1 second'
+  WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl';
+  p := public.watch_cron_preflight();
+  ASSERT (p->>'simkl_writes_due')::boolean, 'expired Simkl lease must be seen: ' || p::text;
+
+  -- Preflight changes nothing in any table.
+  SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.account_id, r.item_id), '[]'::jsonb) INTO reads_before FROM public.watch_reads r;
+  SELECT coalesce(jsonb_agg(to_jsonb(w) ORDER BY w.id), '[]'::jsonb) INTO writes_before FROM public.watch_writes w;
+  SELECT coalesce(jsonb_agg(to_jsonb(g) ORDER BY g.id), '[]'::jsonb) INTO gate_before FROM public.watch_simkl_gate g;
+  SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.id), '[]'::jsonb) INTO cursor_before FROM public.watch_sweep_cursor c;
+  PERFORM public.watch_cron_preflight();
+  ASSERT (SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.account_id, r.item_id), '[]'::jsonb) FROM public.watch_reads r) = reads_before, 'watch_reads changed';
+  ASSERT (SELECT coalesce(jsonb_agg(to_jsonb(w) ORDER BY w.id), '[]'::jsonb) FROM public.watch_writes w) = writes_before, 'watch_writes changed';
+  ASSERT (SELECT coalesce(jsonb_agg(to_jsonb(g) ORDER BY g.id), '[]'::jsonb) FROM public.watch_simkl_gate g) = gate_before, 'watch_simkl_gate changed';
+  ASSERT (SELECT coalesce(jsonb_agg(to_jsonb(c) ORDER BY c.id), '[]'::jsonb) FROM public.watch_sweep_cursor c) = cursor_before, 'watch_sweep_cursor changed';
+
+  -- Retries are due for Simkl writes but do not count toward backlog.
+  UPDATE public.watch_writes SET attempts = 1
+  WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl';
+  p := public.watch_cron_preflight();
+  ASSERT (p->>'simkl_writes_due')::boolean
+    AND (p->>'simkl_backlog_seconds')::double precision = 0, p::text;
+END;
+$$;
+
+-- Only the service role may call watch_cron_preflight.
+RESET ROLE;
+SET LOCAL ROLE anon;
+DO $$
+BEGIN
+  PERFORM public.watch_cron_preflight();
+  RAISE EXCEPTION 'anon must not call watch_cron_preflight';
+EXCEPTION WHEN insufficient_privilege THEN
+  NULL;
+END;
+$$;
 ROLLBACK;

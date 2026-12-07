@@ -386,13 +386,6 @@ export async function processWrites(deadline: number) {
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** The age of the oldest Simkl write never tried yet, in seconds. */
-export async function simklBacklogSeconds() {
-  const { data, error } = await supabase.rpc("watch_simkl_backlog");
-  if (error) throw error;
-  return data;
-}
-
 /**
  * Simkl writes through the global limiter, until `deadline`. Each group
  * waits for its own slot, so the fast rate is reached even when one answer

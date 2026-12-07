@@ -1,4 +1,6 @@
+import { z } from "zod";
 import { isConnectionReset } from "../../lib/connection-reset";
+import { supabase } from "../../lib/supabase";
 import type { ReadStats } from "./reads";
 import { processReads } from "./reads";
 import type { SweepStats } from "./sweep";
@@ -8,12 +10,44 @@ import {
   processSimklWrites,
   processWrites,
   SIMKL_BACKLOG_ALERT_SECONDS,
-  simklBacklogSeconds,
 } from "./writes";
 
 const READ_BUDGET_MS = 35_000;
 const RUN_BUDGET_MS = 50_000;
 const WRITE_BUDGET_MS = 40_000;
+
+const preflightSchema = z.object({
+  reads_due: z.boolean(),
+  writes_due: z.boolean(),
+  simkl_writes_due: z.boolean(),
+  simkl_backlog_seconds: z.number(),
+});
+
+async function watchCronPreflight() {
+  const { data, error } = await supabase.rpc("watch_cron_preflight");
+  if (error) throw error;
+  return preflightSchema.parse(data);
+}
+
+function emptyReadStats() {
+  return {
+    claimed: 0,
+    read: 0,
+    failed: 0,
+    detected: 0,
+    maxLagMs: 0,
+  } satisfies ReadStats;
+}
+
+function emptyWriteStats() {
+  return {
+    sent: 0,
+    failed: 0,
+    gaveUp: 0,
+    resets: 0,
+    rateLimited: false,
+  } satisfies WriteStats;
+}
 
 export interface CronReport {
   ok: boolean;
@@ -84,12 +118,20 @@ export async function runWatchCron() {
       return undefined;
     }
   };
-  report.simklBacklogSeconds = await step("simkl backlog", simklBacklogSeconds);
+  const preflight = await step("preflight", watchCronPreflight);
+  if (preflight) report.simklBacklogSeconds = preflight.simkl_backlog_seconds;
+  const readsDue = preflight?.reads_due ?? true;
+  const writesDue = preflight?.writes_due ?? true;
+  const simklWritesDue = preflight?.simkl_writes_due ?? true;
   await Promise.all([
     (async () => {
       const [reads, writes] = await Promise.all([
-        step("reads", () => processReads(started + READ_BUDGET_MS)),
-        step("writes", () => processWrites(started + WRITE_BUDGET_MS)),
+        readsDue
+          ? step("reads", () => processReads(started + READ_BUDGET_MS))
+          : emptyReadStats(),
+        writesDue
+          ? step("writes", () => processWrites(started + WRITE_BUDGET_MS))
+          : emptyWriteStats(),
       ]);
       report.reads = reads;
       report.writes = writes;
@@ -116,12 +158,14 @@ export async function runWatchCron() {
       );
     })(),
     (async () => {
-      report.simkl = await step("simkl writes", () =>
-        processSimklWrites(
-          started + RUN_BUDGET_MS,
-          report.simklBacklogSeconds ?? 0,
-        ),
-      );
+      report.simkl = simklWritesDue
+        ? await step("simkl writes", () =>
+            processSimklWrites(
+              started + RUN_BUDGET_MS,
+              report.simklBacklogSeconds ?? 0,
+            ),
+          )
+        : emptyWriteStats();
     })(),
   ]);
   report.ok = report.errors.length === 0 && report.resets.length === 0;

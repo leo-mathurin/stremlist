@@ -1454,6 +1454,7 @@ export type Database = {
           baseline_at: string;
         }[];
       };
+      watch_cron_preflight: { Args: Record<PropertyKey, never>; Returns: Json };
       watch_destination_list: {
         Args: { p_account_id: string };
         Returns: string[];
