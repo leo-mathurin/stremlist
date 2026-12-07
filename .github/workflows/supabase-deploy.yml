@@ -140,9 +140,61 @@ jobs:
       - name: Push supabase/config.toml
         run: supabase config push --project-ref "$SUPABASE_PROJECT_REF" --yes --workdir .
 
+  title-cache:
+    name: Deploy title cache (D1 + Worker)
+    needs: [release, apply]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: cloudflare-prod
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      RELEASE_SHA: ${{ needs.release.outputs.sha }}
+    steps:
+      - name: Check Cloudflare deploy secrets
+        id: check
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN or CLOUDFLARE_ACCOUNT_ID is not set in the cloudflare-prod environment. Skipping D1 migrations and title-cache Worker deploy."
+            {
+              echo "## Title cache (Cloudflare D1 + Worker)"
+              echo ""
+              echo "Skipped: \`CLOUDFLARE_API_TOKEN\` or \`CLOUDFLARE_ACCOUNT_ID\` is not set in the \`cloudflare-prod\` environment. See \`docs/production-deploy.md\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.check.outputs.enabled == 'true'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.release.outputs.sha }}
+
+      - if: steps.check.outputs.enabled == 'true'
+        uses: ./.github/actions/setup
+
+      - if: steps.check.outputs.enabled == 'true'
+        name: Refuse an overtaken release
+        run: node .github/scripts/release-sha.mjs assert "$RELEASE_SHA"
+
+      - if: steps.check.outputs.enabled == 'true'
+        name: Install dependencies
+        run: bun ci
+
+      - if: steps.check.outputs.enabled == 'true'
+        name: Apply D1 migrations
+        working-directory: apps/title-cache
+        run: bunx wrangler d1 migrations apply stremlist-titles --remote
+
+      - if: steps.check.outputs.enabled == 'true'
+        name: Deploy title-cache Worker
+        working-directory: apps/title-cache
+        run: bunx wrangler deploy
+
   publish:
     name: Publish on Vercel
-    needs: [release, build, apply]
+    needs: [release, build, apply, title-cache]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: vercel-prod
