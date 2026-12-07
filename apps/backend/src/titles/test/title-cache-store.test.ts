@@ -27,6 +27,11 @@ import { db, resetRpc } from "../../test/helpers/mock-supabase.js";
 import { useMswServer } from "../../test/helpers/msw.test-utils.js";
 import { resetR2 } from "../../test/helpers/r2.test-utils.js";
 import { FakeTitleCacheWorker } from "../../test/helpers/title-cache.test-utils.js";
+import {
+  readStoredTranslations,
+  resetTitleCacheStore,
+  writeStoredTranslations,
+} from "../title-cache-store";
 import { findPosters, resetPosterMemory } from "../title-posters";
 import {
   findTranslations,
@@ -253,6 +258,41 @@ describe("title-cache store adapter", () => {
       poster: "https://image.tmdb.org/t/p/w500/dune-tmdb.jpg",
     });
     expect(worker.requests.length).toBeGreaterThan(requestsDuringOutage);
+  });
+
+  it("keeps reading from the Worker when writes fail, and does not pause on a 400", async () => {
+    enableWorker();
+    vi.spyOn(console, "warn");
+    vi.spyOn(console, "error");
+    worker.seedTranslation({
+      language: "it-IT",
+      imdb_id: DUNE.id,
+      title: "Dune - Parte due",
+      description: null,
+      checked_at: new Date().toISOString(),
+    });
+    const row = {
+      imdb_id: ALIEN.id,
+      title: "Alien",
+      description: null,
+      checked_at: new Date().toISOString(),
+    };
+    const paths = () => worker.requests.map((request) => request.path);
+
+    worker.putStatus = 503;
+    await writeStoredTranslations("it-IT", [row]);
+    await writeStoredTranslations("it-IT", [row]);
+    expect(paths()).toEqual(["/translations/put"]);
+    const rows = await readStoredTranslations("it-IT", [DUNE.id]);
+    expect(rows.map((stored) => stored.title)).toEqual(["Dune - Parte due"]);
+    expect(paths()).toEqual(["/translations/put", "/translations/get"]);
+
+    resetTitleCacheStore();
+    worker.requests.length = 0;
+    worker.putStatus = 400;
+    await writeStoredTranslations("it-IT", [row]);
+    await writeStoredTranslations("it-IT", [row]);
+    expect(paths()).toEqual(["/translations/put", "/translations/put"]);
   });
 
   it("fails open on Worker 429 and pauses Worker calls for 60s", async () => {

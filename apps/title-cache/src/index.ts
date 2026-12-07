@@ -112,7 +112,7 @@ export default {
     ctx.waitUntil(
       pruneExpired(env.DB).then((summary) => {
         console.log(
-          `Pruned ${summary.translationsDeleted} translations and ${summary.postersDeleted} posters (${summary.rowsWritten} rows written)`,
+          `Pruned ${summary.translationsDeleted} translations and ${summary.postersDeleted} posters (${summary.rowsRead} rows read, ${summary.rowsWritten} rows written)`,
         );
       }),
     );

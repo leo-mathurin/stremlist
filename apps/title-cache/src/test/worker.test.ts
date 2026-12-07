@@ -350,6 +350,30 @@ describe("title-cache Worker", () => {
     expect(missingTrans.rowsRead).toBe(5);
   });
 
+  it("reads each table about once per prune run, whatever the number of batches", async () => {
+    const now = Date.now();
+    const fresh = new Date(now - 24 * 60 * 60_000).toISOString();
+    const expired = new Date(now - FOUND_TTL_MS - 60_000).toISOString();
+    const rows = Array.from({ length: 60 }, (_, index) => ({
+      imdb_id: `tt${String(index).padStart(7, "0")}`,
+      title: `Title ${index}`,
+      description: null,
+      checked_at: index >= 40 && index % 2 === 0 ? expired : fresh,
+    }));
+    await post("/translations/put", { language: "pt-BR", rows });
+
+    const env = await worker.getEnv();
+    const result = await pruneExpired(env.DB, {
+      nowMs: now,
+      batchSize: 2,
+      maxBatches: 20,
+    });
+    expect(result.translationsDeleted).toBe(10);
+    expect(result.batches).toBe(7);
+    expect(result.rowsRead).toBeGreaterThanOrEqual(rows.length);
+    expect(result.rowsRead).toBeLessThan(rows.length * 2);
+  });
+
   it("prunes expired rows in bounded batches and through the scheduled Cron Trigger", async () => {
     const now = Date.now();
     const freshFound = new Date(now - 10 * 24 * 60 * 60_000).toISOString();

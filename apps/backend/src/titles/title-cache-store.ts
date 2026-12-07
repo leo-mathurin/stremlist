@@ -37,7 +37,9 @@ const putResponseSchema = z.object({
 export type StoredTranslationRow = z.infer<typeof storedTranslationRowSchema>;
 export type StoredPosterRow = z.infer<typeof storedPosterRowSchema>;
 
-let workerPausedUntil = 0;
+type WorkerLane = "read" | "write";
+
+const workerPausedUntil: Record<WorkerLane, number> = { read: 0, write: 0 };
 
 function workerConfig() {
   const url = process.env.TITLE_CACHE_URL?.trim();
@@ -46,23 +48,32 @@ function workerConfig() {
   return { url: url.replace(/\/$/, ""), token };
 }
 
-function pauseWorker(reason: string) {
-  if (Date.now() >= workerPausedUntil) {
+function isPaused(lane: WorkerLane) {
+  return Date.now() < workerPausedUntil[lane];
+}
+
+function pauseWorker(lane: WorkerLane, reason: string) {
+  if (!isPaused(lane)) {
     console.warn(
-      "Title cache Worker unavailable, pausing Worker calls for 60s:",
+      `Title cache Worker unavailable, pausing Worker ${lane}s for 60s:`,
       reason,
     );
   }
-  workerPausedUntil = Date.now() + WORKER_PAUSE_MS;
+  workerPausedUntil[lane] = Date.now() + WORKER_PAUSE_MS;
+}
+
+function shouldPause(status: number) {
+  return status >= 500 || status === 401 || status === 403 || status === 429;
 }
 
 async function postWorker<T>(
   config: { url: string; token: string },
+  lane: WorkerLane,
   path: string,
   payload: unknown,
   schema: z.ZodType<T>,
 ) {
-  if (Date.now() < workerPausedUntil) return null;
+  if (isPaused(lane)) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => {
     controller.abort();
@@ -78,13 +89,15 @@ async function postWorker<T>(
       signal: controller.signal,
     });
     if (!response.ok) {
-      pauseWorker(`HTTP ${response.status} on ${path}`);
+      const reason = `HTTP ${response.status} on ${path}`;
+      if (shouldPause(response.status)) pauseWorker(lane, reason);
+      else console.error("Title cache Worker refused a request:", reason);
       return null;
     }
     const body: unknown = await response.json();
     return schema.parse(body);
   } catch (error) {
-    pauseWorker(error instanceof Error ? error.message : String(error));
+    pauseWorker(lane, error instanceof Error ? error.message : String(error));
     return null;
   } finally {
     clearTimeout(timer);
@@ -94,7 +107,7 @@ async function postWorker<T>(
 /**
  * Reads cached translations from the Cloudflare title-cache Worker when
  * `TITLE_CACHE_URL` and `TITLE_CACHE_TOKEN` are set, or from Supabase
- * otherwise. Fails open on Worker errors and pauses Worker calls for 60 s.
+ * otherwise. Fails open on Worker errors and pauses Worker reads for 60 s.
  */
 export async function readStoredTranslations(
   language: LocalizedMetadataLanguage,
@@ -106,9 +119,10 @@ export async function readStoredTranslations(
   const config = workerConfig();
   if (config) {
     for (let start = 0; start < ids.length; start += WORKER_CHUNK) {
-      if (Date.now() < workerPausedUntil) break;
+      if (isPaused("read")) break;
       const response = await postWorker(
         config,
+        "read",
         "/translations/get",
         { language, ids: ids.slice(start, start + WORKER_CHUNK) },
         translationGetResponseSchema,
@@ -147,9 +161,10 @@ export async function writeStoredTranslations(
   const config = workerConfig();
   if (config) {
     for (let start = 0; start < rows.length; start += WORKER_CHUNK) {
-      if (Date.now() < workerPausedUntil) break;
+      if (isPaused("write")) break;
       const response = await postWorker(
         config,
+        "write",
         "/translations/put",
         { language, rows: rows.slice(start, start + WORKER_CHUNK) },
         putResponseSchema,
@@ -171,7 +186,7 @@ export async function writeStoredTranslations(
 /**
  * Reads cached posters from the Cloudflare title-cache Worker when
  * `TITLE_CACHE_URL` and `TITLE_CACHE_TOKEN` are set, or from Supabase
- * otherwise. Fails open on Worker errors and pauses Worker calls for 60 s.
+ * otherwise. Fails open on Worker errors and pauses Worker reads for 60 s.
  */
 export async function readStoredPosters(
   source: PosterLookupSource,
@@ -183,9 +198,10 @@ export async function readStoredPosters(
   const config = workerConfig();
   if (config) {
     for (let start = 0; start < ids.length; start += WORKER_CHUNK) {
-      if (Date.now() < workerPausedUntil) break;
+      if (isPaused("read")) break;
       const response = await postWorker(
         config,
+        "read",
         "/posters/get",
         { source, ids: ids.slice(start, start + WORKER_CHUNK) },
         posterGetResponseSchema,
@@ -224,9 +240,10 @@ export async function writeStoredPosters(
   const config = workerConfig();
   if (config) {
     for (let start = 0; start < rows.length; start += WORKER_CHUNK) {
-      if (Date.now() < workerPausedUntil) break;
+      if (isPaused("write")) break;
       const response = await postWorker(
         config,
+        "write",
         "/posters/put",
         { source, rows: rows.slice(start, start + WORKER_CHUNK) },
         putResponseSchema,
@@ -247,5 +264,6 @@ export async function writeStoredPosters(
 
 /** For tests: clear any active pause on the title-cache Worker client. */
 export function resetTitleCacheStore() {
-  workerPausedUntil = 0;
+  workerPausedUntil.read = 0;
+  workerPausedUntil.write = 0;
 }

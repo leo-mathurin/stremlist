@@ -120,7 +120,9 @@ when `CI` fails, so a red `main` never reaches production.
    moved, applies `apps/title-cache/migrations` to the `stremlist-titles` D1
    database with `wrangler d1 migrations apply --remote`, and deploys the
    `stremlist-title-cache` Worker with `wrangler deploy`. When either secret is
-   missing, the job logs a warning and skips without blocking the release.
+   missing, the job logs a warning and skips. It runs next to Publish, so a
+   Cloudflare failure never blocks the backend release; re-run the job when
+   Cloudflare works again.
 5. **Publish.** Calls `/health` (which reads the database) and
    `/manifest.json` on the new backend deployment, checks again that `main` has
    not moved, promotes the backend to `api.stremlist.com`, then the frontend to
@@ -230,10 +232,7 @@ the Worker):
    (My Profile, API Tokens, Create Custom Token) with Account permissions:
    - `Account > D1:Edit`
    - `Account > Workers Scripts:Edit`
-     Create the `cloudflare-prod` GitHub environment (Settings, Environments,
-     deployment branches: `main`) and add `CLOUDFLARE_API_TOKEN` and
-     `CLOUDFLARE_ACCOUNT_ID`.
-2. **Create the D1 database** once and record its `database_id` in
+2. **Create the D1 database** once, before the GitHub secrets exist, and record its `database_id` in
    `apps/title-cache/wrangler.jsonc` (commit the ID in a PR so CI always targets
    the same database for `wrangler d1 migrations apply --remote` and
    `wrangler deploy`):
@@ -241,6 +240,10 @@ the Worker):
    ```bash
    bun run --cwd apps/title-cache wrangler d1 create stremlist-titles
    ```
+
+   Then create the `cloudflare-prod` GitHub environment (Settings,
+   Environments, deployment branches: `main`) and add `CLOUDFLARE_API_TOKEN`
+   and `CLOUDFLARE_ACCOUNT_ID`.
 
 3. **Merge to `main`** so `Supabase deploy` applies
    `apps/title-cache/migrations` and deploys `stremlist-title-cache`. Note the

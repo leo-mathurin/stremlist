@@ -57,8 +57,9 @@ export interface FakeTitleCacheRequest {
 
 /**
  * In-memory MSW double for the Cloudflare title-cache Worker HTTP API.
- * Tests configure `status`, `networkError`, or `before` to simulate outages,
- * rate limits (429), and slow responses beyond the 1.5 s timeout.
+ * Tests configure `status`, `putStatus`, `networkError`, or `before` to
+ * simulate outages, rate limits (429), failed writes, and slow responses
+ * beyond the 1.5 s timeout.
  */
 export class FakeTitleCacheWorker {
   readonly baseUrl: string;
@@ -67,6 +68,7 @@ export class FakeTitleCacheWorker {
   readonly posters = new Map<string, FakePosterRow>();
   readonly requests: FakeTitleCacheRequest[] = [];
   status: number | null = null;
+  putStatus: number | null = null;
   networkError = false;
   before: ((path: string, request: Request) => Promise<void> | void) | null =
     null;
@@ -84,6 +86,7 @@ export class FakeTitleCacheWorker {
     this.posters.clear();
     this.requests.length = 0;
     this.status = null;
+    this.putStatus = null;
     this.networkError = false;
     this.before = null;
   }
@@ -108,6 +111,12 @@ export class FakeTitleCacheWorker {
     }
     if (this.status !== null) {
       return HttpResponse.json({ error: "injected" }, { status: this.status });
+    }
+    if (this.putStatus !== null && path.endsWith("/put")) {
+      return HttpResponse.json(
+        { error: "injected" },
+        { status: this.putStatus },
+      );
     }
     if (authorization !== `Bearer ${this.token}`) {
       return HttpResponse.json({ error: "unauthorized" }, { status: 401 });

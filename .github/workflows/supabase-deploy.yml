@@ -194,7 +194,7 @@ jobs:
 
   publish:
     name: Publish on Vercel
-    needs: [release, build, apply, title-cache]
+    needs: [release, build, apply]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: vercel-prod
