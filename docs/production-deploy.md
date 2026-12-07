@@ -276,6 +276,11 @@ the Worker):
    bun run --cwd apps/title-cache wrangler d1 execute stremlist-titles --remote --file=.backfill/day-02.sql
    ```
 
+   On the day you enable the Worker (next step), export again into a new
+   folder and run all its files. Upserts keep a row only when its
+   `checked_at` is later, so this catch-up writes only the rows that Supabase
+   refreshed since the first export.
+
    Delete `apps/title-cache/.backfill` after the import finishes.
 
 6. **Enable the Worker in Vercel** (`stremlist-backend`, Production environment):
