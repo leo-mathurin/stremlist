@@ -136,5 +136,21 @@ describe("export-supabase backfill SQL generator", () => {
       }
     }
     expect(rerunWrites).toBe(0);
+
+    await env.DB.prepare(
+      "UPDATE title_translations SET title = 'Trouvé', checked_at = '2026-12-06T10:00:00.000Z' WHERE imdb_id = 'tt0000002'",
+    ).run();
+    for (const file of result.files) {
+      for (const stmt of file.sql.split(";\n")) {
+        if (stmt.trim().length > 0) await env.DB.prepare(stmt).run();
+      }
+    }
+    const newer = await env.DB.prepare(
+      "SELECT title, checked_at FROM title_translations WHERE imdb_id = 'tt0000002'",
+    ).first();
+    expect(newer).toEqual({
+      title: "Trouvé",
+      checked_at: "2026-12-06T10:00:00.000Z",
+    });
   });
 });

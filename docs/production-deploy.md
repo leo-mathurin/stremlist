@@ -122,7 +122,8 @@ when `CI` fails, so a red `main` never reaches production.
    `stremlist-title-cache` Worker with `wrangler deploy`. When either secret is
    missing, the job logs a warning and skips. It runs next to Publish, so a
    Cloudflare failure never blocks the backend release; re-run the job when
-   Cloudflare works again.
+   Cloudflare works again. The new backend can go live before the new Worker,
+   so keep each Worker API change backward compatible.
 5. **Publish.** Calls `/health` (which reads the database) and
    `/manifest.json` on the new backend deployment, checks again that `main` has
    not moved, promotes the backend to `api.stremlist.com`, then the frontend to

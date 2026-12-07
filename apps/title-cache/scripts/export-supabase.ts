@@ -106,17 +106,14 @@ const TRANSLATION_SUFFIX = `ON CONFLICT (language, imdb_id) DO UPDATE SET
   title = excluded.title,
   description = excluded.description,
   checked_at = excluded.checked_at
-WHERE title_translations.title IS NOT excluded.title
-   OR title_translations.description IS NOT excluded.description
-   OR excluded.checked_at > title_translations.checked_at;`;
+WHERE excluded.checked_at > title_translations.checked_at;`;
 
 const POSTER_PREFIX =
   "INSERT INTO title_posters (source, imdb_id, poster, checked_at) VALUES";
 const POSTER_SUFFIX = `ON CONFLICT (source, imdb_id) DO UPDATE SET
   poster = excluded.poster,
   checked_at = excluded.checked_at
-WHERE title_posters.poster IS NOT excluded.poster
-   OR excluded.checked_at > title_posters.checked_at;`;
+WHERE excluded.checked_at > title_posters.checked_at;`;
 
 /**
  * Formats translations and posters into daily SQL chunks that each stay within

@@ -63,7 +63,7 @@ function pauseWorker(lane: WorkerLane, reason: string) {
 }
 
 function shouldPause(status: number) {
-  return status >= 500 || status === 401 || status === 403 || status === 429;
+  return status >= 500 || [401, 403, 404, 405, 429].includes(status);
 }
 
 async function postWorker<T>(
