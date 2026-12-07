@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.24.0",
+    "date": "December 7, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Reliability",
+        "text": "Maintenance release with no visible change."
+      }
+    ]
+  },
+  {
     "version": "v2.23.3",
     "date": "December 7, 2026",
     "changes": [
