@@ -3,7 +3,6 @@ import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, expect } from "vite-plus/test";
 import { forgetAccountContextCache } from "../../services/account-context";
 import { forgetLastFetchedThrottle } from "../../services/accounts";
-import { forgetResolverMemory } from "../../titles/resolver";
 import { r2Handlers } from "./r2.test-utils";
 import { callRpc, db, postgrestRequests, rpcCalls } from "./mock-supabase";
 import { postgrestHandlers } from "./supabase/postgrest";
@@ -50,7 +49,6 @@ export function useMswServer() {
     postgrestRequests.length = 0;
     forgetAccountContextCache();
     forgetLastFetchedThrottle();
-    forgetResolverMemory();
     expect(unexpected.splice(0), "unexpected requests").toEqual([]);
   });
   afterAll(() => {
