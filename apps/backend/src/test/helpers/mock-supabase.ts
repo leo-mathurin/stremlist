@@ -8,6 +8,7 @@ import type { RpcArgs, RpcHandler } from "./supabase/rpc";
 import { rpcError } from "./supabase/rpc";
 import { sourceListRpcs } from "./supabase/source-list-rpcs";
 import { db } from "./supabase/store";
+import { watchRpcs } from "./supabase/watch-rpcs";
 
 /** The in-memory tables, shared by the mock and the tests. */
 export { db };
@@ -20,6 +21,7 @@ const defaultRpcHandlers = new Map<string, RpcHandler>(
     ...monitorRunRpcs,
     ...providerOutageRpcs,
     ...sourceListRpcs,
+    ...watchRpcs,
   }),
 );
 
