@@ -19,7 +19,39 @@ const HISTORY_FORMAT_VERSION = 1;
  */
 export const REMOVED_ENTRY_RETENTION_MS = 180 * 24 * 60 * 60_000;
 
+/**
+ * Rewrite an unchanged history object this often so the 30-day R2 lifecycle
+ * rule never expires an active Source list's history.
+ */
+export const HISTORY_KEEPALIVE_MS = 15 * 24 * 60 * 60_000;
+
 const MAX_WRITE_ATTEMPTS = 4;
+const MAX_SEEN_SYNC_MARKS = 2000;
+
+const lastSeenSyncAt = new Map<
+  string,
+  { baselineAt: string; lastSyncAtMs: number }
+>();
+
+function rememberSync(key: string, baselineAt: string, syncedAtMs: number) {
+  const existing = lastSeenSyncAt.get(key);
+  const lastSyncAtMs =
+    existing && existing.baselineAt === baselineAt
+      ? Math.max(existing.lastSyncAtMs, syncedAtMs)
+      : syncedAtMs;
+  lastSeenSyncAt.delete(key);
+  lastSeenSyncAt.set(key, { baselineAt, lastSyncAtMs });
+  while (lastSeenSyncAt.size > MAX_SEEN_SYNC_MARKS) {
+    const oldest = lastSeenSyncAt.keys().next().value;
+    if (!oldest) break;
+    lastSeenSyncAt.delete(oldest);
+  }
+}
+
+/** Test hook: forget the in-memory synchronization watermarks. */
+export function forgetHistorySyncMarks() {
+  lastSeenSyncAt.clear();
+}
 
 const historySchema = z.object({
   version: z.literal(HISTORY_FORMAT_VERSION),
@@ -301,6 +333,16 @@ export async function recordHistory(
       stored.history && historyApplies(stored.history, source, connection)
         ? stored.history
         : null;
+    if (previous) {
+      const seen = lastSeenSyncAt.get(key);
+      if (
+        seen &&
+        seen.baselineAt === previous.baselineAt &&
+        syncedAt.getTime() <= seen.lastSyncAtMs
+      ) {
+        return null;
+      }
+    }
     const result = applySynchronization(
       previous,
       source,
@@ -309,8 +351,18 @@ export async function recordHistory(
       connection,
     );
     if (!result) return null;
+    if (
+      previous &&
+      !result.changed &&
+      syncedAt.getTime() - Date.parse(previous.lastSyncAt) <
+        HISTORY_KEEPALIVE_MS
+    ) {
+      rememberSync(key, previous.baselineAt, syncedAt.getTime());
+      return result.added;
+    }
     try {
       await writeJson(key, result.history, { etag: stored.etag });
+      rememberSync(key, result.history.baselineAt, syncedAt.getTime());
       return result.added;
     } catch (error) {
       if (!isPreconditionFailed(error) || attempt >= MAX_WRITE_ATTEMPTS) {
