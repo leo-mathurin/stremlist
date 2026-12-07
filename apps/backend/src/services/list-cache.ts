@@ -428,13 +428,8 @@ export async function getCachedList(listId: string, source?: CacheSource) {
   }
 }
 
-function hashIgnoringEnrichedAt(catalog: CatalogObject) {
-  const metas = catalog.metas.map(
-    ({ enrichedAt: _enrichedAt, ...meta }) => meta,
-  );
-  return createHash("sha256")
-    .update(JSON.stringify({ ...catalog, metas }))
-    .digest("hex");
+function contentHashOf(catalogJson: string) {
+  return createHash("sha256").update(catalogJson).digest("hex");
 }
 
 function canReuseGeneration(
@@ -492,7 +487,7 @@ export async function writeCachedList(
     metas,
   });
   const catalogJson = JSON.stringify(catalog);
-  const contentHash = hashIgnoringEnrichedAt(catalog);
+  const contentHash = contentHashOf(catalogJson);
   const metaKeys = catalog.metas.map(metaKey).sort();
   const genres = {
     movie: collectGenres(catalog.metas, "movie"),

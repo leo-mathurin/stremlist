@@ -589,7 +589,7 @@ describe("R2 watchlist cache", () => {
     expect((await getCachedList(id))?.data.metas).toEqual([third]);
   });
 
-  it("reuses a generation when only enrichedAt changed", async () => {
+  it("uploads a new generation when Titles were enriched again", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-10-01T00:00:00.000Z");
     vi.setSystemTime(start);
@@ -608,8 +608,12 @@ describe("R2 watchlist cache", () => {
       { metas: [{ ...MOVIE, enrichedAt: new Date(later).toISOString() }] },
       new Date(later),
     );
-    expect(gen2).toBe(gen1);
-    expect(r2Puts.count).toBe(1);
+    expect(gen2).not.toBe(gen1);
+    expect(r2Puts.count).toBe(2);
+    forgetMemoryCache();
+    expect((await getCachedList(id))?.data.metas[0]?.enrichedAt).toBe(
+      new Date(later).toISOString(),
+    );
   });
 
   it("reuses unchanged generations for one day, uploads on change, and re-uploads after one day", async () => {
