@@ -59,7 +59,7 @@ const fullContextSchema = z.object({
   tracked: z.boolean(),
 });
 
-const etagOnlySchema = z.object({
+const etagOnlySchema = z.strictObject({
   etag: z.string(),
 });
 
@@ -121,7 +121,9 @@ async function fetchAccountContext(
       return context;
     }
 
-    const unchanged = etagOnlySchema.parse(data);
+    const etagOnly = etagOnlySchema.safeParse(data);
+    if (!etagOnly.success) throw full.error;
+    const unchanged = etagOnly.data;
     if (candidate && candidate.etag === unchanged.etag) {
       cache.set(key, candidate);
       return candidate.context;

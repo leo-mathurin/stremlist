@@ -320,6 +320,22 @@ describe("Stremio hot path request counts and etag validation", () => {
     ).toHaveLength(1);
   });
 
+  it("throws the schema error of a malformed full context after one RPC", async () => {
+    const account = seedAccount();
+    rpcHandlers.set("stremio_account_context", () => ({
+      data: { etag: "abc", account: { id: account.id } },
+      error: null,
+    }));
+
+    clearLog();
+    await expect(getAccountContext(account.id)).rejects.toBeInstanceOf(
+      z.ZodError,
+    );
+    expect(
+      postgrestRequests.filter((r) => r.rpc === "stremio_account_context"),
+    ).toHaveLength(1);
+  });
+
   it("does not join a context RPC that started more than 50 ms earlier", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-12-07T12:00:00.000Z");
