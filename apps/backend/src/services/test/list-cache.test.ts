@@ -19,8 +19,10 @@ import { useMswServer } from "../../test/helpers/msw.test-utils";
 import {
   putR2Bytes,
   r2Bytes,
+  r2Deletes,
   r2Objects,
   r2Puts,
+  r2Undeletable,
   r2Unreadable,
   r2Unwritable,
   resetR2,
@@ -31,8 +33,10 @@ import {
   deleteCachedList,
   findCachedMeta,
   forgetMemoryCache,
+  GENERATION_MAX_REUSE_AGE_MS,
   getCachedList,
   getCachedListSummary,
+  markCachedListStale,
   writeCachedList,
 } from "../list-cache";
 
@@ -375,9 +379,11 @@ describe("R2 watchlist cache", () => {
     ).toEqual([MOVIE]);
   });
 
-  it("invalidates the cache and deletes its current catalog", async () => {
+  it("invalidates the cache and deletes its current and previous catalogs", async () => {
     const id = watchlistId();
     await writeCachedList(id, { metas: [MOVIE] });
+    await writeCachedList(id, { metas: [GODFATHER] });
+    expect(keysContaining(`watchlists/${id}/generations/`)).toHaveLength(2);
 
     await deleteCachedList(id);
 
@@ -387,6 +393,279 @@ describe("R2 watchlist cache", () => {
         key.startsWith(`watchlists/${id}/`),
       ),
     ).toEqual([`watchlists/${id}/manifest.json`]);
+  });
+
+  it("keeps at most 2 generation objects across N refreshes and keeps reads working", async () => {
+    const id = watchlistId();
+    for (let i = 1; i <= 6; i++) {
+      const meta: StremioMeta = {
+        ...MOVIE,
+        id: `tt${String(i).padStart(7, "0")}`,
+        name: `Movie ${i}`,
+      };
+      await writeCachedList(id, { metas: [meta] });
+      const generations = keysContaining(`watchlists/${id}/generations/`);
+      expect(generations.length).toBeLessThanOrEqual(2);
+      forgetMemoryCache();
+      expect((await getCachedList(id))?.data.metas).toEqual([meta]);
+    }
+    expect(keysContaining(`watchlists/${id}/generations/`)).toHaveLength(2);
+  });
+
+  it("serves a reader holding an older manifest in memory across 1 and 2+ refreshes", async () => {
+    const id = watchlistId();
+    const third: StremioMeta = {
+      ...MOVIE,
+      id: "tt0071562",
+      name: "The Godfather Part II",
+    };
+
+    await writeCachedList(id, { metas: [MOVIE] });
+    const v1Objects = snapshot();
+
+    forgetMemoryCache();
+    expect(await getCachedListSummary(id)).toEqual(DRAMA_SUMMARY);
+
+    await writeCachedList(id, { metas: [GODFATHER] });
+    const v2Objects = snapshot();
+    expect(keysContaining(`watchlists/${id}/generations/`)).toHaveLength(2);
+
+    restore(v1Objects);
+    forgetMemoryCache();
+    expect(await getCachedListSummary(id)).toEqual(DRAMA_SUMMARY);
+    restore(v2Objects);
+    expect((await getCachedList(id))?.data.metas).toEqual([MOVIE]);
+
+    await writeCachedList(id, { metas: [third] });
+    const v3Objects = snapshot();
+    expect(keysContaining(`watchlists/${id}/generations/`)).toHaveLength(2);
+
+    restore(v1Objects);
+    forgetMemoryCache();
+    expect(await getCachedListSummary(id)).toEqual(DRAMA_SUMMARY);
+    restore(v3Objects);
+    expect((await getCachedList(id))?.data.metas).toEqual([third]);
+  });
+
+  it("never leaves a dangling manifest when two instances refresh concurrently", async () => {
+    const id = watchlistId();
+    const third: StremioMeta = {
+      ...MOVIE,
+      id: "tt0071562",
+      name: "The Godfather Part II",
+    };
+    await writeCachedList(id, { metas: [MOVIE] });
+
+    let interleaved = false;
+    r2Puts.before = async (key) => {
+      if (interleaved || key !== manifestKeyOf(id)) return;
+      interleaved = true;
+      r2Puts.before = null;
+      await writeCachedList(id, { metas: [GODFATHER] });
+    };
+
+    await writeCachedList(id, { metas: [third] });
+
+    const generations = keysContaining(`watchlists/${id}/generations/`);
+    expect(generations).toHaveLength(2);
+    forgetMemoryCache();
+    const cached = await getCachedList(id);
+    expect(cached?.data.metas).toEqual([third]);
+  });
+
+  it("reuses a concurrent instance's identical generation and cleans up its own unused upload", async () => {
+    const id = watchlistId();
+    await writeCachedList(id, { metas: [MOVIE] });
+
+    let interleaved = false;
+    r2Puts.before = async (key) => {
+      if (interleaved || key !== manifestKeyOf(id)) return;
+      interleaved = true;
+      r2Puts.before = null;
+      await writeCachedList(id, { metas: [GODFATHER] });
+    };
+
+    await writeCachedList(id, { metas: [GODFATHER] });
+
+    const generations = keysContaining(`watchlists/${id}/generations/`);
+    expect(generations).toHaveLength(2);
+    forgetMemoryCache();
+    expect((await getCachedList(id))?.data.metas).toEqual([GODFATHER]);
+  });
+
+  it("never leaves a dangling pointer when markCachedListStale races refreshes or deletes", async () => {
+    const id = watchlistId();
+    const third: StremioMeta = {
+      ...MOVIE,
+      id: "tt0071562",
+      name: "The Godfather Part II",
+    };
+
+    await writeCachedList(id, { metas: [MOVIE] });
+    const v1Objects = snapshot();
+
+    await writeCachedList(id, { metas: [GODFATHER] });
+    await writeCachedList(id, { metas: [third] });
+    const v3Objects = snapshot();
+
+    restore(v1Objects);
+    forgetMemoryCache();
+    expect(await getCachedListSummary(id)).toEqual(DRAMA_SUMMARY);
+    restore(v3Objects);
+
+    await markCachedListStale(id);
+
+    forgetMemoryCache();
+    const afterStale = await getCachedList(id);
+    expect(afterStale?.data.metas).toEqual([third]);
+    expect(afterStale?.cachedAt.getTime()).toBe(0);
+
+    const fourth: StremioMeta = {
+      ...MOVIE,
+      id: "tt0468569",
+      name: "The Dark Knight",
+    };
+    await writeCachedList(id, { metas: [fourth] });
+    let raced = false;
+    r2Puts.before = async (key) => {
+      if (raced || key !== manifestKeyOf(id)) return;
+      raced = true;
+      r2Puts.before = null;
+      await writeCachedList(id, { metas: [MOVIE] });
+    };
+
+    await markCachedListStale(id);
+
+    forgetMemoryCache();
+    const afterRacedStale = await getCachedList(id);
+    expect(afterRacedStale?.data.metas).toEqual([MOVIE]);
+    expect(afterRacedStale?.cachedAt.getTime()).toBe(0);
+
+    await writeCachedList(id, { metas: [GODFATHER] });
+    let deleteRaced = false;
+    r2Puts.before = async (key) => {
+      if (deleteRaced || key !== manifestKeyOf(id)) return;
+      deleteRaced = true;
+      r2Puts.before = null;
+      await deleteCachedList(id);
+    };
+
+    await markCachedListStale(id);
+    forgetMemoryCache();
+    expect(await getCachedList(id)).toBeNull();
+  });
+
+  it("does not fail a refresh when deleting an obsolete generation fails", async () => {
+    const id = watchlistId();
+    const third: StremioMeta = {
+      ...MOVIE,
+      id: "tt0071562",
+      name: "The Godfather Part II",
+    };
+
+    await writeCachedList(id, { metas: [MOVIE] });
+    const firstGenKey = requiredKey(
+      keysContaining(`watchlists/${id}/generations/`)[0],
+    );
+    await writeCachedList(id, { metas: [GODFATHER] });
+
+    r2Undeletable.add(firstGenKey);
+    const errorSpy = vi.spyOn(console, "error");
+    try {
+      await expect(
+        writeCachedList(id, { metas: [third] }),
+      ).resolves.toBeDefined();
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          "Failed to delete obsolete R2 catalog generation",
+        ),
+        expect.any(Error),
+      );
+    } finally {
+      errorSpy.mockRestore();
+    }
+
+    forgetMemoryCache();
+    expect((await getCachedList(id))?.data.metas).toEqual([third]);
+  });
+
+  it("uploads a new generation when Titles were enriched again", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.parse("2026-10-01T00:00:00.000Z");
+    vi.setSystemTime(start);
+    const id = watchlistId();
+    const gen1 = await writeCachedList(
+      id,
+      { metas: [{ ...MOVIE, enrichedAt: new Date(start).toISOString() }] },
+      new Date(start),
+    );
+
+    const later = start + 10 * 60_000;
+    vi.setSystemTime(later);
+    r2Puts.count = 0;
+    const gen2 = await writeCachedList(
+      id,
+      { metas: [{ ...MOVIE, enrichedAt: new Date(later).toISOString() }] },
+      new Date(later),
+    );
+    expect(gen2).not.toBe(gen1);
+    expect(r2Puts.count).toBe(2);
+    forgetMemoryCache();
+    expect((await getCachedList(id))?.data.metas[0]?.enrichedAt).toBe(
+      new Date(later).toISOString(),
+    );
+  });
+
+  it("reuses unchanged generations for one day, uploads on change, and re-uploads after one day", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.parse("2026-10-01T00:00:00.000Z");
+    vi.setSystemTime(start);
+    const id = watchlistId();
+
+    r2Puts.count = 0;
+    r2Deletes.count = 0;
+    const gen1 = await writeCachedList(id, { metas: [MOVIE] }, new Date(start));
+    expect(r2Puts.count).toBe(2);
+    expect(r2Deletes.count).toBe(0);
+
+    const t2 = start + 10 * 60_000;
+    vi.setSystemTime(t2);
+    r2Puts.count = 0;
+    r2Deletes.count = 0;
+    const gen2 = await writeCachedList(id, { metas: [MOVIE] }, new Date(t2));
+    expect(gen2).toBe(gen1);
+    expect(r2Puts.count).toBe(1);
+    expect(r2Deletes.count).toBe(0);
+    forgetMemoryCache();
+    const afterReuse = await getCachedList(id);
+    expect(afterReuse?.cachedAt.getTime()).toBe(t2);
+    expect(afterReuse?.data.metas).toEqual([MOVIE]);
+
+    const t3 = start + GENERATION_MAX_REUSE_AGE_MS + 60_000;
+    vi.setSystemTime(t3);
+    r2Puts.count = 0;
+    r2Deletes.count = 0;
+    const gen3 = await writeCachedList(id, { metas: [MOVIE] }, new Date(t3));
+    expect(gen3).not.toBe(gen1);
+    expect(r2Puts.count).toBe(2);
+    expect(r2Deletes.count).toBe(0);
+    expect(keysContaining(`watchlists/${id}/generations/`)).toHaveLength(2);
+
+    const t4 = t3 + 10 * 60_000;
+    vi.setSystemTime(t4);
+    r2Puts.count = 0;
+    r2Deletes.count = 0;
+    const gen4 = await writeCachedList(
+      id,
+      { metas: [GODFATHER] },
+      new Date(t4),
+    );
+    expect(gen4).not.toBe(gen3);
+    expect(r2Puts.count).toBe(2);
+    expect(r2Deletes.count).toBe(1);
+    expect(keysContaining(`watchlists/${id}/generations/`)).toHaveLength(2);
+    forgetMemoryCache();
+    expect((await getCachedList(id))?.data.metas).toEqual([GODFATHER]);
   });
 });
 

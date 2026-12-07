@@ -25,7 +25,12 @@ import {
   letterboxdPage,
 } from "../../test/helpers/letterboxd.test-utils";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
-import { resetR2 } from "../../test/helpers/r2.test-utils";
+import {
+  r2Deletes,
+  r2Objects,
+  r2Puts,
+  resetR2,
+} from "../../test/helpers/r2.test-utils";
 import {
   FakeSensCritique,
   senscritiqueProduct,
@@ -44,6 +49,7 @@ import { traktProvider } from "../../providers/trakt";
 import { readCatalogSource } from "../public-source-reads";
 import { TRAKT_API, TRAKT_AUTH } from "../../providers/trakt/api";
 import * as listCache from "../list-cache";
+import { forgetHistorySyncMarks } from "../title-history";
 import type { ListRead } from "../lists";
 import {
   getListCatalog,
@@ -839,4 +845,53 @@ it("rejects a read that finishes after its Connection was disconnected", async (
   await expect(readList(read)).rejects.toMatchObject({
     reason: "needs_connection",
   });
+});
+
+it("limits R2 PutObject and DeleteObject calls across unchanged and changed IMDb refreshes", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const origin = Date.parse("2026-10-01T00:00:00.000Z");
+  vi.setSystemTime(origin);
+  forgetHistorySyncMarks();
+
+  const movieA = meta("tt0111161", { name: "The Shawshank Redemption" });
+  const movieB = meta("tt0068646", { name: "The Godfather" });
+  const movieC = meta("tt0071562", { name: "The Godfather Part II" });
+  imdb.lists.set(SOURCE_REF, [movieA]);
+
+  r2Puts.count = 0;
+  r2Deletes.count = 0;
+  await readList(config());
+  expect(r2Puts.count).toBe(3);
+  expect(r2Deletes.count).toBe(0);
+
+  vi.setSystemTime(origin + 15 * 60_000);
+  listCache.forgetMemoryCache();
+  r2Puts.count = 0;
+  r2Deletes.count = 0;
+  await readList(config());
+  expect(r2Puts.count).toBe(1);
+  expect(r2Deletes.count).toBe(0);
+
+  imdb.lists.set(SOURCE_REF, [movieA, movieB]);
+  vi.setSystemTime(origin + 30 * 60_000);
+  listCache.forgetMemoryCache();
+  r2Puts.count = 0;
+  r2Deletes.count = 0;
+  await readList(config());
+  expect(r2Puts.count).toBe(3);
+  expect(r2Deletes.count).toBe(0);
+
+  imdb.lists.set(SOURCE_REF, [movieA, movieB, movieC]);
+  vi.setSystemTime(origin + 45 * 60_000);
+  listCache.forgetMemoryCache();
+  r2Puts.count = 0;
+  r2Deletes.count = 0;
+  await readList(config());
+  expect(r2Puts.count).toBe(3);
+  expect(r2Deletes.count).toBe(1);
+
+  const generations = [...r2Objects.keys()].filter((key) =>
+    key.startsWith(`watchlists/${LIST_ID}/generations/`),
+  );
+  expect(generations).toHaveLength(2);
 });

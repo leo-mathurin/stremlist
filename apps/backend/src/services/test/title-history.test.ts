@@ -5,6 +5,8 @@ import { r2Objects, r2Puts, resetR2 } from "../../test/helpers/r2.test-utils";
 import type { SourceHistory } from "../title-history";
 import {
   applySynchronization,
+  forgetHistorySyncMarks,
+  HISTORY_KEEPALIVE_MS,
   historyApplies,
   historyKey,
   listNewTitles,
@@ -225,9 +227,11 @@ describe("listNewTitles", () => {
 describe("recordHistory", () => {
   beforeEach(() => {
     resetR2();
+    forgetHistorySyncMarks();
   });
   afterEach(() => {
     resetR2();
+    forgetHistorySyncMarks();
   });
 
   it("stores the Baseline, then the new entries", async () => {
@@ -242,34 +246,80 @@ describe("recordHistory", () => {
     );
   });
 
-  it("advances the synchronization timestamp even when nothing changed", async () => {
+  it("skips R2 writes when unchanged under 15 days and rewrites at 15 days to beat lifecycle expiry", async () => {
+    const keepaliveDays = HISTORY_KEEPALIVE_MS / DAY_MS;
     await recordHistory("acc", SOURCE, keyed("tt1"), at(0), null);
     expect(r2Puts.count).toBe(1);
 
-    await recordHistory("acc", SOURCE, keyed("tt1"), at(0.5), null);
+    expect(
+      await recordHistory("acc", SOURCE, keyed("tt1"), at(0.5), null),
+    ).toBe(0);
+    expect(r2Puts.count).toBe(1);
+    expect((await readHistory("acc", SOURCE))?.lastSyncAt).toBe(
+      at(0).toISOString(),
+    );
+
+    expect(
+      await recordHistory(
+        "acc",
+        SOURCE,
+        keyed("tt1"),
+        at(keepaliveDays - 0.1),
+        null,
+      ),
+    ).toBe(0);
+    expect(r2Puts.count).toBe(1);
+
+    expect(
+      await recordHistory("acc", SOURCE, keyed("tt1"), at(keepaliveDays), null),
+    ).toBe(0);
     expect(r2Puts.count).toBe(2);
     expect((await readHistory("acc", SOURCE))?.lastSyncAt).toBe(
-      at(0.5).toISOString(),
+      at(keepaliveDays).toISOString(),
     );
 
-    await recordHistory("acc", SOURCE, keyed("tt1"), at(1.5), null);
-    expect((await readHistory("acc", SOURCE))?.lastSyncAt).toBe(
-      at(1.5).toISOString(),
-    );
+    expect(
+      await recordHistory(
+        "acc",
+        SOURCE,
+        keyed("tt1"),
+        at(keepaliveDays + 1),
+        null,
+      ),
+    ).toBe(0);
+    expect(r2Puts.count).toBe(2);
   });
 
-  it("refuses an older changed read after a newer unchanged read completed", async () => {
+  it("refuses an older changed read after a newer unchanged read completed on the same instance", async () => {
     await recordHistory("acc", SOURCE, keyed("tt1"), at(0), null);
     await recordHistory("acc", SOURCE, keyed("tt1"), at(0.75), null);
+    expect(r2Puts.count).toBe(1);
 
     expect(
       await recordHistory("acc", SOURCE, keyed("tt1", "tt2"), at(0.5), null),
     ).toBeNull();
+    expect(r2Puts.count).toBe(1);
     expect((await readHistory("acc", SOURCE))?.entries).toEqual({
       "imdb:tt1": ["tt1", null, null],
     });
 
     await recordHistory("acc", SOURCE, keyed("tt1", "tt2"), at(1), null);
+    expect(r2Puts.count).toBe(2);
+    expect((await readHistory("acc", SOURCE))?.entries["imdb:tt2"]).toEqual([
+      "tt2",
+      at(1).toISOString(),
+      null,
+    ]);
+  });
+
+  it("refuses an older read from another instance after a newer changed read committed", async () => {
+    await recordHistory("acc", SOURCE, keyed("tt1"), at(0), null);
+    await recordHistory("acc", SOURCE, keyed("tt1", "tt2"), at(1), null);
+    forgetHistorySyncMarks();
+
+    expect(
+      await recordHistory("acc", SOURCE, keyed("tt1"), at(0.5), null),
+    ).toBeNull();
     expect((await readHistory("acc", SOURCE))?.entries["imdb:tt2"]).toEqual([
       "tt2",
       at(1).toISOString(),
