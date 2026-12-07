@@ -14,6 +14,8 @@ export const stats = {
   imdbItems: 0,
   inflight: 0,
   maxInflight: 0,
+  supabaseRequests: 0,
+  supabaseByPath: {} as Record<string, number>,
 };
 
 export function resetStats() {
@@ -21,6 +23,8 @@ export function resetStats() {
   stats.imdbPages = 0;
   stats.imdbItems = 0;
   stats.maxInflight = stats.inflight;
+  stats.supabaseRequests = 0;
+  stats.supabaseByPath = {};
 }
 
 function hash(value: string) {
@@ -208,7 +212,16 @@ function requestUrl(input: RequestInfo | URL) {
 globalThis.fetch = Object.assign(
   async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = requestUrl(input);
-    if (LOCAL_HOSTS.has(url.hostname)) return realFetch(input, init);
+    if (LOCAL_HOSTS.has(url.hostname)) {
+      if (url.pathname.startsWith("/rest/v1/")) {
+        const method =
+          init?.method ?? (input instanceof Request ? input.method : "GET");
+        const key = `${method.toUpperCase()} ${url.pathname.slice("/rest/v1/".length)}`;
+        stats.supabaseRequests++;
+        stats.supabaseByPath[key] = (stats.supabaseByPath[key] ?? 0) + 1;
+      }
+      return realFetch(input, init);
+    }
     stats.hosts[url.host] = (stats.hosts[url.host] ?? 0) + 1;
     stats.inflight++;
     stats.maxInflight = Math.max(stats.maxInflight, stats.inflight);
