@@ -75,7 +75,7 @@ afterEach(() => {
 });
 
 describe("resolver process LRU", () => {
-  it("caches resolved mappings permanently and skips repeat title_id_map queries", async () => {
+  it("caches resolved mappings for 6 hours and skips repeat title_id_map queries", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-12-07T12:00:00.000Z");
     vi.setSystemTime(start);
@@ -92,11 +92,17 @@ describe("resolver process LRU", () => {
     expect(first.resolved.map((r) => r.imdbId)).toEqual(["tt0137523"]);
     expect(titleIdMapReads()).toHaveLength(1);
 
-    vi.setSystemTime(start + 7 * DAY);
+    vi.setSystemTime(start + 5 * 60 * 60_000);
     postgrestRequests.length = 0;
     const second = await resolveEntries(makeAdapter({}), [tmdb(550)]);
     expect(second.resolved.map((r) => r.imdbId)).toEqual(["tt0137523"]);
     expect(titleIdMapReads()).toHaveLength(0);
+
+    vi.setSystemTime(start + 7 * 60 * 60_000);
+    postgrestRequests.length = 0;
+    const third = await resolveEntries(makeAdapter({}), [tmdb(550)]);
+    expect(third.resolved.map((r) => r.imdbId)).toEqual(["tt0137523"]);
+    expect(titleIdMapReads()).toHaveLength(1);
   });
 
   it("keeps unresolved rows out of memory so a mapping resolved elsewhere shows on the next read", async () => {

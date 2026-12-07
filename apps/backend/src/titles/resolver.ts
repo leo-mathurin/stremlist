@@ -13,6 +13,7 @@ const MAX_STRATEGY_ENTRIES_PER_REFRESH = 300;
 const CACHE_QUERY_CHUNK = 200;
 const STRATEGY_CHUNK = 50;
 const MEMORY_CACHE_MAX_ENTRIES = 50_000;
+const MEMORY_CACHE_TTL_MS = 6 * 60 * 60_000;
 /** Time a catalog request may spend in strategies before serving what it has. */
 export const DEFAULT_RESOLVE_BUDGET_MS = 10_000;
 
@@ -41,6 +42,7 @@ interface CacheRow {
 
 const memoryCache = new LruCache<string, CacheRow>({
   maxEntries: MEMORY_CACHE_MAX_ENTRIES,
+  ttlMs: MEMORY_CACHE_TTL_MS,
 });
 
 function cacheKey(key: ResolutionKey) {
