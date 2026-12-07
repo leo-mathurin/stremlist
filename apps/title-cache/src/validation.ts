@@ -48,6 +48,12 @@ function parseNullableText(value: unknown) {
   return { ok: true as const, value };
 }
 
+function parseTruncatedText(value: unknown) {
+  if (value === null) return { ok: true as const, value: null };
+  if (typeof value !== "string") return { ok: false as const };
+  return { ok: true as const, value: value.slice(0, MAX_TEXT_LENGTH) };
+}
+
 function parseIsoTimestamp(value: unknown) {
   if (typeof value !== "string" || value.trim().length === 0) return null;
   const ms = Date.parse(value);
@@ -118,8 +124,8 @@ export function parseTranslationsPut(body: unknown) {
         error: "row imdb_id must be a valid IMDb ID",
       };
     }
-    const title = parseNullableText(raw.title);
-    const description = parseNullableText(raw.description);
+    const title = parseTruncatedText(raw.title);
+    const description = parseTruncatedText(raw.description);
     if (!title.ok || !description.ok) {
       return {
         ok: false as const,

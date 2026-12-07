@@ -38,9 +38,7 @@ ON CONFLICT (language, imdb_id) DO UPDATE SET
   title = excluded.title,
   description = excluded.description,
   checked_at = excluded.checked_at
-WHERE title_translations.title IS NOT excluded.title
-   OR title_translations.description IS NOT excluded.description
-   OR excluded.checked_at > title_translations.checked_at
+WHERE excluded.checked_at > title_translations.checked_at
 `;
 
 const GET_POSTERS_SQL = `
@@ -62,8 +60,7 @@ WHERE true
 ON CONFLICT (source, imdb_id) DO UPDATE SET
   poster = excluded.poster,
   checked_at = excluded.checked_at
-WHERE title_posters.poster IS NOT excluded.poster
-   OR excluded.checked_at > title_posters.checked_at
+WHERE excluded.checked_at > title_posters.checked_at
 `;
 
 export async function getTranslations(

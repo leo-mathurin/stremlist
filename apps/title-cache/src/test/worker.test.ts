@@ -156,7 +156,31 @@ describe("title-cache Worker", () => {
     ).toBe(400);
   });
 
-  it("round-trips translations and posters and writes 0 rows for unchanged upserts", async () => {
+  it("stores a translation longer than 10,000 characters cut to the limit", async () => {
+    const put = await post("/translations/put", {
+      language: "de-DE",
+      rows: [
+        {
+          imdb_id: "tt0000042",
+          title: "Titel",
+          description: "x".repeat(10_050),
+          checked_at: "2026-12-01T12:00:00.000Z",
+        },
+      ],
+    });
+    expect(put.status).toBe(200);
+    const rows = await readRows(
+      await post("/translations/get", {
+        language: "de-DE",
+        ids: ["tt0000042"],
+      }),
+    );
+    expect(rows).toEqual([
+      expect.objectContaining({ description: "x".repeat(10_000) }),
+    ]);
+  });
+
+  it("round-trips translations and posters, and writes 0 rows for unchanged or older upserts", async () => {
     const t1 = "2026-12-01T12:00:00.000Z";
     const t0 = "2026-11-30T12:00:00.000Z";
     const t2 = "2026-12-02T12:00:00.000Z";
@@ -230,7 +254,7 @@ describe("title-cache Worker", () => {
           imdb_id: "tt15239678",
           title: "Dune: Parte Due",
           description: "Trama italiana.",
-          checked_at: t1,
+          checked_at: t2,
         },
         {
           imdb_id: "tt0078748",
@@ -262,6 +286,12 @@ describe("title-cache Worker", () => {
     });
     expect(unchangedPosters.status).toBe(200);
     expect(await readRowsWritten(unchangedPosters)).toBe(0);
+
+    const olderPoster = await post("/posters/put", {
+      source: "tmdb",
+      rows: [{ imdb_id: "tt0111161", poster: null, checked_at: t0 }],
+    });
+    expect(await readRowsWritten(olderPoster)).toBe(0);
 
     const getPostersRes = await post("/posters/get", {
       source: "tmdb",
