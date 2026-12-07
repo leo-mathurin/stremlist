@@ -225,7 +225,7 @@ function toSourceMeta(
 ) {
   const linked: SourceMeta = {
     ...toStremioMeta(withLinkBack(meta, provider, entry.sourceUrl)),
-    enrichedAt: meta.enrichedAt ?? new Date().toISOString(),
+    ...(meta.enrichedAt ? { enrichedAt: meta.enrichedAt } : {}),
   };
   const time = entry.addedAt ? Date.parse(entry.addedAt) : Number.NaN;
   if (Number.isFinite(time)) linked.addedAt = new Date(time).toISOString();

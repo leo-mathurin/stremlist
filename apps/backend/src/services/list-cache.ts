@@ -9,7 +9,7 @@ import {
 } from "@stremlist/shared/providers";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { supabase } from "../lib/supabase";
 import { LruCache } from "../lib/lru";
@@ -26,6 +26,12 @@ const CACHE_FORMAT_VERSION = 1;
 const MEMORY_CACHE_TTL_MS = 60_000;
 const MEMORY_CACHE_MAX_ENTRIES = 100;
 const CATALOG_MEMORY_MAX_WEIGHT = 24 * 1024 * 1024;
+/**
+ * Re-upload an unchanged catalog blob before the 30-day R2 lifecycle rule
+ * (`expire-inactive-cache`) deletes it.
+ */
+export const GENERATION_MAX_REUSE_AGE_MS = 20 * 24 * 60 * 60_000;
+const MAX_MANIFEST_WRITE_ATTEMPTS = 4;
 
 const stremioMetaSchema = z.object({
   id: z.string(),
@@ -78,6 +84,9 @@ const cacheManifestSchema = z.object({
   cachedAt: z.iso.datetime(),
   readStartedAt: z.iso.datetime().optional(),
   catalogKey: z.string(),
+  previousCatalogKey: z.string().optional(),
+  contentHash: z.string().optional(),
+  generationUploadedAt: z.iso.datetime().optional(),
   metaKeys: z.array(z.string()),
   source: z.string().optional(),
   connection: connectionIdentitySchema.optional(),
@@ -417,6 +426,46 @@ export async function getCachedList(listId: string, source?: CacheSource) {
   }
 }
 
+function contentHashOf(catalogJson: string) {
+  return createHash("sha256").update(catalogJson).digest("hex");
+}
+
+function canReuseGeneration(
+  manifest: CacheManifest,
+  contentHash: string,
+  now: number,
+) {
+  if (manifest.contentHash !== contentHash || !manifest.generationUploadedAt) {
+    return false;
+  }
+  const uploadedAt = Date.parse(manifest.generationUploadedAt);
+  return (
+    Number.isFinite(uploadedAt) &&
+    now - uploadedAt < GENERATION_MAX_REUSE_AGE_MS
+  );
+}
+
+async function deleteObsoleteGeneration(listId: string, key: string) {
+  try {
+    await getR2Client().send(
+      new DeleteObjectCommand({
+        Bucket: getR2Bucket(),
+        Key: key,
+      }),
+    );
+    catalogMemoryCache.delete(key);
+  } catch (error) {
+    if (isNotFound(error)) {
+      catalogMemoryCache.delete(key);
+      return;
+    }
+    console.error(
+      `Failed to delete obsolete R2 catalog generation ${key} for ${listId}:`,
+      error,
+    );
+  }
+}
+
 export async function writeCachedList(
   listId: string,
   listData: SourceCatalogData,
@@ -431,48 +480,141 @@ export async function writeCachedList(
     return randomUUID();
   }
 
-  const generation = randomUUID();
-  const nextCatalogKey = catalogKey(listId, generation);
   const catalog = catalogObjectSchema.parse({
     version: CACHE_FORMAT_VERSION,
     metas,
   });
   const catalogJson = JSON.stringify(catalog);
-  const manifest: CacheManifest = {
-    version: CACHE_FORMAT_VERSION,
-    generation,
-    cachedAt: cachedAt.toISOString(),
-    ...(connection?.provider === "plex" &&
-      readStartedAt && { readStartedAt: readStartedAt.toISOString() }),
-    catalogKey: nextCatalogKey,
-    metaKeys: catalog.metas.map(metaKey).sort(),
-    ...(source ? { source: sourceKey(source) } : {}),
-    ...(connection ? { connection } : {}),
-    genres: {
-      movie: collectGenres(catalog.metas, "movie"),
-      series: collectGenres(catalog.metas, "series"),
-    },
+  const contentHash = contentHashOf(catalogJson);
+  const metaKeys = catalog.metas.map(metaKey).sort();
+  const genres = {
+    movie: collectGenres(catalog.metas, "movie"),
+    series: collectGenres(catalog.metas, "series"),
   };
 
-  await getR2Client().send(
-    new PutObjectCommand({
-      Bucket: getR2Bucket(),
-      Key: nextCatalogKey,
-      Body: gzipSync(Buffer.from(catalogJson)),
-      ContentType: "application/json",
-      ContentEncoding: "gzip",
-      CacheControl: "private, max-age=0, must-revalidate",
-    }),
-  );
+  let uploaded: {
+    generation: string;
+    catalogKey: string;
+    uploadedAt: string;
+  } | null = null;
 
-  await writeJson(manifestKey(listId), manifest);
+  for (let attempt = 1; ; attempt++) {
+    const current = await readManifestFromR2(listId);
+    if (current.manifest && !current.etag) {
+      throw new Error(`R2 manifest for ${listId} is missing an ETag`);
+    }
 
-  catalogMemoryCache.set(nextCatalogKey, catalog, {
-    weight: catalogJson.length,
-  });
-  setMemoryManifest(listId, manifest);
+    const now = Date.now();
+    const reuse =
+      current.manifest !== null &&
+      canReuseGeneration(current.manifest, contentHash, now);
 
-  return generation;
+    let generation: string;
+    let nextCatalogKey: string;
+    let generationUploadedAt: string;
+    let previousCatalogKey: string | undefined;
+    let obsoleteCatalogKey: string | undefined;
+
+    if (reuse && current.manifest) {
+      generation = current.manifest.generation;
+      nextCatalogKey = current.manifest.catalogKey;
+      generationUploadedAt =
+        current.manifest.generationUploadedAt ?? new Date(now).toISOString();
+      previousCatalogKey =
+        current.manifest.previousCatalogKey &&
+        current.manifest.previousCatalogKey !== nextCatalogKey
+          ? current.manifest.previousCatalogKey
+          : undefined;
+    } else {
+      if (!uploaded) {
+        const nextGeneration = randomUUID();
+        const nextKey = catalogKey(listId, nextGeneration);
+        const uploadedAt = new Date(now).toISOString();
+        await getR2Client().send(
+          new PutObjectCommand({
+            Bucket: getR2Bucket(),
+            Key: nextKey,
+            Body: gzipSync(Buffer.from(catalogJson)),
+            ContentType: "application/json",
+            ContentEncoding: "gzip",
+            CacheControl: "private, max-age=0, must-revalidate",
+          }),
+        );
+        uploaded = {
+          generation: nextGeneration,
+          catalogKey: nextKey,
+          uploadedAt,
+        };
+      }
+      generation = uploaded.generation;
+      nextCatalogKey = uploaded.catalogKey;
+      generationUploadedAt = uploaded.uploadedAt;
+      previousCatalogKey =
+        current.manifest && current.manifest.catalogKey !== nextCatalogKey
+          ? current.manifest.catalogKey
+          : undefined;
+      const candidateObsolete = current.manifest?.previousCatalogKey;
+      if (
+        candidateObsolete &&
+        candidateObsolete !== nextCatalogKey &&
+        candidateObsolete !== previousCatalogKey
+      ) {
+        obsoleteCatalogKey = candidateObsolete;
+      }
+    }
+
+    const manifest: CacheManifest = {
+      version: CACHE_FORMAT_VERSION,
+      generation,
+      cachedAt: cachedAt.toISOString(),
+      ...(connection?.provider === "plex" &&
+        readStartedAt && { readStartedAt: readStartedAt.toISOString() }),
+      catalogKey: nextCatalogKey,
+      ...(previousCatalogKey ? { previousCatalogKey } : {}),
+      contentHash,
+      generationUploadedAt,
+      metaKeys,
+      ...(source ? { source: sourceKey(source) } : {}),
+      ...(connection ? { connection } : {}),
+      genres,
+    };
+
+    try {
+      await writeJson(manifestKey(listId), manifest, {
+        etag: current.etag ?? null,
+      });
+    } catch (error) {
+      if (isPreconditionFailed(error)) {
+        if (attempt < MAX_MANIFEST_WRITE_ATTEMPTS) continue;
+        if (uploaded) {
+          await deleteObsoleteGeneration(listId, uploaded.catalogKey);
+        }
+      }
+      throw error;
+    }
+
+    catalogMemoryCache.set(nextCatalogKey, catalog, {
+      weight: catalogJson.length,
+    });
+    setMemoryManifest(listId, manifest);
+
+    if (
+      uploaded &&
+      uploaded.catalogKey !== manifest.catalogKey &&
+      uploaded.catalogKey !== manifest.previousCatalogKey
+    ) {
+      await deleteObsoleteGeneration(listId, uploaded.catalogKey);
+    }
+    if (
+      obsoleteCatalogKey &&
+      obsoleteCatalogKey !== manifest.catalogKey &&
+      obsoleteCatalogKey !== manifest.previousCatalogKey
+    ) {
+      await deleteObsoleteGeneration(listId, obsoleteCatalogKey);
+    }
+
+    return generation;
+  }
 }
 
 export async function findCachedMeta(
@@ -553,6 +695,13 @@ export async function deleteCachedList(listId: string) {
     }),
   );
   catalogMemoryCache.delete(current.manifest.catalogKey);
+
+  if (
+    current.manifest.previousCatalogKey &&
+    current.manifest.previousCatalogKey !== current.manifest.catalogKey
+  ) {
+    await deleteObsoleteGeneration(listId, current.manifest.previousCatalogKey);
+  }
 }
 
 /**
@@ -560,11 +709,47 @@ export async function deleteCachedList(listId: string) {
  * it on the Provider), while keeping the cached items as a fallback.
  */
 export async function markCachedListStale(listId: string) {
-  const manifest = await readManifest(listId);
-  if (!manifest) return;
-  const stale = { ...manifest, cachedAt: new Date(0).toISOString() };
-  await writeJson(manifestKey(listId), stale);
-  setMemoryManifest(listId, stale);
+  const staleAt = new Date(0).toISOString();
+  for (let attempt = 1; ; attempt++) {
+    const current = await readManifestFromR2(listId);
+    if (!current.manifest) {
+      manifestMemoryCache.delete(listId);
+      return;
+    }
+    if (!current.etag) {
+      throw new Error(`R2 manifest for ${listId} is missing an ETag`);
+    }
+    if (current.manifest.cachedAt === staleAt) {
+      const entry = manifestMemoryCache.get(listId);
+      if (
+        !entry?.value ||
+        entry.value.generation === current.manifest.generation
+      ) {
+        setMemoryManifest(listId, current.manifest);
+      }
+      return;
+    }
+    const stale: CacheManifest = {
+      ...current.manifest,
+      cachedAt: staleAt,
+    };
+    const entryBefore = manifestMemoryCache.get(listId);
+    try {
+      await writeJson(manifestKey(listId), stale, { etag: current.etag });
+    } catch (error) {
+      if (
+        isPreconditionFailed(error) &&
+        attempt < MAX_MANIFEST_WRITE_ATTEMPTS
+      ) {
+        continue;
+      }
+      throw error;
+    }
+    if (manifestMemoryCache.get(listId) === entryBefore) {
+      setMemoryManifest(listId, stale);
+    }
+    return;
+  }
 }
 
 /**

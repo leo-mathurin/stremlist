@@ -11,7 +11,10 @@ export const r2Objects = new Map<string, string>();
 
 const binaryKeys = new Set<string>();
 
-/** Keys that a bulk delete reports as failed, like a store that keeps them. */
+/** Last-modified timestamp of each object in the in-memory R2 bucket. */
+export const r2LastModified = new Map<string, Date>();
+
+/** Keys that a delete reports as failed, like a store that keeps them. */
 export const r2Undeletable = new Set<string>();
 
 /** Keys whose reads fail, like a store that has an outage. */
@@ -31,15 +34,20 @@ interface R2Puts {
 
 export const r2Puts: R2Puts = { count: 0, before: null };
 
+/** Deletes seen (single-object and bulk-delete keys). */
+export const r2Deletes = { count: 0 };
+
 /** Empties the bucket and clears every switch. */
 export function resetR2() {
   r2Objects.clear();
   binaryKeys.clear();
+  r2LastModified.clear();
   r2Undeletable.clear();
   r2Unreadable.clear();
   r2Unwritable.clear();
   r2Puts.count = 0;
   r2Puts.before = null;
+  r2Deletes.count = 0;
 }
 
 /** The bytes of a stored object, or undefined. */
@@ -59,6 +67,7 @@ export function putR2Bytes(key: string, bytes: Buffer) {
     r2Objects.set(key, bytes.toString("latin1"));
     binaryKeys.add(key);
   }
+  r2LastModified.set(key, new Date());
 }
 
 function etagOf(bytes: Buffer) {
@@ -156,7 +165,13 @@ function listObjects(url: URL) {
   const page = keys.slice(0, LIST_PAGE_SIZE);
   const truncated = keys.length > LIST_PAGE_SIZE;
   const contents = page
-    .map((key) => `<Contents><Key>${escapeXml(key)}</Key></Contents>`)
+    .map((key) => {
+      const bytes = r2Bytes(key) ?? Buffer.alloc(0);
+      const lastModified = (
+        r2LastModified.get(key) ?? new Date()
+      ).toISOString();
+      return `<Contents><Key>${escapeXml(key)}</Key><LastModified>${escapeXml(lastModified)}</LastModified><Size>${bytes.length}</Size></Contents>`;
+    })
     .join("");
   const next = truncated
     ? `<NextContinuationToken>${escapeXml(page.at(-1) ?? "")}</NextContinuationToken>`
@@ -172,11 +187,13 @@ async function deleteObjects(request: Request) {
     unescapeXml(match[1]),
   );
   const results = keys.map((key) => {
+    r2Deletes.count += 1;
     if (r2Undeletable.has(key)) {
       return `<Error><Key>${escapeXml(key)}</Key><Code>AccessDenied</Code><Message>AccessDenied</Message></Error>`;
     }
     r2Objects.delete(key);
     binaryKeys.delete(key);
+    r2LastModified.delete(key);
     return `<Deleted><Key>${escapeXml(key)}</Key></Deleted>`;
   });
   return xml(`<DeleteResult>${results.join("")}</DeleteResult>`);
@@ -197,8 +214,13 @@ function r2HandlersFor(bucket: string) {
     http.get(`${bucket}/*`, ({ request }) => getObject(keyOf(request, bucket))),
     http.delete(`${bucket}/*`, ({ request }) => {
       const key = keyOf(request, bucket);
+      r2Deletes.count += 1;
+      if (r2Undeletable.has(key)) {
+        return s3Error("AccessDenied", 403);
+      }
       r2Objects.delete(key);
       binaryKeys.delete(key);
+      r2LastModified.delete(key);
       return new HttpResponse(null, { status: 204 });
     }),
   ];
