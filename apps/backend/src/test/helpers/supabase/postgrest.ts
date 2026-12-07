@@ -10,6 +10,14 @@ export interface RpcCall {
   args: RpcArgs;
 }
 
+/** One HTTP request that the in-memory PostgREST received. */
+export interface PostgrestRequest {
+  method: string;
+  table?: string;
+  rpc?: string;
+  query: string;
+}
+
 type CallRpc = (name: string, args: RpcArgs) => Promise<Result>;
 
 const SINGLE = "application/vnd.pgrst.object+json";
@@ -240,18 +248,32 @@ export function postgrestHandlers(
   db: InMemoryDB,
   callRpc: CallRpc,
   rpcCalls: RpcCall[],
+  requests?: PostgrestRequest[],
 ) {
   const base = `${supabaseUrl()}/rest/v1`;
   return [
     http.post(`${base}/rpc/:name`, async ({ request, params }) => {
       const name = String(params.name);
+      const url = new URL(request.url);
+      requests?.push({
+        method: request.method,
+        rpc: name,
+        query: url.search.slice(1),
+      });
       const body = await bodyOf(request);
       const args = isRecord(body) ? body : {};
       rpcCalls.push({ name, args });
       return respond(singleOf(await callRpc(name, args), request), request);
     }),
-    http.all(`${base}/:table`, ({ request, params }) =>
-      tableQuery(db, String(params.table), request),
-    ),
+    http.all(`${base}/:table`, ({ request, params }) => {
+      const table = String(params.table);
+      const url = new URL(request.url);
+      requests?.push({
+        method: request.method,
+        table,
+        query: url.search.slice(1),
+      });
+      return tableQuery(db, table, request);
+    }),
   ];
 }

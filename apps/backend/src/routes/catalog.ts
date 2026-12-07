@@ -7,7 +7,8 @@ import {
 } from "@stremlist/shared/source-problems";
 import { Hono } from "hono";
 import type { Context } from "hono";
-import { getVisibleListById, resolveAccountKey } from "../services/accounts";
+import { getAccountContext } from "../services/account-context";
+import { visibleLists } from "../services/accounts";
 import {
   resolveCatalogSelection,
   filterCatalog,
@@ -121,10 +122,11 @@ async function serveCatalog(c: Context) {
       return c.json({ metas: [] });
     }
 
-    const access = await resolveAccountKey(accountKey);
-    if (!access) {
+    const context = await getAccountContext(accountKey);
+    if (!context) {
       return c.json({ metas: [] });
     }
+    const { access } = context;
 
     if (parsedCatalog.kind === "new-titles") {
       if (!access.account.newTitlesCatalog || extra.has("search")) {
@@ -140,7 +142,7 @@ async function serveCatalog(c: Context) {
         return c.json({ metas: [] });
       }
       const metas = selectNewTitlesCatalog(
-        await getDetectedMetas(access),
+        await getDetectedMetas(access, undefined, context),
         settings,
         { type, preset: preset ?? null },
         access.account.id,
@@ -154,7 +156,10 @@ async function serveCatalog(c: Context) {
       });
     }
 
-    const list = await getVisibleListById(access, parsedCatalog.listId);
+    const list =
+      visibleLists(access, context.lists).find(
+        (candidate) => candidate.id === parsedCatalog.listId,
+      ) ?? null;
     if (!list) {
       console.warn(`List not found for ${accountKey}: ${parsedCatalog.listId}`);
       return c.json({ metas: [] });
@@ -176,6 +181,7 @@ async function serveCatalog(c: Context) {
       sort: selection.sort,
       allowConnection: access.via === "private",
       policy: "catalog",
+      authorizations: context.authorizations,
     });
 
     const search = extra.get("search");

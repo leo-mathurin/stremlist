@@ -20,7 +20,10 @@ import {
   connectionIdentitySchema,
   isCurrentConnection,
 } from "./connection-identity";
-import type { ConnectionIdentity } from "./connection-identity";
+import type {
+  ConnectionIdentity,
+  KnownAuthorizations,
+} from "./connection-identity";
 
 const CACHE_FORMAT_VERSION = 1;
 const MEMORY_CACHE_TTL_MS = 60_000;
@@ -135,9 +138,11 @@ async function servesSource(
   listId: string,
   manifest: CacheManifest,
   source?: CacheSource,
+  authorizations?: KnownAuthorizations,
 ) {
   if (manifest.connection) {
-    if (!(await isCurrentConnection(manifest.connection))) return false;
+    if (!(await isCurrentConnection(manifest.connection, authorizations)))
+      return false;
     if (manifest.connection.provider === "plex") {
       const ref = manifest.source?.slice("plex:".length);
       if (!ref) return false;
@@ -362,10 +367,14 @@ function hasSortedKey(keys: string[], target: string) {
 export async function getCachedListSummary(
   listId: string,
   source?: CacheSource,
+  authorizations?: KnownAuthorizations,
 ) {
   try {
     const manifest = await readManifest(listId);
-    if (!manifest || !(await servesSource(listId, manifest, source)))
+    if (
+      !manifest ||
+      !(await servesSource(listId, manifest, source, authorizations))
+    )
       return null;
     return manifest.genres ?? null;
   } catch (error) {
@@ -403,7 +412,11 @@ export async function getCachedListInfo(listId: string, source?: CacheSource) {
  * The cached catalog of a List. With `source`, a catalog read from another
  * Source list (the List was edited since) is a miss.
  */
-export async function getCachedList(listId: string, source?: CacheSource) {
+export async function getCachedList(
+  listId: string,
+  source?: CacheSource,
+  authorizations?: KnownAuthorizations,
+) {
   try {
     const manifest = await readManifest(listId);
     if (!manifest) return null;
@@ -412,7 +425,7 @@ export async function getCachedList(listId: string, source?: CacheSource) {
     if (
       !current ||
       current.catalog.metas.length === 0 ||
-      !(await servesSource(listId, current.manifest, source))
+      !(await servesSource(listId, current.manifest, source, authorizations))
     ) {
       return null;
     }
@@ -624,21 +637,28 @@ export async function findCachedMeta(
   type: string,
   id: string,
   source?: CacheSource,
+  authorizations?: KnownAuthorizations,
 ) {
   const target = `${type}:${id}`;
   try {
     const manifest = await readManifest(listId);
     if (
       !manifest ||
-      !(await servesSource(listId, manifest, source)) ||
-      !hasSortedKey(manifest.metaKeys, target)
+      !hasSortedKey(manifest.metaKeys, target) ||
+      !(await servesSource(listId, manifest, source, authorizations))
     )
       return null;
     const current = await readCatalogWithManifestRefresh(listId, manifest);
     if (
       !current ||
-      !(await servesSource(listId, current.manifest, source)) ||
-      !hasSortedKey(current.manifest.metaKeys, target)
+      (current.manifest !== manifest &&
+        (!hasSortedKey(current.manifest.metaKeys, target) ||
+          !(await servesSource(
+            listId,
+            current.manifest,
+            source,
+            authorizations,
+          ))))
     ) {
       return null;
     }

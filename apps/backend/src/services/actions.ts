@@ -17,6 +17,7 @@ import type { ActionIntent, ActionTarget } from "../providers/types";
 import { ActionRefusedError } from "../providers/types";
 import type { Account } from "./accounts";
 import { getAccountLists } from "./accounts";
+import type { ConnectionAuthorization } from "./account-context";
 import {
   applyMembershipAction,
   EMPTY_MEMBERSHIP,
@@ -63,13 +64,18 @@ function forgetConnectionMemory(accountId: string, provider: ProviderId) {
   getProvider(provider).forgetConnection?.(accountId);
 }
 
-async function actionConnections(account: Account) {
+async function actionConnections(
+  account: Account,
+  knownConnections?: ReadonlyMap<ProviderId, ConnectionAuthorization>,
+) {
   if (!account.actionsEnabled) return [];
-  const connected = new Map(
-    (await listConnectionAuthorizations(account.id)).map(
-      ({ provider, ...owner }) => [provider, owner],
-    ),
-  );
+  const connected =
+    knownConnections ??
+    new Map(
+      (await listConnectionAuthorizations(account.id)).map(
+        ({ provider, ...owner }) => [provider, owner],
+      ),
+    );
   return account.actionProviders.flatMap((provider) => {
     const owner = connected.get(provider);
     return owner && isProviderEnabled(provider) && getProvider(provider).actions
@@ -79,8 +85,13 @@ async function actionConnections(account: Account) {
 }
 
 /** The Providers that receive Actions for this Account, in the user's order. */
-export async function actionProviders(account: Account) {
-  return (await actionConnections(account)).map(({ provider }) => provider);
+export async function actionProviders(
+  account: Account,
+  knownConnections?: ReadonlyMap<ProviderId, ConnectionAuthorization>,
+) {
+  return (await actionConnections(account, knownConnections)).map(
+    ({ provider }) => provider,
+  );
 }
 
 /** "tt123:2:5" → the series ID and the episode. */
@@ -171,8 +182,9 @@ export async function buildActionStreams(
   target: ActionTarget,
   link: ActionLinkBuilder,
   supports: typeof supportsAction = supportsAction,
+  knownConnections?: ReadonlyMap<ProviderId, ConnectionAuthorization>,
 ) {
-  const connections = await actionConnections(account);
+  const connections = await actionConnections(account, knownConnections);
   if (connections.length === 0) return [];
 
   const memberships = await Promise.all(

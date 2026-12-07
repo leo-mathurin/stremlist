@@ -4,7 +4,8 @@ import {
   IMDB_USER_ID_PATTERN,
 } from "@stremlist/shared/constants";
 import { Hono } from "hono";
-import { ensureLegacyAccount, resolveAccountKey } from "../services/accounts";
+import { getAccountContext } from "../services/account-context";
+import { ensureLegacyAccount } from "../services/accounts";
 import { buildAccountManifest } from "../services/addon-manifest";
 
 const manifest = new Hono();
@@ -25,13 +26,14 @@ manifest.get("/:accountKey/manifest.json", async (c) => {
   }
 
   try {
-    let access = await resolveAccountKey(key);
-    if (!access && IMDB_USER_ID_PATTERN.test(key)) {
-      access = await ensureLegacyAccount(key);
+    let context = await getAccountContext(key);
+    if (!context && IMDB_USER_ID_PATTERN.test(key)) {
+      await ensureLegacyAccount(key);
+      context = await getAccountContext(key);
     }
-    if (!access) return c.json(configurationRequired());
+    if (!context) return c.json(configurationRequired());
 
-    return c.json(await buildAccountManifest(access, key));
+    return c.json(await buildAccountManifest(context.access, key, context));
   } catch (error) {
     console.error(
       `Error serving manifest for ${key}:`,

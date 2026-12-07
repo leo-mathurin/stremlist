@@ -27,6 +27,7 @@ import type {
   NewTitlesSettings,
 } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
+import { LruCache } from "../lib/lru";
 import { supabase } from "../lib/supabase";
 import { newTitlesSettingsSchema } from "./catalog-settings";
 import { deleteCachedList } from "./list-cache";
@@ -94,7 +95,20 @@ export interface ListInput {
 /** A concurrent save changed merged Source lists that this save kept. */
 export class MergedSourcesChangedError extends Error {}
 
-function mapAccount(row: AccountRow) {
+export type AccountRowFields = Pick<
+  AccountRow,
+  | "id"
+  | "legacy_imdb_user_id"
+  | "rpdb_api_key"
+  | "poster_source"
+  | "metadata_language"
+  | "actions_enabled"
+  | "action_providers"
+  | "new_titles_catalog"
+  | "catalog_name_prefix"
+> & { new_titles_settings?: unknown; last_fetched_at?: string };
+
+export function mapAccount(row: AccountRowFields) {
   const account: Account = {
     id: row.id,
     legacyImdbUserId: row.legacy_imdb_user_id,
@@ -112,7 +126,7 @@ function mapAccount(row: AccountRow) {
       row.new_titles_settings,
     ).data,
     catalogNamePrefix: row.catalog_name_prefix,
-    lastFetchedAt: row.last_fetched_at,
+    lastFetchedAt: row.last_fetched_at ?? "",
   };
   return account;
 }
@@ -209,23 +223,6 @@ export async function getAccountLists(accountId: string) {
 /** The Account's Lists that the request may see (see visibleLists). */
 export async function getVisibleLists(access: AccountAccess) {
   return visibleLists(access, await getAccountLists(access.account.id));
-}
-
-/** One List of the Account, if the request may see it (see visibleLists). */
-export async function getVisibleListById(
-  access: AccountAccess,
-  listId: string,
-) {
-  const { data, error } = await supabase
-    .from("lists")
-    .select("*")
-    .eq("account_id", access.account.id)
-    .eq("id", listId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data) return null;
-  const list = mapList(data);
-  return list && visibleLists(access, [list]).length > 0 ? list : null;
 }
 
 function toStoredLists(lists: ListInput[]) {
@@ -365,25 +362,39 @@ export async function deleteAccount(accountId: string) {
   }
 }
 
+const LAST_FETCHED_THROTTLE_MS = 30_000;
+const recentFetchedWrites = new LruCache<string, true>({
+  maxEntries: 10_000,
+  ttlMs: LAST_FETCHED_THROTTLE_MS,
+});
+
+/** For tests: forget recent catalog-path `last_fetched_at` writes. */
+export function forgetLastFetchedThrottle() {
+  recentFetchedWrites.clear();
+}
+
 /**
- * Remember when the Account was last read from its Providers, or last served
- * from the cache. Never throws: a failed write is logged and must not fail
- * the read that it describes.
+ * Remember when the Account was last read from its Providers. Never throws:
+ * a failed write is logged and must not fail the read that it describes.
+ * Catalog-path callers pass `{ throttle: true }` to skip repeat writes within
+ * 30 seconds on the same instance; manual refreshes never throttle.
  */
 export async function markAccountFetched(
   accountId: string,
-  field: "last_fetched_at" | "last_cache_served_at",
   at = new Date(),
+  { throttle = false } = {},
 ) {
+  if (throttle && recentFetchedWrites.has(accountId)) return;
+  recentFetchedWrites.set(accountId, true);
   const { error } = await supabase
     .from("accounts")
-    .update(
-      field === "last_fetched_at"
-        ? { last_fetched_at: at.toISOString() }
-        : { last_cache_served_at: at.toISOString() },
-    )
+    .update({ last_fetched_at: at.toISOString() })
     .eq("id", accountId);
   if (error) {
-    console.error(`Failed to update ${field} of ${accountId}:`, error.message);
+    recentFetchedWrites.delete(accountId);
+    console.error(
+      `Failed to update last_fetched_at of ${accountId}:`,
+      error.message,
+    );
   }
 }

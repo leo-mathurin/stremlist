@@ -77,14 +77,24 @@ export function listAlarms(rows: readonly StatusRow[]) {
   );
 }
 
-async function recentStatusRows(now: number) {
+async function recentStatusRows(
+  now: number,
+  filter: { failureReason?: string; providers?: ProviderId[] } = {},
+) {
   const since = new Date(now - ALARM_ACTIVE_MS).toISOString();
   const rows: StatusRow[] = [];
   for (let from = 0; ; from += PAGE_SIZE) {
-    const { data, error } = await supabase
+    let query = supabase
       .from("list_sync_status")
       .select("provider, source_ref, failure_reason, last_attempt_at")
-      .gte("last_attempt_at", since)
+      .gte("last_attempt_at", since);
+    if (filter.failureReason !== undefined) {
+      query = query.eq("failure_reason", filter.failureReason);
+    }
+    if (filter.providers !== undefined) {
+      query = query.in("provider", filter.providers);
+    }
+    const { data, error } = await query
       .order("list_id")
       .order("provider")
       .order("source_ref")
@@ -95,13 +105,48 @@ async function recentStatusRows(now: number) {
   }
 }
 
+function candidateProviders(failingRows: readonly StatusRow[]) {
+  const sources = new Map<string, StatusRow>();
+  for (const [index, row] of failingRows.entries()) {
+    const key =
+      isProviderId(row.provider) &&
+      sourceRequiresConnection(row.provider, row.source_ref)
+        ? `row:${index}`
+        : `${row.provider}:${row.source_ref}`;
+    const kept = sources.get(key);
+    if (!kept || row.last_attempt_at > kept.last_attempt_at)
+      sources.set(key, row);
+  }
+  const byType = new Map<string, { provider: ProviderId; failing: number }>();
+  for (const row of sources.values()) {
+    if (!isProviderId(row.provider)) continue;
+    const type = listTypeOf(row.provider, row.source_ref);
+    const counts = byType.get(type) ?? { provider: row.provider, failing: 0 };
+    counts.failing += 1;
+    byType.set(type, counts);
+  }
+  const providers = new Set<ProviderId>();
+  for (const { provider, failing } of byType.values()) {
+    if (failing >= ALARM_MIN_FAILING_IN_SHARE) providers.add(provider);
+  }
+  return [...providers];
+}
+
 type ListAlarmRead = { alarms: ListAlarm[] } | { error: string };
 
 /** The list types to alarm on now, or the reason they cannot be read. */
 export async function readListAlarms(now = Date.now()) {
   try {
+    const failing = await recentStatusRows(now, {
+      failureReason: "unavailable",
+    });
+    const providers = candidateProviders(failing);
+    if (providers.length === 0) {
+      const read: ListAlarmRead = { alarms: [] };
+      return read;
+    }
     const read: ListAlarmRead = {
-      alarms: listAlarms(await recentStatusRows(now)),
+      alarms: listAlarms(await recentStatusRows(now, { providers })),
     };
     return read;
   } catch (error) {

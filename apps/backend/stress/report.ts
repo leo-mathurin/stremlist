@@ -42,6 +42,8 @@ export const serverStatsSchema = z
     requests: z.number(),
     rssMB: z.number(),
     peakRssMB: z.number(),
+    supabaseRequests: z.number().optional(),
+    supabaseByPath: z.record(z.string(), z.number()).optional(),
   })
   .loose();
 type ServerStats = z.infer<typeof serverStatsSchema>;
@@ -181,6 +183,19 @@ export function formatScenario(result: ScenarioResult, checks: Check[]) {
     lines.push(
       `IMDb pages ${num(server.imdbPages)}, items ${num(server.imdbItems)}, max in flight ${num(server.maxInflight)}`,
     );
+    if (typeof server.supabaseRequests === "number") {
+      const perReq =
+        total.requests > 0
+          ? (server.supabaseRequests / total.requests).toFixed(2)
+          : "-";
+      const breakdown = Object.entries(server.supabaseByPath ?? {})
+        .sort((a, b) => b[1] - a[1])
+        .map(([path, count]) => `${path} ${num(count)}`)
+        .join(", ");
+      lines.push(
+        `Supabase requests: ${num(server.supabaseRequests)} (${perReq}/Stremio req)${breakdown ? ` — ${breakdown}` : ""}`,
+      );
+    }
   }
   const cpu = Object.entries(result.peaks.cpu)
     .map(([name, value]) => `${name} ${value.toFixed(0)}%`)

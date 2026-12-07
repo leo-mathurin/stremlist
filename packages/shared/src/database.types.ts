@@ -1439,6 +1439,10 @@ export type Database = {
         };
         Returns: undefined;
       };
+      stremio_account_context: {
+        Args: { p_etag?: string; p_key: string };
+        Returns: Json;
+      };
       take_simkl_slots: {
         Args: { p_rate: number; p_want: number; p_window_seconds: number };
         Returns: {

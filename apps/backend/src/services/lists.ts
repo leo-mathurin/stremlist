@@ -5,6 +5,7 @@ import {
   sourceRequiresConnection,
 } from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
+import type { ConfigList } from "@stremlist/shared/stremio.types";
 import { scheduleBackgroundTask } from "../lib/background";
 import type {
   QueuePolicy,
@@ -32,10 +33,12 @@ import {
   getAccountLists,
   getVisibleLists,
   markAccountFetched,
+  visibleLists,
 } from "./accounts";
 import { forgetConnectionObjects } from "./actions";
 import type { CatalogSort } from "./catalog-sort";
 import { sortCatalog } from "./catalog-sort";
+import type { KnownAuthorizations } from "./connection-identity";
 import { isCurrentConnection } from "./connection-identity";
 import { deleteConnection, getConnectionAccess } from "./connections";
 import type { OwnedConnectionAccess } from "./connections";
@@ -153,6 +156,8 @@ export interface ListRead {
   policy: ReadPolicy;
   /** No read waits in a Provider queue past this time (epoch ms). */
   queueDeadline?: number;
+  /** Known authorization versions from the request context (cache read only). */
+  authorizations?: KnownAuthorizations;
 }
 
 /** The List fields that a read needs. */
@@ -530,11 +535,12 @@ function continueInBackground(read: SourceRead, refresh: InFlightRefresh) {
     try {
       const { cachedAt } = await refreshList({
         ...read,
+        authorizations: undefined,
         policy: "prewarm",
         priority: "interactive",
         queue: { maxWaitMs: CONTINUATION_WAIT_MS, ticket: stopped.ticket },
       }).promise;
-      await markAccountFetched(read.accountId, "last_fetched_at", cachedAt);
+      await markAccountFetched(read.accountId, cachedAt, { throttle: true });
     } catch (error) {
       console.warn(
         `The background read of list ${read.cacheKey} (${read.source.provider}) stopped:`,
@@ -589,7 +595,7 @@ async function readSourceCatalog(read: SourceRead) {
     scheduleBackgroundTask(async () => {
       const { readAt } = await work;
       if (readAt)
-        await markAccountFetched(read.accountId, "last_fetched_at", readAt);
+        await markAccountFetched(read.accountId, readAt, { throttle: true });
     });
     throw new ListUnavailableError(
       read.source,
@@ -611,7 +617,7 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
   let servable = false;
   let revalidateSource = false;
   if (!rules.forceFresh) {
-    const cached = await getCachedList(cacheKey, source);
+    const cached = await getCachedList(cacheKey, source, read.authorizations);
     revalidateSource = cached?.cachedAt.getTime() === 0;
     servable = !rules.noCacheFallback && (cached?.data.metas.length ?? 0) > 0;
     if (servable) onServable?.();
@@ -623,7 +629,11 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
       return { data: cached.data, generation: cached.generation, readAt: null };
     }
     if (cached && servable && queued) {
-      const refresh = refreshList({ ...read, priority: "background" });
+      const refresh = refreshList({
+        ...read,
+        authorizations: undefined,
+        priority: "background",
+      });
       scheduleBackgroundTask(() =>
         refresh.promise.catch(async (error: unknown) => {
           if (error instanceof SourceBusyError) return;
@@ -634,7 +644,6 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
           );
         }),
       );
-      await markAccountFetched(read.accountId, "last_cache_served_at");
       return { data: cached.data, generation: cached.generation, readAt: null };
     }
   }
@@ -642,6 +651,7 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
   try {
     const refresh = refreshList({
       ...read,
+      authorizations: undefined,
       priority: servable ? "background" : "interactive",
       revalidateSource,
     });
@@ -667,7 +677,6 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
     if (!rules.noCacheFallback && !providerDropped && !waiting) {
       const cached = await getCachedList(cacheKey, source);
       if (cached && cached.data.metas.length > 0) {
-        await markAccountFetched(read.accountId, "last_cache_served_at");
         return {
           data: cached.data,
           generation: cached.generation,
@@ -727,6 +736,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
         source: { provider: source.provider, sourceRef: source.sourceRef },
         cacheKey,
         queueDeadline: read.queueDeadline,
+        authorizations: read.authorizations,
       }),
     ),
   );
@@ -759,7 +769,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
     null,
   );
   if (readAt && rules.marksAccount) {
-    await markAccountFetched(read.accountId, "last_fetched_at", readAt);
+    await markAccountFetched(read.accountId, readAt, { throttle: true });
   }
   return present(
     {
@@ -783,15 +793,18 @@ export async function findMetaInAccountCache(
   access: AccountAccess,
   type: string,
   id: string,
+  context?: { lists: ConfigList[]; authorizations: KnownAuthorizations },
 ) {
   if (access.account.metadataLanguage === "stremio") return null;
   try {
-    const lists = await getVisibleLists(access);
+    const lists = context
+      ? visibleLists(access, context.lists)
+      : await getVisibleLists(access);
     const copies = await Promise.all(
       lists
         .flatMap(sourceCaches)
         .map(({ source, cacheKey }) =>
-          findCachedMeta(cacheKey, type, id, source),
+          findCachedMeta(cacheKey, type, id, source, context?.authorizations),
         ),
     );
     const found = mergeSourceCatalogs(
