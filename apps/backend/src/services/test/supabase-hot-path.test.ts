@@ -611,7 +611,7 @@ describe("PATCH accounts diet", () => {
     expect(db.getTable("accounts")[0].last_cache_served_at).toBeNull();
   });
 
-  it("throttles catalog-path last_fetched_at writes to once per 2 minutes, never throttling manual refresh", async () => {
+  it("throttles catalog-path last_fetched_at writes to once per 30 seconds, never throttling manual refresh", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-12-07T12:00:00.000Z");
     vi.setSystemTime(start);
