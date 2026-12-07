@@ -1,3 +1,8 @@
+import {
+  ACCOUNT_ID_PATTERN,
+  LEGACY_ALIAS_PATTERN,
+} from "@stremlist/shared/constants";
+import { createHash } from "node:crypto";
 import { isRecord, mustString } from "../json";
 import type { RpcArgs, RpcHandler } from "./rpc";
 import { numberOf, rpcError, secondsFromNow } from "./rpc";
@@ -153,9 +158,94 @@ function findAccount(args: RpcArgs) {
   return db.getTable("accounts").find((row) => row.id === args.p_account_id);
 }
 
+function stremioAccountContext(args: RpcArgs) {
+  const outage = db.outageError("accounts") ?? db.outageError("lists");
+  if (outage) return { data: null, error: outage };
+
+  const key = args.p_key;
+  if (typeof key !== "string") return { data: null, error: null };
+
+  let account: Row | undefined;
+  if (ACCOUNT_ID_PATTERN.test(key)) {
+    account = db
+      .getTable("accounts")
+      .find((row) => row.id === key && !row.legacy_imdb_user_id);
+  } else if (LEGACY_ALIAS_PATTERN.test(key)) {
+    account = db
+      .getTable("accounts")
+      .find((row) => row.legacy_imdb_user_id === key);
+  } else {
+    return { data: null, error: null };
+  }
+  if (!account) return { data: null, error: null };
+
+  const accountId = mustString(account.id, "accounts.id");
+  const lists = db
+    .getTable("lists")
+    .filter((row) => row.account_id === accountId)
+    .sort(
+      (a, b) =>
+        numberOf(a.position, "lists.position") -
+          numberOf(b.position, "lists.position") ||
+        String(a.created_at).localeCompare(String(b.created_at)) ||
+        String(a.id).localeCompare(String(b.id)),
+    )
+    .map((row) => ({
+      id: row.id,
+      provider: row.provider,
+      source_ref: row.source_ref,
+      catalog_title: row.catalog_title,
+      sort_option: row.sort_option,
+      display_mode: row.display_mode,
+      position: row.position,
+      catalog_settings: row.catalog_settings,
+      merged_sources: row.merged_sources,
+      source_label: row.source_label,
+    }));
+
+  const connections = db
+    .getTable("connections")
+    .filter((row) => row.account_id === accountId)
+    .sort((a, b) => String(a.provider).localeCompare(String(b.provider)))
+    .map((row) => ({
+      provider: row.provider,
+      provider_username: row.provider_username,
+      authorization_version: row.authorization_version,
+    }));
+
+  const tracked = db
+    .getTable("watch_tracking")
+    .some((row) => row.account_id === accountId);
+
+  const payload = {
+    account: {
+      id: account.id,
+      legacy_imdb_user_id: account.legacy_imdb_user_id,
+      rpdb_api_key: account.rpdb_api_key,
+      poster_source: account.poster_source,
+      metadata_language: account.metadata_language,
+      actions_enabled: account.actions_enabled,
+      action_providers: account.action_providers,
+      new_titles_catalog: account.new_titles_catalog,
+      new_titles_settings: account.new_titles_settings,
+      catalog_name_prefix: account.catalog_name_prefix,
+    },
+    lists,
+    connections,
+    tracked,
+  };
+
+  const etag = createHash("md5").update(JSON.stringify(payload)).digest("hex");
+  if (typeof args.p_etag === "string" && args.p_etag === etag) {
+    return { data: { etag }, error: null };
+  }
+  return { data: { ...payload, etag }, error: null };
+}
+
 export const accountRpcs = {
   create_account_with_config: createAccountWithConfig,
   replace_account_config: replaceAccountConfig,
+  stremio_account_context: stremioAccountContext,
 
   request_list_prewarm(args) {
     const row = findAccount(args);

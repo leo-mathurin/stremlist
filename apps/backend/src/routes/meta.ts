@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { resolveAccountKey } from "../services/accounts";
+import { getAccountContext } from "../services/account-context";
 import { findMetaInAccountCache } from "../services/lists";
 
 const meta = new Hono();
@@ -14,11 +14,11 @@ meta.get("/:accountKey/meta/:type/:id.json", async (c) => {
     "",
   );
 
-  const access = await resolveAccountKey(c.req.param("accountKey")).catch(
+  const context = await getAccountContext(c.req.param("accountKey")).catch(
     () => null,
   );
-  if (!access) return c.json({ meta: null });
-  const item = await findMetaInAccountCache(access, type, id);
+  if (!context) return c.json({ meta: null });
+  const item = await findMetaInAccountCache(context.access, type, id, context);
   return c.json({ meta: item });
 });
 

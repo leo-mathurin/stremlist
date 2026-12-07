@@ -2,7 +2,7 @@ import { accountRpcs } from "./supabase/account-rpcs";
 import { connectionRpcs } from "./supabase/connection-rpcs";
 import { letterboxdGateRpcs } from "./supabase/letterboxd-gate-rpcs";
 import { monitorRunRpcs } from "./supabase/monitor-run-rpcs";
-import type { RpcCall } from "./supabase/postgrest";
+import type { PostgrestRequest, RpcCall } from "./supabase/postgrest";
 import { providerOutageRpcs } from "./supabase/provider-outage-rpcs";
 import type { RpcArgs, RpcHandler } from "./supabase/rpc";
 import { rpcError } from "./supabase/rpc";
@@ -29,9 +29,13 @@ export const rpcHandlers = new Map<string, RpcHandler>();
 /** Every RPC call that the in-memory PostgREST received, in order. */
 export const rpcCalls: RpcCall[] = [];
 
+/** Every HTTP request that the in-memory PostgREST received, in order. */
+export const postgrestRequests: PostgrestRequest[] = [];
+
 export function resetRpc() {
   rpcHandlers.clear();
   rpcCalls.length = 0;
+  postgrestRequests.length = 0;
 }
 
 export function callRpc(name: string, args: RpcArgs = {}) {

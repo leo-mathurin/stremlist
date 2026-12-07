@@ -1,8 +1,11 @@
 import { http, HttpResponse } from "msw";
 import { setupServer } from "msw/node";
 import { afterAll, afterEach, beforeAll, expect } from "vite-plus/test";
+import { forgetAccountContextCache } from "../../services/account-context";
+import { forgetLastFetchedThrottle } from "../../services/accounts";
+import { forgetResolverMemory } from "../../titles/resolver";
 import { r2Handlers } from "./r2.test-utils";
-import { callRpc, db, rpcCalls } from "./mock-supabase";
+import { callRpc, db, postgrestRequests, rpcCalls } from "./mock-supabase";
 import { postgrestHandlers } from "./supabase/postgrest";
 
 const unexpected: string[] = [];
@@ -30,7 +33,7 @@ export function unexpectedRequest(request: Request, reason?: string) {
  */
 export function useMswServer() {
   const server = setupServer(
-    ...postgrestHandlers(db, callRpc, rpcCalls),
+    ...postgrestHandlers(db, callRpc, rpcCalls, postgrestRequests),
     ...r2Handlers,
     http.all("*", ({ request }) => unexpectedRequest(request)),
   );
@@ -44,6 +47,10 @@ export function useMswServer() {
   });
   afterEach(() => {
     server.resetHandlers();
+    postgrestRequests.length = 0;
+    forgetAccountContextCache();
+    forgetLastFetchedThrottle();
+    forgetResolverMemory();
     expect(unexpected.splice(0), "unexpected requests").toEqual([]);
   });
   afterAll(() => {

@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { scheduleBackgroundTask } from "../lib/background";
 import { backendOrigin } from "../lib/urls";
-import { resolveAccountKey } from "../services/accounts";
+import { getAccountContext } from "../services/account-context";
 import { buildActionStreams, parseStreamId } from "../services/actions";
 import { onStreamRequest } from "../services/watch/trigger";
 
@@ -21,16 +21,20 @@ stream.get("/:accountKey/stream/:type/:id.json", async (c) => {
   if (!target) return c.json(empty);
 
   try {
-    const access = await resolveAccountKey(c.req.param("accountKey"));
-    if (access?.via !== "private") return c.json(empty);
-    const accountId = access.account.id;
-    scheduleBackgroundTask(() => onStreamRequest(accountId, type, id));
+    const context = await getAccountContext(c.req.param("accountKey"));
+    if (context?.access.via !== "private") return c.json(empty);
+    const accountId = context.access.account.id;
+    if (context.tracked) {
+      scheduleBackgroundTask(() => onStreamRequest(accountId, type, id));
+    }
     const origin = backendOrigin(c);
     const streams = await buildActionStreams(
-      access.account,
+      context.access.account,
       target,
       (kind, op) =>
         `${origin}/${accountId}/actions/${kind}/${op}/${type}/${encodeURIComponent(id)}`,
+      undefined,
+      context.connections,
     );
     return c.json({ streams, cacheMaxAge: 0 });
   } catch (error) {

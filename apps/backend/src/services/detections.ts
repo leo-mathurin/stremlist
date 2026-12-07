@@ -16,6 +16,7 @@ import type { ProviderAdapter, SourceEntry } from "../providers/types";
 import type { DigitalRelease } from "../titles/digital-release";
 import type { AccountAccess } from "./accounts";
 import { getVisibleLists, visibleLists } from "./accounts";
+import type { KnownAuthorizations } from "./connection-identity";
 import { filterCatalog, resolveCatalogSelection } from "./catalog-filters";
 import { sortCatalog } from "./catalog-sort";
 import { listConnections } from "./connections";
@@ -253,8 +254,11 @@ function withDetectionLine(
 export async function getDetectedMetas(
   access: AccountAccess,
   draftSources?: SourceId[],
+  context?: { lists: ConfigList[]; authorizations: KnownAuthorizations },
 ) {
-  const lists = await getVisibleLists(access);
+  const lists = context
+    ? visibleLists(access, context.lists)
+    : await getVisibleLists(access);
   const included = draftSources && new Set(draftSources.map(sourceKey));
   const caches = lists
     .flatMap(sourceCaches)
@@ -272,7 +276,11 @@ export async function getDetectedMetas(
 
   const cached = await Promise.all(
     caches.map(async ({ source, cacheKey }) => {
-      const catalog = await getCachedList(cacheKey, source);
+      const catalog = await getCachedList(
+        cacheKey,
+        source,
+        context?.authorizations,
+      );
       return [
         sourceKey(source),
         new Map<string, SourceMeta>(

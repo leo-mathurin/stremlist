@@ -325,7 +325,7 @@ const accounts = new Hono()
       const failed = results.length - refreshed;
 
       if (refreshed > 0) {
-        await markAccountFetched(account.id, "last_fetched_at", refreshedAt);
+        await markAccountFetched(account.id, refreshedAt);
       }
 
       const { lists, sync, summary } = await configSnapshot(access, visible);
