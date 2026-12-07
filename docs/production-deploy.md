@@ -180,7 +180,8 @@ and in CI, it builds the same schema as production from an empty database.
 
 The baseline leaves out the Letterboxd rate experiments (schemas
 `letterboxd_*_2026*` and functions `public.letterboxd_*_rpc`): they were created
-by hand, hold only experiment data, and stay in production until dropped.
+by hand and held only experiment data.
+`20261207120000_drop_letterboxd_experiments.sql` drops them.
 
 ## Configuration
 
