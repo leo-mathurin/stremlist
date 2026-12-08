@@ -111,15 +111,10 @@ test("keeps a release that is listed already", () => {
   assert.equal(withRelease(versions, RELEASE, feat), versions);
 });
 
-test("a release with every commit left out gets a maintenance line", () => {
+test("a release with every commit left out is omitted from the changelog", () => {
+  const versions = [{ version: "v2.17.0", date: "November 20, 2026" }];
   const skipped = parseCommits(
     log(["fix: tidy", "Changelog: none"], ["constructor: x"]),
   );
-  assert.deepEqual(withRelease([], RELEASE, skipped)[0].changes, [
-    {
-      type: "bugfix",
-      label: "Reliability",
-      text: "Maintenance release with no visible change.",
-    },
-  ]);
+  assert.equal(withRelease(versions, RELEASE, skipped), versions);
 });

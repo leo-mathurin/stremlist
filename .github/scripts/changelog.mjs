@@ -12,11 +12,6 @@ const KINDS = new Map([
   ["perf", { type: "performance", label: "Performance" }],
 ]);
 const BREAKING_KIND = { type: "enhancement", label: "Change" };
-const MAINTENANCE = {
-  type: "bugfix",
-  label: "Reliability",
-  text: "Maintenance release with no visible change.",
-};
 const ORDER = ["enhancement", "bugfix", "performance"];
 
 export function parseCommits(raw) {
@@ -79,8 +74,8 @@ export function changelogChanges(commits) {
 export function withRelease(versions, release, commits) {
   const version = `v${release.version}`;
   if (versions.some((entry) => entry.version === version)) return versions;
-  const listed = changelogChanges(commits);
-  const changes = listed.length > 0 ? listed : [MAINTENANCE];
+  const changes = changelogChanges(commits);
+  if (changes.length === 0) return versions;
   const date = new Intl.DateTimeFormat("en-US", {
     dateStyle: "long",
     timeZone: "UTC",
