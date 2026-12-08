@@ -10,9 +10,12 @@ export default defineConfig({
     fixedExtension: false,
     /** One file, like the esbuild bundle that Vercel served before. */
     outputOptions: { codeSplitting: false },
-    /** Vercel deploys `dist` with only the external modules installed. */
+    /**
+     * Vercel deploys `dist` with only the external modules installed, and its
+     * Hono framework builder requires the entrypoint to import `hono`.
+     */
     deps: {
-      alwaysBundle: [/^(?!@aws-sdk\/client-s3(?:\/|$))/],
+      alwaysBundle: [/^(?!(?:@aws-sdk\/client-s3|hono)(?:\/|$))/],
       onlyBundle: false,
     },
     /** `tsc --emitDeclarationOnly` writes the RPC types for the frontend. */
