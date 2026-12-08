@@ -17,7 +17,7 @@ const versions = JSON.parse(readFileSync(CHANGELOG, "utf8"));
 const next = withRelease(versions, { version, date: new Date() }, commits);
 
 if (next === versions) {
-  console.log(`v${version} is in ${CHANGELOG} already (${range})`);
+  console.log(`No changelog entry added for v${version} (${range})`);
 } else {
   writeFileSync(CHANGELOG, `${JSON.stringify(next, null, 2)}\n`);
   console.log(
