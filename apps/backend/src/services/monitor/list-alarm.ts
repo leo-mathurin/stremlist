@@ -23,6 +23,7 @@ export interface StatusRow {
   source_ref: string;
   failure_reason: string | null;
   last_attempt_at: string;
+  account_id: string;
 }
 
 /** A list type whose Lists fail because of Stremlist or its Provider. */
@@ -35,46 +36,114 @@ export type ListAlarm = {
   total: number;
 };
 
+function meetsThreshold(failing: number, total: number) {
+  return (
+    failing >= ALARM_MIN_FAILING ||
+    (failing >= ALARM_MIN_FAILING_IN_SHARE &&
+      failing >= total * ALARM_MIN_SHARE)
+  );
+}
+
+function sourceKey(row: StatusRow, index: number) {
+  return isProviderId(row.provider) &&
+    sourceRequiresConnection(row.provider, row.source_ref)
+    ? `row:${index}`
+    : `${row.provider}:${row.source_ref}`;
+}
+
+function deduplicateSources(rows: readonly StatusRow[]) {
+  const sources = new Map<
+    string,
+    { latest: StatusRow; failingAccounts: Set<string> }
+  >();
+  for (const [index, row] of rows.entries()) {
+    const key = sourceKey(row, index);
+    const entry = sources.get(key);
+    if (!entry) {
+      sources.set(key, {
+        latest: row,
+        failingAccounts: new Set(
+          row.failure_reason === "unavailable" ? [row.account_id] : [],
+        ),
+      });
+      continue;
+    }
+    if (row.last_attempt_at > entry.latest.last_attempt_at) entry.latest = row;
+    if (row.failure_reason === "unavailable")
+      entry.failingAccounts.add(row.account_id);
+  }
+  return sources;
+}
+
 /**
  * The list types to alarm on. Only "unavailable" is a failure of Stremlist
  * or of the Provider: the other reasons (private, not found, a lost
- * Connection…) are the user's, and never alarm. One or two failing Source
- * lists are often one broken list, so the rule asks for more. A public
- * Source list in several Lists counts once, with its last refresh; one read
- * through a Connection is the Account's own, so it counts for each List.
+ * Connection…) are the user's, and never alarm. Both failing Source lists
+ * and failing Accounts must reach the threshold, so one Account with
+ * several failing Lists or one broken public Source list in several Lists
+ * never alarms. A public Source list in several Lists counts once, with its
+ * last refresh; one read through a Connection is the Account's own, so it
+ * counts for each List.
  */
 export function listAlarms(rows: readonly StatusRow[]) {
-  const sources = new Map<string, StatusRow>();
-  for (const [index, row] of rows.entries()) {
-    const key =
-      isProviderId(row.provider) &&
-      sourceRequiresConnection(row.provider, row.source_ref)
-        ? `row:${index}`
-        : `${row.provider}:${row.source_ref}`;
-    const kept = sources.get(key);
-    if (!kept || row.last_attempt_at > kept.last_attempt_at)
-      sources.set(key, row);
-  }
-  const byType = new Map<string, ListAlarm>();
-  for (const row of sources.values()) {
+  const byType = new Map<
+    string,
+    {
+      type: string;
+      provider: ProviderId;
+      failing: number;
+      total: number;
+      failingAccounts: Set<string>;
+      totalAccounts: Set<string>;
+    }
+  >();
+  const groupOf = (provider: ProviderId, sourceRef: string) => {
+    const type = listTypeOf(provider, sourceRef);
+    let counts = byType.get(type);
+    if (!counts) {
+      counts = {
+        type,
+        provider,
+        failing: 0,
+        total: 0,
+        failingAccounts: new Set(),
+        totalAccounts: new Set(),
+      };
+      byType.set(type, counts);
+    }
+    return counts;
+  };
+
+  for (const row of rows) {
     if (!isProviderId(row.provider)) continue;
-    const type = listTypeOf(row.provider, row.source_ref);
-    const counts = byType.get(type) ?? {
-      type,
-      provider: row.provider,
-      failing: 0,
-      total: 0,
-    };
-    counts.total += 1;
-    if (row.failure_reason === "unavailable") counts.failing += 1;
-    byType.set(type, counts);
+    groupOf(row.provider, row.source_ref).totalAccounts.add(row.account_id);
   }
-  return [...byType.values()].filter(
-    ({ failing, total }) =>
-      failing >= ALARM_MIN_FAILING ||
-      (failing >= ALARM_MIN_FAILING_IN_SHARE &&
-        failing >= total * ALARM_MIN_SHARE),
-  );
+  for (const { latest, failingAccounts } of deduplicateSources(rows).values()) {
+    if (!isProviderId(latest.provider)) continue;
+    const counts = groupOf(latest.provider, latest.source_ref);
+    counts.total += 1;
+    if (latest.failure_reason === "unavailable") {
+      counts.failing += 1;
+      for (const accountId of failingAccounts) {
+        counts.failingAccounts.add(accountId);
+      }
+    }
+  }
+  return [...byType.values()]
+    .filter(
+      ({ failing, total, failingAccounts, totalAccounts }) =>
+        meetsThreshold(failing, total) &&
+        meetsThreshold(failingAccounts.size, totalAccounts.size),
+    )
+    .map(
+      ({ type, provider, failing, total }) =>
+        ({
+          type,
+          provider,
+          failing,
+          total,
+        }) satisfies ListAlarm,
+    );
 }
 
 async function recentStatusRows(
@@ -86,7 +155,9 @@ async function recentStatusRows(
   for (let from = 0; ; from += PAGE_SIZE) {
     let query = supabase
       .from("list_sync_status")
-      .select("provider, source_ref, failure_reason, last_attempt_at")
+      .select(
+        "provider, source_ref, failure_reason, last_attempt_at, lists!inner(account_id)",
+      )
       .gte("last_attempt_at", since);
     if (filter.failureReason !== undefined) {
       query = query.eq("failure_reason", filter.failureReason);
@@ -100,34 +171,39 @@ async function recentStatusRows(
       .order("source_ref")
       .range(from, from + PAGE_SIZE - 1);
     if (error) throw new Error(error.message);
-    rows.push(...data);
+    for (const { lists, ...row } of data) {
+      rows.push({ ...row, account_id: lists.account_id });
+    }
     if (data.length < PAGE_SIZE) return rows;
   }
 }
 
 function candidateProviders(failingRows: readonly StatusRow[]) {
-  const sources = new Map<string, StatusRow>();
-  for (const [index, row] of failingRows.entries()) {
-    const key =
-      isProviderId(row.provider) &&
-      sourceRequiresConnection(row.provider, row.source_ref)
-        ? `row:${index}`
-        : `${row.provider}:${row.source_ref}`;
-    const kept = sources.get(key);
-    if (!kept || row.last_attempt_at > kept.last_attempt_at)
-      sources.set(key, row);
-  }
-  const byType = new Map<string, { provider: ProviderId; failing: number }>();
-  for (const row of sources.values()) {
-    if (!isProviderId(row.provider)) continue;
-    const type = listTypeOf(row.provider, row.source_ref);
-    const counts = byType.get(type) ?? { provider: row.provider, failing: 0 };
+  const byType = new Map<
+    string,
+    { provider: ProviderId; failing: number; accounts: Set<string> }
+  >();
+  for (const { latest, failingAccounts } of deduplicateSources(
+    failingRows,
+  ).values()) {
+    if (!isProviderId(latest.provider)) continue;
+    const type = listTypeOf(latest.provider, latest.source_ref);
+    const counts = byType.get(type) ?? {
+      provider: latest.provider,
+      failing: 0,
+      accounts: new Set<string>(),
+    };
     counts.failing += 1;
+    for (const accountId of failingAccounts) counts.accounts.add(accountId);
     byType.set(type, counts);
   }
   const providers = new Set<ProviderId>();
-  for (const { provider, failing } of byType.values()) {
-    if (failing >= ALARM_MIN_FAILING_IN_SHARE) providers.add(provider);
+  for (const { provider, failing, accounts } of byType.values()) {
+    if (
+      failing >= ALARM_MIN_FAILING_IN_SHARE &&
+      accounts.size >= ALARM_MIN_FAILING_IN_SHARE
+    )
+      providers.add(provider);
   }
   return [...providers];
 }

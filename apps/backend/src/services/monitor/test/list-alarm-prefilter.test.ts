@@ -11,8 +11,14 @@ import { ALARM_ACTIVE_MS, listAlarms, readListAlarms } from "../list-alarm";
 useMswServer();
 
 function seedStatuses(entries: (StatusRow & { list_id: string })[]) {
+  const lists = db.getTable("lists");
   const table = db.getTable("list_sync_status");
-  for (const row of entries) table.push({ ...row });
+  for (const { account_id, ...row } of entries) {
+    if (!lists.some((list) => list.id === row.list_id)) {
+      lists.push({ id: row.list_id, account_id });
+    }
+    table.push({ ...row });
+  }
 }
 
 beforeEach(() => {
@@ -27,6 +33,7 @@ describe("readListAlarms two-step prefilter", () => {
     seedStatuses([
       {
         list_id: "l-1",
+        account_id: "acc-1",
         provider: "imdb",
         source_ref: "ur10000001",
         failure_reason: "unavailable",
@@ -34,6 +41,7 @@ describe("readListAlarms two-step prefilter", () => {
       },
       {
         list_id: "l-2",
+        account_id: "acc-2",
         provider: "letterboxd",
         source_ref: "users/exotic33/films",
         failure_reason: "unavailable",
@@ -41,13 +49,39 @@ describe("readListAlarms two-step prefilter", () => {
       },
       {
         list_id: "l-3",
+        account_id: "acc-3",
         provider: "letterboxd",
         source_ref: "users/exotic33/films",
         failure_reason: "unavailable",
         last_attempt_at: new Date(now - 30_000).toISOString(),
       },
       {
+        list_id: "l-share-1",
+        account_id: "acc-same",
+        provider: "letterboxd",
+        source_ref: "share/v1:a",
+        failure_reason: "unavailable",
+        last_attempt_at: recent,
+      },
+      {
+        list_id: "l-share-2",
+        account_id: "acc-same",
+        provider: "letterboxd",
+        source_ref: "share/v1:b",
+        failure_reason: "unavailable",
+        last_attempt_at: recent,
+      },
+      {
+        list_id: "l-share-3",
+        account_id: "acc-same",
+        provider: "letterboxd",
+        source_ref: "share/v1:c",
+        failure_reason: "unavailable",
+        last_attempt_at: recent,
+      },
+      {
         list_id: "l-4",
+        account_id: "acc-4",
         provider: "trakt",
         source_ref: "me/watchlist",
         failure_reason: "needs_connection",
@@ -55,6 +89,7 @@ describe("readListAlarms two-step prefilter", () => {
       },
       {
         list_id: "l-5",
+        account_id: "acc-5",
         provider: "trakt",
         source_ref: "me/watchlist",
         failure_reason: "needs_connection",
@@ -62,6 +97,7 @@ describe("readListAlarms two-step prefilter", () => {
       },
       ...Array.from({ length: 50 }, (_, i) => ({
         list_id: `ok-${i}`,
+        account_id: `acc-ok-${i}`,
         provider: "imdb",
         source_ref: `ur2000${i}`,
         failure_reason: null,
@@ -87,6 +123,7 @@ describe("readListAlarms two-step prefilter", () => {
     const allRows: (StatusRow & { list_id: string })[] = [
       {
         list_id: "lb-1",
+        account_id: "acc-lb-1",
         provider: "letterboxd",
         source_ref: "users/alice/diary",
         failure_reason: "unavailable",
@@ -94,6 +131,7 @@ describe("readListAlarms two-step prefilter", () => {
       },
       {
         list_id: "lb-2",
+        account_id: "acc-lb-2",
         provider: "letterboxd",
         source_ref: "users/alice/diary",
         failure_reason: null,
@@ -101,6 +139,7 @@ describe("readListAlarms two-step prefilter", () => {
       },
       {
         list_id: "lb-3",
+        account_id: "acc-lb-3",
         provider: "letterboxd",
         source_ref: "users/bob/diary",
         failure_reason: "unavailable",
@@ -108,6 +147,7 @@ describe("readListAlarms two-step prefilter", () => {
       },
       {
         list_id: "tk-1",
+        account_id: "acc-tk-1",
         provider: "trakt",
         source_ref: "me/history",
         failure_reason: "unavailable",
@@ -115,6 +155,7 @@ describe("readListAlarms two-step prefilter", () => {
       },
       {
         list_id: "tk-2",
+        account_id: "acc-tk-2",
         provider: "trakt",
         source_ref: "me/history",
         failure_reason: "unavailable",
@@ -122,6 +163,7 @@ describe("readListAlarms two-step prefilter", () => {
       },
       {
         list_id: "tk-3",
+        account_id: "acc-tk-3",
         provider: "trakt",
         source_ref: "me/history",
         failure_reason: null,
@@ -129,6 +171,7 @@ describe("readListAlarms two-step prefilter", () => {
       },
       {
         list_id: "tk-4",
+        account_id: "acc-tk-4",
         provider: "trakt",
         source_ref: "me/history",
         failure_reason: null,
@@ -136,6 +179,7 @@ describe("readListAlarms two-step prefilter", () => {
       },
       ...Array.from({ length: 5 }, (_, i) => ({
         list_id: `sk-${i}`,
+        account_id: `acc-sk-${i}`,
         provider: "simkl",
         source_ref: "me/plantowatch",
         failure_reason: i < 2 ? "unavailable" : null,
@@ -143,6 +187,7 @@ describe("readListAlarms two-step prefilter", () => {
       })),
       ...Array.from({ length: 10 }, (_, i) => ({
         list_id: `im-${i}`,
+        account_id: `acc-im-${i}`,
         provider: "imdb",
         source_ref: `ur300000${i}`,
         failure_reason: i < 3 ? "unavailable" : null,
@@ -150,6 +195,7 @@ describe("readListAlarms two-step prefilter", () => {
       })),
       ...Array.from({ length: 10 }, (_, i) => ({
         list_id: `jw-${i}`,
+        account_id: `acc-jw-${i}`,
         provider: "justwatch",
         source_ref: `users/u${i}/watchlist`,
         failure_reason: null,
@@ -157,6 +203,7 @@ describe("readListAlarms two-step prefilter", () => {
       })),
       ...Array.from({ length: 4 }, (_, i) => ({
         list_id: `md-${i}`,
+        account_id: `acc-md-${i}`,
         provider: "mdblist",
         source_ref: "me/watchlist",
         failure_reason: "unavailable",

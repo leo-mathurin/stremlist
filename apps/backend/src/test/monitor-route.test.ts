@@ -1152,6 +1152,7 @@ describe("list checks", () => {
 
   it("fails the Provider's heartbeat when real Lists of one type fail as unavailable", async () => {
     vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_LETTERBOXD", LBX_BEAT);
+    const lists = db.getTable("lists");
     const table = db.getTable("list_sync_status");
     for (const [index, reason] of [
       "unavailable",
@@ -1159,7 +1160,8 @@ describe("list checks", () => {
       "unavailable",
       "private",
       null,
-    ].entries())
+    ].entries()) {
+      lists.push({ id: `list-${index}`, account_id: `acc-${index}` });
       table.push({
         list_id: `list-${index}`,
         provider: "letterboxd",
@@ -1167,6 +1169,7 @@ describe("list checks", () => {
         failure_reason: reason,
         last_attempt_at: new Date().toISOString(),
       });
+    }
 
     await monitor();
 

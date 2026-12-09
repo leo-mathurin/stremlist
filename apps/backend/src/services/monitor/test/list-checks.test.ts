@@ -19,12 +19,14 @@ function rows(
   ref: (index: number) => string,
   reasons: (string | null)[],
   provider = "letterboxd",
+  account: (index: number) => string = (index) => `acc-${index}`,
 ) {
   return reasons.map((failure_reason, index) => ({
     provider,
     source_ref: ref(index),
     failure_reason,
     last_attempt_at: new Date(Date.UTC(2026, 10, 24, 16, index)).toISOString(),
+    account_id: account(index),
   }));
 }
 const diary = (index: number) => `users/user${index}/diary`;
@@ -107,6 +109,100 @@ describe("listAlarms", () => {
       "letterboxd:users/{user}/diary",
     ]);
   });
+
+  it("never alarms when all failures belong to one Account", () => {
+    const share = (index: number) => `share/v1:token-${index}`;
+    const account = (index: number) =>
+      index < 3 ? "acc-same" : `acc-ok-${index % 3}`;
+    expect(
+      listAlarms(
+        rows(
+          share,
+          [
+            "unavailable",
+            "unavailable",
+            "unavailable",
+            null,
+            null,
+            null,
+            null,
+            null,
+            null,
+          ],
+          "letterboxd",
+          account,
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it("requires at least 3 failing Accounts, or 2 that are at least half of active Accounts", () => {
+    const share = (index: number) => `share/v1:token-${index}`;
+    expect(
+      listAlarms(
+        rows(
+          share,
+          ["unavailable", "unavailable", "unavailable", null, null],
+          "letterboxd",
+          (index) => ["acc-a", "acc-a", "acc-b", "acc-c", "acc-d"][index],
+        ),
+      ),
+    ).toEqual([
+      {
+        type: "letterboxd:share/{token}",
+        provider: "letterboxd",
+        failing: 3,
+        total: 5,
+      },
+    ]);
+
+    expect(
+      listAlarms(
+        rows(
+          share,
+          ["unavailable", "unavailable", "unavailable", null, null, null, null],
+          "letterboxd",
+          (index) =>
+            ["acc-a", "acc-a", "acc-b", "acc-c", "acc-d", "acc-e", "acc-f"][
+              index
+            ],
+        ),
+      ),
+    ).toEqual([]);
+
+    expect(
+      listAlarms(
+        rows(
+          share,
+          ["unavailable", "unavailable", "unavailable", null, null, null],
+          "letterboxd",
+          (index) => `acc-${index}`,
+        ),
+      ),
+    ).toEqual([
+      {
+        type: "letterboxd:share/{token}",
+        provider: "letterboxd",
+        failing: 3,
+        total: 6,
+      },
+    ]);
+  });
+
+  it("counts all active Accounts sharing a healthy public Source list in the denominator", () => {
+    const publicList = (index: number) =>
+      index < 2 ? `users/u${index}/films` : "users/popular/films";
+    expect(
+      listAlarms(
+        rows(
+          publicList,
+          ["unavailable", "unavailable", null, null, null, null],
+          "letterboxd",
+          (index) => `acc-${index}`,
+        ),
+      ),
+    ).toEqual([]);
+  });
 });
 
 describe("readListAlarms", () => {
@@ -114,23 +210,30 @@ describe("readListAlarms", () => {
 
   it("reads every page of sync statuses, and only Source lists refreshed recently", async () => {
     const now = Date.now();
+    const lists = db.getTable("lists");
     const table = db.getTable("list_sync_status");
-    for (let index = 0; index < 2503; index++)
+    for (let index = 0; index < 2503; index++) {
+      const listId = `list-${String(index).padStart(5, "0")}`;
+      lists.push({ id: listId, account_id: `acc-${index}` });
       table.push({
-        list_id: `list-${String(index).padStart(5, "0")}`,
+        list_id: listId,
         provider: "imdb",
         source_ref: `ur${10_000_000 + index}`,
         failure_reason: index >= 2500 ? "unavailable" : null,
         last_attempt_at: new Date(now - 60_000).toISOString(),
       });
-    for (let index = 0; index < 3; index++)
+    }
+    for (let index = 0; index < 3; index++) {
+      const listId = `old-${index}`;
+      lists.push({ id: listId, account_id: `acc-old-${index}` });
       table.push({
-        list_id: `old-${index}`,
+        list_id: listId,
         provider: "imdb",
         source_ref: `ls${100_000_000 + index}`,
         failure_reason: "unavailable",
         last_attempt_at: new Date(now - ALARM_ACTIVE_MS - 60_000).toISOString(),
       });
+    }
 
     expect(await readListAlarms(now)).toEqual({
       alarms: [

@@ -107,11 +107,12 @@ The other calls only probe. A run does these steps:
    Between two reads, a run keeps the last MDBList results, so the heartbeat
    stays failed or healthy until the next read.
 2. It reads `list_sync_status`. A list type alarms when at least 3 of its
-   Source lists fail as "unavailable", or at least 2 that are half or more of
-   that type. A public Source list in several Lists counts once. Only Source
-   lists refreshed in the last 24 hours count. Other
-   reasons (private, not found, a lost Connection) are the user's problems
-   and never alarm.
+   Source lists fail as "unavailable" (or at least 2 that are half or more of
+   that type), and those failures hit at least 3 Accounts (or at least 2 that
+   are half or more of the Accounts using that type). A public Source list in
+   several Lists counts once. Only Source lists refreshed in the last 24 hours
+   count. Other reasons (private, not found, a lost Connection) are the user's
+   problems and never alarm.
 3. It sends one ping per heartbeat URL. The ping fails when the probe, a
    canary or the alarm of one of its Providers failed. The body has one line
    per failure, for example

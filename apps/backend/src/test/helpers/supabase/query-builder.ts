@@ -1,6 +1,73 @@
 import type { InMemoryDB, Row } from "./store";
 import { uniqueError, uniqueKeys, withoutUndefined } from "./store";
 
+interface ForeignJoin {
+  column: string;
+  target: string;
+  targetColumn: string;
+}
+
+const FOREIGN_JOINS = new Map<string, Map<string, ForeignJoin>>([
+  [
+    "list_sync_status",
+    new Map([
+      ["lists", { column: "list_id", target: "lists", targetColumn: "id" }],
+    ]),
+  ],
+]);
+
+interface EmbeddedJoin {
+  relation: string;
+  inner: boolean;
+  cols: string[];
+  fk: ForeignJoin;
+}
+
+function splitSelectTerms(select: string) {
+  const terms: string[] = [];
+  let current = "";
+  let depth = 0;
+  for (const char of select) {
+    if (char === "(") depth += 1;
+    else if (char === ")") depth -= 1;
+    if (char === "," && depth === 0) {
+      if (current.trim()) terms.push(current.trim());
+      current = "";
+    } else {
+      current += char;
+    }
+  }
+  if (current.trim()) terms.push(current.trim());
+  return terms;
+}
+
+function parseSelect(table: string, select: string | null) {
+  if (!select || select === "*") return { cols: null, joins: [] };
+  const cols: string[] = [];
+  const joins: EmbeddedJoin[] = [];
+  for (const term of splitSelectTerms(select)) {
+    const match = /^([a-z_]+)(!inner)?\(([^)]+)\)$/.exec(term);
+    if (!match) {
+      cols.push(term);
+      continue;
+    }
+    const [, relation, inner, innerCols] = match;
+    const fk = FOREIGN_JOINS.get(table)?.get(relation);
+    if (!fk) {
+      throw new Error(
+        `mock-supabase: unsupported embedded relation ${table} -> ${relation}`,
+      );
+    }
+    joins.push({
+      relation,
+      inner: Boolean(inner),
+      cols: innerCols.split(",").map((c) => c.trim()),
+      fk,
+    });
+  }
+  return { cols, joins };
+}
+
 function compareValues(a: unknown, b: unknown) {
   if (
     (typeof a === "number" && typeof b === "number") ||
@@ -145,18 +212,42 @@ export class MockQueryBuilder {
     return this.filters.every((filter) => filter(row));
   }
 
-  private pickColumns(row: Row) {
-    if (!this.selectCols || this.selectCols === "*") return { ...row };
-    const cols = this.selectCols.split(",").map((c) => c.trim());
+  private pickColumns(row: Row, cols: string[] | null, joins: EmbeddedJoin[]) {
     const result: Row = {};
-    for (const col of cols) {
-      if (col in row) result[col] = row[col];
+    if (!cols) {
+      Object.assign(result, row);
+    } else {
+      for (const col of cols) {
+        if (col in row) result[col] = row[col];
+      }
+    }
+    for (const join of joins) {
+      const joined = this.db
+        .getTable(join.fk.target)
+        .find(
+          (candidate) =>
+            candidate[join.fk.targetColumn] === row[join.fk.column],
+        );
+      if (!joined) {
+        if (join.inner) return null;
+        result[join.relation] = null;
+        continue;
+      }
+      const picked: Row = {};
+      for (const col of join.cols) {
+        if (col in joined) picked[col] = joined[col];
+      }
+      result[join.relation] = picked;
     }
     return result;
   }
 
   private respond(rows: Row[]) {
-    const mapped = rows.map((r) => this.pickColumns(r));
+    const { cols, joins } = parseSelect(this.tableName, this.selectCols);
+    const mapped = rows.flatMap((r) => {
+      const picked = this.pickColumns(r, cols, joins);
+      return picked === null ? [] : [picked];
+    });
     if (!this.isSingle) return { data: mapped, error: null };
     if (mapped.length === 0) {
       return {
@@ -186,12 +277,28 @@ export class MockQueryBuilder {
 
     switch (this.op) {
       case "select": {
+        const { joins } = parseSelect(this.tableName, this.selectCols);
+        const innerJoins = joins.filter((join) => join.inner);
+        const matchesJoins = (row: Row) =>
+          innerJoins.every((join) =>
+            this.db
+              .getTable(join.fk.target)
+              .some(
+                (candidate) =>
+                  candidate[join.fk.targetColumn] === row[join.fk.column],
+              ),
+          );
+
         if (this.headOnly && this.countMode) {
-          const count = table.filter((r) => this.matchesFilters(r)).length;
+          const count = table.filter(
+            (r) => this.matchesFilters(r) && matchesJoins(r),
+          ).length;
           return { data: null, error: null, count };
         }
 
-        let rows = table.filter((r) => this.matchesFilters(r));
+        let rows = table.filter(
+          (r) => this.matchesFilters(r) && matchesJoins(r),
+        );
 
         if (this.orderBys.length > 0) {
           rows.sort((a, b) => {
