@@ -454,6 +454,13 @@ async function readCanary(
           reason: `${provider} gives only ${snapshot.entries.length} entries without a Connection: ${access}`,
         } satisfies CanaryResult;
       snapshot = await read(access);
+      if (snapshot.visitorCapped)
+        return {
+          type,
+          provider,
+          status: "not_covered",
+          reason: `${provider} gives only ${snapshot.entries.length} entries: the monitor Account's Connection does not work`,
+        } satisfies CanaryResult;
     }
     if (snapshot.interrupted)
       return {

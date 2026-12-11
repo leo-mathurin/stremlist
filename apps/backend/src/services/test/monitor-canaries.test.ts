@@ -365,6 +365,30 @@ describe("runCanaries", () => {
     ).toEqual([null, "trakt-token"]);
   });
 
+  it("does not count a cut read as a canary when the monitor Account's Trakt Connection does not work", async () => {
+    useTraktApp();
+    vi.stubEnv("MONITOR_ACCOUNT_ID", MONITOR_ACCOUNT);
+    vi.stubEnv("MONITOR_CANARY_REFS", "trakt:users/justin/watchlist=30");
+    trakt.serve("/users/justin/watchlist", titles(40));
+    trakt.visitorDepth = 25;
+    db.delete("connections", (row) => row.provider === "trakt");
+    seedConnection(MONITOR_ACCOUNT, "trakt", {
+      username: "monitor",
+      expiresAt: new Date(0),
+      refreshToken: null,
+    });
+
+    const results = await onFakeClock(() => runCanaries(["trakt"]));
+
+    expect(resultOf(results, "trakt:users/{user}/watchlist")).toEqual({
+      type: "trakt:users/{user}/watchlist",
+      provider: "trakt",
+      status: "not_covered",
+      reason:
+        "trakt gives only 25 entries: the monitor Account's Connection does not work",
+    });
+  });
+
   it("does not read a Provider that is turned off or whose app is not set", async () => {
     vi.stubEnv("DISABLED_PROVIDERS", "justwatch");
 
