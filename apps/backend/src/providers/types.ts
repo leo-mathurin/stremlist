@@ -92,6 +92,12 @@ export interface SourceSnapshot {
    * from the pages read so far.
    */
   interrupted?: boolean;
+  /**
+   * True when the Provider gave only the first items because the read had
+   * no Connection (Trakt's visitor depth). `complete` is then false, and a
+   * read with a Connection gives the whole Source list.
+   */
+  visitorCapped?: boolean;
 }
 
 /** The items of a paginated read, and whether it reached the last page. */

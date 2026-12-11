@@ -146,12 +146,22 @@ interface PaginateOptions extends TraktReadOptions {
   maxItems: number;
 }
 
+function cutAtVisitorDepth(response: Response, pageItems: number) {
+  const depth = Number(response.headers.get("X-Visitor-Depth"));
+  return depth > 0 && pageItems >= depth;
+}
+
 /**
  * Every page of a paginated endpoint, up to `maxItems`, and whether
  * `maxItems` left items out. Pagination must be explicit: without `limit`
  * many endpoints return only their first 10 items. Endpoints where
  * pagination is optional answer without the page headers; their single
- * response is then the whole set.
+ * response is then the whole set. `visitorCapped` is true when Trakt gave
+ * only its first items because the read had no token (`X-Visitor-Depth`,
+ * since 2026-12-10, on a user's watchlist, favorites, ratings, history,
+ * watched and collection): the pagination headers then describe the cut
+ * answer, the read is not complete, and a read with a token gives the whole
+ * set.
  */
 export async function traktGetAll<T>(
   path: string,
@@ -173,17 +183,25 @@ export async function traktGetAll<T>(
     const data: unknown = await response.json();
     if (!Array.isArray(data) || data.length === 0) break;
     items.push(...z.array(schema).parse(data));
+    if (cutAtVisitorDepth(response, data.length)) {
+      return {
+        items: items.slice(0, options.maxItems),
+        complete: false,
+        visitorCapped: true,
+      };
+    }
     const pageCount = Number(response.headers.get("X-Pagination-Page-Count"));
     const lastPage = !Number.isFinite(pageCount) || page >= pageCount;
     if (items.length >= options.maxItems) {
       return {
         items: items.slice(0, options.maxItems),
         complete: lastPage && items.length === options.maxItems,
+        visitorCapped: false,
       };
     }
     if (lastPage) break;
   }
-  return { items, complete: true };
+  return { items, complete: true, visitorCapped: false };
 }
 
 /** Map an HttpError from Trakt to the Source list state it means. */

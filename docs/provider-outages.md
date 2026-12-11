@@ -161,7 +161,12 @@ lists, Letterboxd member pages) need an entry in `MONITOR_CANARY_REFS`. Pick
 a Source list that does not change much, and set its minimum to about 80% of
 its size: `letterboxd:users/alice/diary=40`. For Trakt, pick small public
 Source lists: Trakt public reads share an app quota of 500 requests in 5
-minutes, and a user's history or collection can cost about 20.
+minutes, and a user's history or collection can cost about 20. Trakt gives a
+read without a token only the first 25 items of a user's watchlist,
+favorites, ratings, history and collection. When it cuts a canary, the canary
+reads the list again through the monitor Account's Trakt Connection, as the
+catalog does for a user with a Connection. Without that Connection, the type
+is "not covered".
 
 The monitor Account is a normal Account. Connect it to Trakt, Simkl and
 MDBList on the configure page, and keep Titles in each Source list that a

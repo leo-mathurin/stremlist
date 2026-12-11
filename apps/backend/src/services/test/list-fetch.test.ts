@@ -402,6 +402,49 @@ describe("getListCatalog", () => {
     expect(tokens).toEqual([null, "Bearer friend-access", null]);
   });
 
+  it("reads a Trakt list that Trakt cuts for visitors in full through the account's Connection", async () => {
+    const path = "/users/friend/watchlist";
+    const metas = Array.from({ length: 30 }, (_, index) =>
+      meta(`tt${String(index + 1).padStart(7, "0")}`),
+    );
+    serveTrakt(path, metas);
+    trakt.visitorDepth = 25;
+    const account = seedAccount();
+    seedConnection(account.id, "trakt", { accessToken: "friend-access" });
+    const read = config({
+      provider: "trakt",
+      sourceRef: path.slice(1),
+      allowConnection: true,
+      accountId: account.id,
+    });
+
+    expect((await readList(read)).metas).toHaveLength(30);
+    expect(
+      (
+        await readList({
+          ...read,
+          accountId: seedAccount().id,
+          listId: OTHER_LIST_ID,
+        })
+      ).metas,
+    ).toHaveLength(25);
+    expect(trakt.requestsOf(path).map(({ token }) => token)).toEqual([
+      null,
+      "friend-access",
+    ]);
+  });
+
+  it("does not count a Trakt read cut for visitors as a complete one", async () => {
+    serveTrakt("/users/friend/watchlist", [MOVIE, meta("tt0000002")]);
+    trakt.visitorDepth = 1;
+
+    await expect(
+      readCatalogSource(traktProvider, "users/friend/watchlist", {
+        connection: null,
+      }),
+    ).resolves.toMatchObject({ complete: false, visitorCapped: true });
+  });
+
   it("does not share a read between a Connection request and a public one", async () => {
     serveTrakt(WATCHLIST, [MOVIE]);
     const account = seedAccount();

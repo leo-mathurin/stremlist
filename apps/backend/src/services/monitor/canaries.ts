@@ -431,13 +431,30 @@ async function monitorConnection(provider: ProviderId) {
   }
 }
 
-async function readCanary(canary: Canary, connection: ConnectionAccess | null) {
+async function readCanary(
+  canary: Canary,
+  connection: ConnectionAccess | null,
+  uncut?: () => Promise<ConnectionAccess | string>,
+) {
   const { type, provider, ref, min } = canary;
-  try {
-    const snapshot = await getProvider(provider).fetchSource(ref, {
-      connection,
+  const read = (access: ConnectionAccess | null) =>
+    getProvider(provider).fetchSource(ref, {
+      connection: access,
       forceRefresh: true,
     });
+  try {
+    let snapshot = await read(connection);
+    if (snapshot.visitorCapped && !connection && uncut) {
+      const access = await uncut();
+      if (typeof access === "string")
+        return {
+          type,
+          provider,
+          status: "not_covered",
+          reason: `${provider} gives only ${snapshot.entries.length} entries without a Connection: ${access}`,
+        } satisfies CanaryResult;
+      snapshot = await read(access);
+    }
     if (snapshot.interrupted)
       return {
         type,
@@ -507,7 +524,13 @@ async function runProviderCanaries(
       continue;
     }
     if (!sourceRequiresConnection(provider, ref)) {
-      results.push(await readCanary(canary, null));
+      results.push(
+        await readCanary(
+          canary,
+          null,
+          async () => (connection ??= await monitorConnection(provider)),
+        ),
+      );
       continue;
     }
     connection ??= await monitorConnection(provider);
