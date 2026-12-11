@@ -30,7 +30,8 @@ import MergedSources from "./MergedSources";
 import type { MergeControls } from "./MergedSources";
 import CatalogPreview from "./CatalogPreview";
 import { CatalogOrderControls, RowActions } from "./ListRowParts";
-import { ListSyncLine, ListSyncNotice } from "./ListSyncStatus";
+import { traktCutsList } from "../lib/connections";
+import { ListSyncLine, ListSyncNotice, TraktCutNotice } from "./ListSyncStatus";
 import { ProviderMark } from "./brand";
 import { cn } from "@/lib/utils";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
@@ -59,6 +60,7 @@ export default function SortableListRow({
   sync,
   saved,
   onConnect,
+  onConnectTrakt,
   merge,
   justAdded = false,
 }: {
@@ -83,6 +85,8 @@ export default function SortableListRow({
    * absent when it cannot be started here.
    */
   onConnect?: () => void;
+  /** Start the Trakt Connection; absent when it cannot be started here. */
+  onConnectTrakt?: () => void;
   onFieldChange: <K extends keyof ListFormRow>(
     localId: string,
     key: K,
@@ -260,6 +264,9 @@ export default function SortableListRow({
             sync={sync}
             onConnect={onConnect}
           />
+          {traktCutsList(list, connections, sync) && (
+            <TraktCutNotice title={title} onConnect={onConnectTrakt} />
+          )}
         </>
       )}
 

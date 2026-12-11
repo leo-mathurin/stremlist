@@ -230,3 +230,46 @@ export function ListSyncNotice({
     </div>
   );
 }
+
+/**
+ * Under a List that Trakt shows only in part because the Account has no
+ * working Trakt Connection (see `traktCutsList`).
+ */
+export function TraktCutNotice({
+  title,
+  onConnect,
+}: {
+  /** The List's name, so its button names the List it completes. */
+  title: string;
+  /** Start the Trakt Connection; absent when it cannot be started here. */
+  onConnect?: () => void;
+}) {
+  return (
+    <div
+      role="status"
+      className={cn(
+        "mx-3 mb-3 flex flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl bg-warning-50 px-4 py-2.5 text-sm text-warning-900 ring-1 ring-warning-200 sm:mx-4 sm:mb-4",
+        "transition-[opacity,translate] duration-200 ease-out-quint starting:-translate-y-1 starting:opacity-0 motion-reduce:starting:translate-y-0",
+      )}
+    >
+      <p className="min-w-0 flex-1 text-pretty">
+        <strong className="font-semibold">
+          Trakt shows only part of this list.
+        </strong>{" "}
+        Without a Trakt connection, Trakt gives only the latest titles of a
+        profile&apos;s watchlist, favorites, ratings, history and collection.
+        Connect Trakt to see the whole list.
+      </p>
+      {onConnect && (
+        <Button
+          type="button"
+          size="pill-sm"
+          onClick={onConnect}
+          aria-label={`Connect Trakt for ${title}`}
+        >
+          Connect Trakt
+        </Button>
+      )}
+    </div>
+  );
+}

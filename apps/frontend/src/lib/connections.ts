@@ -10,7 +10,7 @@ import {
 } from "@stremlist/shared/poster";
 import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import { z } from "zod";
-import { isProviderId } from "@stremlist/shared/providers";
+import { isProviderId, listTypeOf } from "@stremlist/shared/providers";
 import type { ProviderId } from "@stremlist/shared/providers";
 import type { ConnectionSummary } from "@stremlist/shared/stremio.types";
 import type { AccountForm } from "./account-config";
@@ -25,6 +25,37 @@ export function missingConnections(
   return connectionProviders(list).filter(
     (provider) =>
       !connections.some((connection) => connection.provider === provider),
+  );
+}
+
+const TRAKT_CUT_TYPES = new Set(
+  ["watchlist", "favorites", "ratings", "history", "collection"].map(
+    (kind) => `trakt:users/{user}/${kind}`,
+  ),
+);
+
+/**
+ * Whether the configure page tells a List's user that Trakt shows only part
+ * of it. Since 2026-12-10, Trakt gives a read without a token only the
+ * latest 25 items of a user's watchlist, favorites, ratings, history and
+ * collection. With a working Trakt Connection, Stremlist reads them in full.
+ * A List that refreshed with fewer than 20 Titles fits in the cut, so it
+ * gets no notice.
+ */
+export function traktCutsList(
+  list: MergeableList,
+  connections: ConnectionSummary[],
+  sync: ListSyncState | null,
+) {
+  if (sync?.kind !== "synced" || (sync.titleCount ?? 0) < 20) return false;
+  const trakt = connections.find(
+    (connection) => connection.provider === "trakt",
+  );
+  if (trakt && !trakt.needsRenewalSince) return false;
+  return listSources(list).some(
+    ({ provider, sourceRef }) =>
+      provider === "trakt" &&
+      TRAKT_CUT_TYPES.has(listTypeOf(provider, sourceRef)),
   );
 }
 

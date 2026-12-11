@@ -690,6 +690,11 @@ export default function Configure() {
                                 ? () => connectFor(connectProvider)
                                 : undefined
                             }
+                            onConnectTrakt={
+                              config.providerStatus.trakt.connectable
+                                ? () => connectFor("trakt")
+                                : undefined
+                            }
                             merge={
                               policy.editLock
                                 ? undefined

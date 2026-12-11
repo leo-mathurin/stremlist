@@ -7,6 +7,7 @@ import {
   missingConnections,
   previewConnectionKey,
   keptCatalogSettings,
+  traktCutsList,
 } from "../connections.ts";
 
 const trakt: ConnectionSummary = {
@@ -31,6 +32,60 @@ describe("missingConnections", () => {
         { ...trakt, provider: "simkl", username: null },
       ]),
       [],
+    );
+  });
+});
+
+describe("traktCutsList", () => {
+  const watchlist: MergeableList = {
+    provider: "trakt",
+    sourceRef: "users/sean/watchlist",
+  };
+  const synced = (titleCount: number) =>
+    ({ kind: "synced", at: "2026-12-11T00:00:00.000Z", titleCount }) as const;
+
+  test("names a public Trakt profile list that refreshed without a Connection", () => {
+    assert.equal(traktCutsList(watchlist, [], synced(25)), true);
+    assert.equal(
+      traktCutsList(
+        { ...merged, mergedSources: [{ ...watchlist }] },
+        [],
+        synced(80),
+      ),
+      true,
+    );
+    assert.equal(
+      traktCutsList(
+        watchlist,
+        [{ ...trakt, needsRenewalSince: "2026-12-10T00:00:00.000Z" }],
+        synced(25),
+      ),
+      true,
+    );
+  });
+
+  test("stays silent with a working Connection, a small list, or a list Trakt does not cut", () => {
+    assert.equal(traktCutsList(watchlist, [trakt], synced(25)), false);
+    assert.equal(traktCutsList(watchlist, [], synced(12)), false);
+    assert.equal(
+      traktCutsList(watchlist, [], { kind: "waiting", reconnected: false }),
+      false,
+    );
+    assert.equal(
+      traktCutsList(
+        { provider: "trakt", sourceRef: "users/sean/lists/top" },
+        [],
+        synced(25),
+      ),
+      false,
+    );
+    assert.equal(
+      traktCutsList(
+        { provider: "trakt", sourceRef: "trending" },
+        [],
+        synced(50),
+      ),
+      false,
     );
   });
 });
