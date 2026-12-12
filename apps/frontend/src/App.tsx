@@ -2,8 +2,10 @@ import { useMemo } from "react";
 import {
   createBrowserRouter,
   createRoutesFromElements,
+  Outlet,
   Route,
   RouterProvider,
+  ScrollRestoration,
   useLocation,
 } from "react-router";
 import { Analytics } from "@vercel/analytics/react";
@@ -24,15 +26,24 @@ function ConfigureRoute() {
   return <Configure />;
 }
 
+function RootLayout() {
+  return (
+    <>
+      <Outlet />
+      <ScrollRestoration />
+    </>
+  );
+}
+
 const router = createBrowserRouter(
   createRoutesFromElements(
-    <>
+    <Route element={<RootLayout />}>
       <Route path="/" element={<Home />} />
       <Route path="/terms" element={<Terms />} />
       <Route path="/changelog" element={<Changelog />} />
       <Route path="/configure" element={<ConfigureRoute />} />
       <Route path="*" element={<NotFound />} />
-    </>,
+    </Route>,
   ),
 );
 
