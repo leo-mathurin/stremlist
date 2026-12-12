@@ -1,5 +1,21 @@
 [
   {
+    "version": "v2.25.2",
+    "date": "December 12, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Reset scroll position on page navigation."
+      },
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Keep the scroll position when Configure rewrites its own URL."
+      }
+    ]
+  },
+  {
     "version": "v2.25.0",
     "date": "December 12, 2026",
     "changes": [
