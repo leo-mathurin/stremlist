@@ -1,5 +1,21 @@
 [
   {
+    "version": "v2.25.0",
+    "date": "December 12, 2026",
+    "changes": [
+      {
+        "type": "enhancement",
+        "label": "Feature",
+        "text": "Trakt profile lists say when Trakt shows only part of them, with a Connect button."
+      },
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Public Trakt watchlists and histories show all their Titles again when you connect Trakt."
+      }
+    ]
+  },
+  {
     "version": "v2.24.1",
     "date": "December 8, 2026",
     "changes": [
