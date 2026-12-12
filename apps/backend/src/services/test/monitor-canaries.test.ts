@@ -335,6 +335,60 @@ describe("runCanaries", () => {
     ).toHaveLength(1);
   });
 
+  it("reads a public Trakt list that Trakt cuts for visitors again through the monitor Account's Connection", async () => {
+    useTraktApp();
+    vi.stubEnv("MONITOR_CANARY_REFS", "trakt:users/justin/watchlist=30");
+    trakt.serve("/users/justin/watchlist", titles(40));
+    trakt.visitorDepth = 25;
+
+    const uncovered = resultOf(
+      await onFakeClock(() => runCanaries(["trakt"])),
+      "trakt:users/{user}/watchlist",
+    );
+    vi.stubEnv("MONITOR_ACCOUNT_ID", MONITOR_ACCOUNT);
+    trakt.requests.length = 0;
+    const read = resultOf(
+      await onFakeClock(() => runCanaries(["trakt"])),
+      "trakt:users/{user}/watchlist",
+    );
+
+    expect(uncovered).toEqual({
+      type: "trakt:users/{user}/watchlist",
+      provider: "trakt",
+      status: "not_covered",
+      reason:
+        "trakt gives only 25 entries without a Connection: MONITOR_ACCOUNT_ID is not set",
+    });
+    expect(read).toMatchObject({ status: "ok", entries: 40, min: 30 });
+    expect(
+      trakt.requestsOf("/users/justin/watchlist").map(({ token }) => token),
+    ).toEqual([null, "trakt-token"]);
+  });
+
+  it("does not count a cut read as a canary when the monitor Account's Trakt Connection does not work", async () => {
+    useTraktApp();
+    vi.stubEnv("MONITOR_ACCOUNT_ID", MONITOR_ACCOUNT);
+    vi.stubEnv("MONITOR_CANARY_REFS", "trakt:users/justin/watchlist=30");
+    trakt.serve("/users/justin/watchlist", titles(40));
+    trakt.visitorDepth = 25;
+    db.delete("connections", (row) => row.provider === "trakt");
+    seedConnection(MONITOR_ACCOUNT, "trakt", {
+      username: "monitor",
+      expiresAt: new Date(0),
+      refreshToken: null,
+    });
+
+    const results = await onFakeClock(() => runCanaries(["trakt"]));
+
+    expect(resultOf(results, "trakt:users/{user}/watchlist")).toEqual({
+      type: "trakt:users/{user}/watchlist",
+      provider: "trakt",
+      status: "not_covered",
+      reason:
+        "trakt gives only 25 entries: the monitor Account's Connection does not work",
+    });
+  });
+
   it("does not read a Provider that is turned off or whose app is not set", async () => {
     vi.stubEnv("DISABLED_PROVIDERS", "justwatch");
 

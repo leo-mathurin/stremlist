@@ -15,6 +15,9 @@ export function traktItems(metas: StremioMeta[]) {
   });
 }
 
+const VISITOR_CAPPED_PATH =
+  /^\/users\/[^/]+\/(watchlist|favorites|ratings|history|watched|collection)(\/|$)/;
+
 /** Configures a Trakt app, so that the Trakt adapter sends its requests. */
 export function useTraktApp() {
   vi.stubEnv("TRAKT_CLIENT_ID", "trakt-app");
@@ -47,6 +50,12 @@ export class FakeTrakt {
   readonly writes = new Map<string, { status: number; body?: unknown }>();
   readonly requests: TraktRequest[] = [];
   private othersStatus: number | null = null;
+  /**
+   * Trakt's visitor depth (25 since 2026-12-10): a request without a token
+   * to a user's watchlist, favorites, ratings, history, watched or
+   * collection gets only this many items, whatever its page and limit.
+   */
+  visitorDepth: number | null = null;
 
   /** The MSW handler of every Trakt API call. */
   readonly handler = http.all(`${TRAKT_API}/*`, ({ request }) =>
@@ -58,6 +67,7 @@ export class FakeTrakt {
     this.writes.clear();
     this.requests.length = 0;
     this.othersStatus = null;
+    this.visitorDepth = null;
   }
 
   /** Serves these Titles as the items of `path`, for example `/users/leo/watchlist`. */
@@ -137,6 +147,22 @@ export class FakeTrakt {
       return answer.body === undefined
         ? new HttpResponse(null, { status: answer.status })
         : HttpResponse.json(answer.body, { status: answer.status });
+    }
+    if (
+      this.visitorDepth !== null &&
+      token === null &&
+      VISITOR_CAPPED_PATH.test(url.pathname)
+    ) {
+      const depth = this.visitorDepth;
+      const page = Number(url.searchParams.get("page") ?? 1);
+      return HttpResponse.json(page === 1 ? answer.slice(0, depth) : [], {
+        headers: {
+          "X-Pagination-Page": String(page),
+          "X-Pagination-Page-Count": "1",
+          "X-Pagination-Item-Count": String(Math.min(depth, answer.length)),
+          "X-Visitor-Depth": String(depth),
+        },
+      });
     }
     const limit = Number(url.searchParams.get("limit") ?? answer.length);
     const page = Number(url.searchParams.get("page") ?? 1);

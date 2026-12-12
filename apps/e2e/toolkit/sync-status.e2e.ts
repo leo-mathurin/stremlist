@@ -335,6 +335,44 @@ test("a List whose Provider is not connected offers to connect it", async ({
   expect(starts).toEqual(["POST"]);
 });
 
+test("a public Trakt profile List without a Trakt Connection says Trakt shows only part of it", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const friendWatchlist = list(
+    ids.trakt,
+    "users/sean/watchlist",
+    "Sean's watchlist",
+    "trakt",
+  );
+  await captureConfig(browser, {
+    ...configuration,
+    lists: [row, friendWatchlist],
+    syncStatus: {
+      [row.id]: [syncedStatus(row.sourceRef)],
+      [ids.trakt]: [
+        syncedStatus(friendWatchlist.sourceRef, 25, ago(MINUTE), "trakt"),
+      ],
+    },
+  });
+  const starts = await routeConnectStart(browser);
+  await app.open(`/configure?account=${accountId}`);
+
+  await expectTexts(screen, ["Trakt shows only part of this list."]);
+  await expect(
+    screen.getByText("Trakt shows only part of this list.", { exact: true }),
+  ).toHaveCount(1);
+  await app.screenshot("Trakt cut notice on a public profile List");
+
+  await screen
+    .getByRole("button", "Connect Trakt for Sean's watchlist", { exact: true })
+    .tap();
+
+  await browser.waitForURL(`${backend}/authorize-fixture`);
+  expect(starts).toEqual(["POST"]);
+});
+
 test("a Connection that works again clears the renewal state after a poll", async ({
   app,
   browser,

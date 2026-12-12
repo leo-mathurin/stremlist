@@ -81,7 +81,11 @@ function accessDenied(error: unknown) {
   );
 }
 
-/** Share only anonymous Provider responses. A Connection may still open a private Trakt list. */
+/**
+ * Share only anonymous Provider responses. A Connection may still open a
+ * private Trakt list, or give the whole of a list that Trakt cuts for
+ * anonymous reads (`visitorCapped`).
+ */
 export async function readCatalogSource(
   adapter: ProviderAdapter,
   ref: string,
@@ -89,13 +93,17 @@ export async function readCatalogSource(
 ) {
   const access = sourceAccess(adapter.id, ref, ctx.connection?.username);
   if (access === "direct") return adapter.fetchSource(ref, ctx);
+  let snapshot: CatalogSnapshot;
   try {
-    return await publicSnapshot(adapter, ref, ctx.forceRefresh === true);
+    snapshot = await publicSnapshot(adapter, ref, ctx.forceRefresh === true);
   } catch (error) {
     if (access !== "optional" || !ctx.connection || !accessDenied(error))
       throw error;
     return adapter.fetchSource(ref, ctx);
   }
+  if (snapshot.visitorCapped && access === "optional" && ctx.connection)
+    return adapter.fetchSource(ref, ctx);
+  return snapshot;
 }
 
 /** Clear per-instance public reads when the test Provider data is reset. */

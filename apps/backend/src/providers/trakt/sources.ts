@@ -266,21 +266,23 @@ async function listedEntries(
   connection: ConnectionAccess | null,
   options: TraktReadOptions,
 ) {
-  const { items, complete } = await traktGetAll(
+  const { items, complete, visitorCapped } = await traktGetAll(
     path,
     traktItemSchema,
     connection,
     { ...options, maxItems: MAX_SOURCE_ITEMS },
   );
-  return newestRows(items, (item) => item.listed_at, complete);
+  return newestRows(items, (item) => item.listed_at, complete, visitorCapped);
 }
 
 function newestRows(
   rows: TraktItem[],
   date: (row: TraktItem) => string | null | undefined,
   complete = true,
+  visitorCapped = false,
 ) {
   return {
+    ...(visitorCapped ? { visitorCapped } : {}),
     entries: oldestFirst(rows, date)
       .slice(-MAX_SOURCE_ITEMS)
       .flatMap((row) => {
@@ -499,6 +501,7 @@ async function moviesAndShows(
     [...movies.items, ...shows.items],
     date,
     movies.complete && shows.complete,
+    movies.visitorCapped || shows.visitorCapped,
   );
 }
 
