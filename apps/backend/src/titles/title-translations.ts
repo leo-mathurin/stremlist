@@ -1,11 +1,14 @@
 import type { TitleType } from "@stremlist/shared/constants";
 import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
 import type { LocalizedMetadataLanguage } from "@stremlist/shared/metadata-language";
-import { z } from "zod";
 import { scheduleBackgroundTask } from "../lib/background";
 import { mapWithConcurrency } from "../lib/concurrency";
 import { LruCache } from "../lib/lru";
-import { supabase } from "../lib/supabase";
+import {
+  readStoredTranslations,
+  resetTitleCacheStore,
+  writeStoredTranslations,
+} from "./title-cache-store";
 import { findTmdbTranslation, isTmdbConfigured } from "./tmdb";
 
 const FOUND_TTL_MS = 30 * 24 * 60 * 60_000;
@@ -14,7 +17,6 @@ const MEMORY_TTL_MS = 6 * 60 * 60_000;
 const FAILURE_PAUSE_MS = 60_000;
 const LOOKUP_BATCH_SIZE = 100;
 const CONCURRENCY = 6;
-const DB_CHUNK = 200;
 
 export interface TranslatableTitle {
   id: string;
@@ -39,35 +41,18 @@ const memoryKey = (language: LocalizedMetadataLanguage, id: string) =>
 const hasTranslation = (entry: TitleTranslation) =>
   entry.title !== null || entry.description !== null;
 
-const storedRowSchema = z.object({
-  imdb_id: z.string(),
-  title: z.string().nullable(),
-  description: z.string().nullable(),
-  checked_at: z.string(),
-});
-
 async function readStored(language: LocalizedMetadataLanguage, ids: string[]) {
   const found = new Map<string, TitleTranslation>();
-  for (let start = 0; start < ids.length; start += DB_CHUNK) {
-    const { data, error } = await supabase
-      .from("title_translations")
-      .select("imdb_id, title, description, checked_at")
-      .eq("language", language)
-      .in("imdb_id", ids.slice(start, start + DB_CHUNK));
-    if (error) {
-      console.error("Failed to read the translation cache:", error.message);
-      continue;
-    }
-    for (const row of z.array(storedRowSchema).parse(data)) {
-      const entry: TitleTranslation = {
-        title: row.title?.trim() || null,
-        description: row.description?.trim() || null,
-      };
-      const age = Date.now() - Date.parse(row.checked_at);
-      const ttl = hasTranslation(entry) ? FOUND_TTL_MS : MISSING_TTL_MS;
-      if (age >= 0 && age < ttl) {
-        found.set(row.imdb_id, entry);
-      }
+  const rows = await readStoredTranslations(language, ids);
+  for (const row of rows) {
+    const entry: TitleTranslation = {
+      title: row.title?.trim() || null,
+      description: row.description?.trim() || null,
+    };
+    const age = Date.now() - Date.parse(row.checked_at);
+    const ttl = hasTranslation(entry) ? FOUND_TTL_MS : MISSING_TTL_MS;
+    if (age >= 0 && age < ttl) {
+      found.set(row.imdb_id, entry);
     }
   }
   return found;
@@ -157,13 +142,10 @@ async function lookUpAll(
   });
   if (answered.length > 0) {
     const checkedAt = new Date().toISOString();
-    const { error } = await supabase.from("title_translations").upsert(
-      answered.map((row) => ({ ...row, language, checked_at: checkedAt })),
-      { onConflict: "language,imdb_id" },
+    await writeStoredTranslations(
+      language,
+      answered.map((row) => ({ ...row, checked_at: checkedAt })),
     );
-    if (error) {
-      console.error("Failed to write the translation cache:", error.message);
-    }
   }
   if (shared.length > 0) await Promise.all(shared);
 }
@@ -249,4 +231,5 @@ export function resetTranslationMemory() {
   memory.clear();
   inFlight.clear();
   pausedUntil = 0;
+  resetTitleCacheStore();
 }

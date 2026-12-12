@@ -38,6 +38,8 @@ export default defineConfig({
      */
     env: {
       TVDB_API_KEY: "",
+      TITLE_CACHE_URL: "",
+      TITLE_CACHE_TOKEN: "",
       /**
        * The real Supabase, R2 and Resend clients run in tests. Their hosts
        * are reserved test names that MSW answers from in-memory stores.

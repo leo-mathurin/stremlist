@@ -115,7 +115,16 @@ when `CI` fails, so a red `main` never reaches production.
 3. **Apply.** Checks again that `main` has not moved, plans again, runs
    `supabase db push --include-all`, checks that the production history
    matches the repo, then runs `supabase config push`.
-4. **Publish.** Calls `/health` (which reads the database) and
+4. **Title cache.** When `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`
+   are set in the `cloudflare-prod` environment, checks that `main` has not
+   moved, applies `apps/title-cache/migrations` to the `stremlist-titles` D1
+   database with `wrangler d1 migrations apply --remote`, and deploys the
+   `stremlist-title-cache` Worker with `wrangler deploy`. When either secret is
+   missing, the job logs a warning and skips. It runs next to Publish, so a
+   Cloudflare failure never blocks the backend release; re-run the job when
+   Cloudflare works again. The new backend can go live before the new Worker,
+   so keep each Worker API change backward compatible.
+5. **Publish.** Calls `/health` (which reads the database) and
    `/manifest.json` on the new backend deployment, checks again that `main` has
    not moved, promotes the backend to `api.stremlist.com`, then the frontend to
    `stremlist.com`. It checks that each domain serves the new deployment.
@@ -203,11 +212,83 @@ dashboard.
 The jobs that use production credentials run in GitHub environments that only
 `main` can use (Settings, Environments, deployment branches: `main`).
 
-| Environment     | Secret                  | Use                                                                        |
-| --------------- | ----------------------- | -------------------------------------------------------------------------- |
-| `supabase-prod` | `SUPABASE_ACCESS_TOKEN` | Management API (read-only plan), `supabase link` and `config push`         |
-| `supabase-prod` | `SUPABASE_DB_PASSWORD`  | `supabase db push` through the IPv4 pooler (GitHub runners lack IPv6)      |
-| `vercel-prod`   | `VERCEL_TOKEN`          | Create, promote and check deployments in the `lelemathrin's projects` team |
+| Environment       | Secret                  | Use                                                                                        |
+| ----------------- | ----------------------- | ------------------------------------------------------------------------------------------ |
+| `supabase-prod`   | `SUPABASE_ACCESS_TOKEN` | Management API (read-only plan), `supabase link` and `config push`                         |
+| `supabase-prod`   | `SUPABASE_DB_PASSWORD`  | `supabase db push` through the IPv4 pooler (GitHub runners lack IPv6)                      |
+| `cloudflare-prod` | `CLOUDFLARE_API_TOKEN`  | Apply D1 migrations and deploy `stremlist-title-cache` (`D1:Edit`, `Workers Scripts:Edit`) |
+| `cloudflare-prod` | `CLOUDFLARE_ACCOUNT_ID` | Cloudflare account ID for `wrangler d1 migrations apply` and `wrangler deploy`             |
+| `vercel-prod`     | `VERCEL_TOKEN`          | Create, promote and check deployments in the `lelemathrin's projects` team                 |
+
+## Title cache (Cloudflare D1 + Worker)
+
+`title_translations` and `title_posters` can run on Cloudflare D1 behind the
+`stremlist-title-cache` Worker (`apps/title-cache`) instead of Supabase. The
+backend stays on Supabase until `TITLE_CACHE_URL` and `TITLE_CACHE_TOKEN` are
+set in Vercel, so the workflow can land before the Cloudflare resources exist.
+
+One-time setup (do not run deploys manually from a laptop; merge a PR to release
+the Worker):
+
+1. **Create a scoped Cloudflare API token** in the Cloudflare dashboard
+   (My Profile, API Tokens, Create Custom Token) with Account permissions:
+   - `Account > D1:Edit`
+   - `Account > Workers Scripts:Edit`
+2. **Create the D1 database** once, before the GitHub secrets exist, and record its `database_id` in
+   `apps/title-cache/wrangler.jsonc` (commit the ID in a PR so CI always targets
+   the same database for `wrangler d1 migrations apply --remote` and
+   `wrangler deploy`):
+
+   ```bash
+   bun run --cwd apps/title-cache wrangler d1 create stremlist-titles
+   ```
+
+   Then create the `cloudflare-prod` GitHub environment (Settings,
+   Environments, deployment branches: `main`) and add `CLOUDFLARE_API_TOKEN`
+   and `CLOUDFLARE_ACCOUNT_ID`.
+
+3. **Merge to `main`** so `Supabase deploy` applies
+   `apps/title-cache/migrations` and deploys `stremlist-title-cache`. Note the
+   deployed Worker URL (`https://stremlist-title-cache.<subdomain>.workers.dev`).
+4. **Set the shared bearer secret** on the Worker (generate 32 random bytes and
+   keep the same value for Vercel):
+
+   ```bash
+   openssl rand -hex 32
+   bun run --cwd apps/title-cache wrangler secret put TITLE_CACHE_TOKEN
+   ```
+
+5. **Backfill existing rows from Supabase** into daily SQL files sized below
+   D1's 100,000 rows written/day free limit (default 50,000 rows per file,
+   skipping already-expired rows):
+
+   ```bash
+   SUPABASE_URL="https://igbmxubzxjfdbgmawrtr.supabase.co" \
+   SUPABASE_SERVICE_ROLE_KEY="<service-role-key>" \
+   bun run --cwd apps/title-cache export:supabase -- --out .backfill
+   ```
+
+   Execute at most one generated file per UTC day so live traffic stays within
+   the free daily write quota:
+
+   ```bash
+   bun run --cwd apps/title-cache wrangler d1 execute stremlist-titles --remote --file=.backfill/day-01.sql
+   # Next UTC day:
+   bun run --cwd apps/title-cache wrangler d1 execute stremlist-titles --remote --file=.backfill/day-02.sql
+   ```
+
+   On the day you enable the Worker (next step), export again into a new
+   folder and run all its files. Upserts keep a row only when its
+   `checked_at` is later, so this catch-up writes only the rows that Supabase
+   refreshed since the first export.
+
+   Delete `apps/title-cache/.backfill` after the import finishes.
+
+6. **Enable the Worker in Vercel** (`stremlist-backend`, Production environment):
+   set `TITLE_CACHE_URL` (the Worker base URL, no trailing slash) and
+   `TITLE_CACHE_TOKEN` (the secret from step 4), then merge or re-run
+   `Supabase deploy` to publish a backend deployment with those variables.
+   Rollback is removing both variables and redeploying.
 
 ## When the workflow fails
 
