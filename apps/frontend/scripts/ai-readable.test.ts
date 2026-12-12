@@ -68,8 +68,9 @@ test("every React HTML route is registered or has an explicit exclusion reason",
   const routes = [...app.matchAll(/<Route\s+path="([^"]+)"/g)].map(
     (match) => match[1],
   );
+  const layoutRoutes = [...app.matchAll(/<Route\s+element=\{<\w+ \/>\}>/g)];
   assert.equal(
-    routes.length,
+    routes.length + layoutRoutes.length,
     [...app.matchAll(/<Route\s/g)].length,
     "Route declarations changed; update this route inventory check.",
   );

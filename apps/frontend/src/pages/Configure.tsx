@@ -167,7 +167,7 @@ export default function Configure() {
     if (location.state) {
       void navigate(
         { pathname: location.pathname, search: location.search },
-        { replace: true, state: null },
+        { replace: true, state: null, preventScrollReset: true },
       );
     }
   }, [location, navigate]);
@@ -185,7 +185,7 @@ export default function Configure() {
     const next = new URLSearchParams(searchParams);
     for (const key of cleanup) next.delete(key);
     if (rawKey) next.set("account", rawKey);
-    setSearchParams(next, { replace: true });
+    setSearchParams(next, { replace: true, preventScrollReset: true });
   }, [searchParams, setSearchParams, rawKey, location.key]);
 
   const [createdId, setCreatedId] = useState(() =>
@@ -201,6 +201,7 @@ export default function Configure() {
     rememberCreated(id);
     void navigate(`/configure?account=${encodeURIComponent(id)}`, {
       replace: true,
+      preventScrollReset: true,
     });
   };
 
