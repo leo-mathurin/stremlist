@@ -198,8 +198,11 @@ Production uses this setup since 2026-11-17 (v2.8.0):
   their own heartbeat. Trakt, Simkl, MDBList and Bingers share one
   heartbeat, "Stremlist Trakt, Simkl, MDBList, Bingers probe", because the
   free Better Stack plan has 10 monitors and heartbeats in total. Bingers
-  joined it on 2026-11-30 (`BETTERSTACK_HEARTBEAT_URL_BINGERS` has the same
-  URL as the other three).
+  joined it on 2026-11-30. When `BACKEND_PUBLIC_URL` is
+  `https://api.stremlist.com`, the four Providers use
+  `BETTERSTACK_HEARTBEAT_URL_TRAKT` if set. This keeps them on one heartbeat
+  even if their individual URLs differ. Other installations can configure
+  separate URLs for each Provider.
 - **Monitor Account:** `MONITOR_ACCOUNT_ID` names an Account that is
   connected to the owner's Trakt, Simkl, MDBList and Bingers accounts. It
   has no Lists, no Stremio connection and no Actions, so it never writes to
