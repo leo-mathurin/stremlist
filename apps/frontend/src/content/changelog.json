@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.26.1",
+    "date": "December 13, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "A temporary token refresh failure no longer prompts you to reconnect."
+      }
+    ]
+  },
+  {
     "version": "v2.26.0",
     "date": "December 13, 2026",
     "changes": [
