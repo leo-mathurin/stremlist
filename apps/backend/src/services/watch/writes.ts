@@ -56,6 +56,7 @@ type WriteResult = {
 export interface WriteStats {
   sent: number;
   failed: number;
+  needsRenewal: number;
   gaveUp: number;
   /** Writes whose send lost its connection to a reset; they are retried. */
   resets: number;
@@ -63,7 +64,14 @@ export interface WriteStats {
 }
 
 function newStats() {
-  return { sent: 0, failed: 0, gaveUp: 0, resets: 0, rateLimited: false };
+  return {
+    sent: 0,
+    failed: 0,
+    needsRenewal: 0,
+    gaveUp: 0,
+    resets: 0,
+    rateLimited: false,
+  };
 }
 
 function watchedAt(write: ClaimedWrite) {
@@ -249,6 +257,7 @@ async function send(writes: ClaimedWrite[], lease: string, stats: WriteStats) {
     for (const write of rows) {
       if (reset && write.attempts < INCONCLUSIVE_RESETS) stats.resets += 1;
       else if (code !== "not_found") stats.failed += 1;
+      if (code === "needs_renewal") stats.needsRenewal += 1;
     }
     if (code === "rate_limited") stats.rateLimited = true;
     console.error(

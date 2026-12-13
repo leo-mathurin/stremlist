@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { randomToken } from "../lib/crypto";
 import { supabase } from "../lib/supabase";
 import { providerFetch } from "../providers/http";
+import { ConnectionExpiredError } from "../providers/types";
 import { getProvider } from "../providers/registry";
 
 import { beginPlexGrant, exchangePlexGrant } from "../providers/plex/auth";
@@ -164,6 +165,13 @@ async function requestTokens(
   });
   const answer: unknown = await response.json().catch(() => ({}));
   const json = tokenResponseSchema.parse(answer);
+  if (
+    params.grant_type === "refresh_token" &&
+    (response.status === 400 || response.status === 401) &&
+    json.error === "invalid_grant"
+  ) {
+    throw new ConnectionExpiredError(provider);
+  }
   if (!response.ok || !json.access_token) {
     throw new Error(
       `${provider} token request failed (${response.status}): ${json.error ?? "unknown error"}`,

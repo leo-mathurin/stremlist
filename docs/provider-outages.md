@@ -42,8 +42,13 @@ heartbeat. SensCritique's page is read on its Instatus domain:
 `status.senscritique.com` answers HTTP 403 with a Vercel bot challenge.
 
 A Better Stack heartbeat (`BETTERSTACK_HEARTBEAT_URL_<PROVIDER>`) is optional.
-When it is set, every failed probe alerts. The list checks below send the
-pings.
+The list checks below send the pings. A timeout, network failure or server
+error on a probe needs a second failed check for the same Provider before
+the heartbeat reports it. Only the previous list check within one hour
+can confirm a failure. A successful check or a connection reset breaks
+the sequence before confirmation. Once a probe has confirmed a failure,
+only a successful probe clears it. Other probe errors, such as a missing
+reference, alert at once.
 
 A failed probe also makes `/monitor` answer HTTP 502, except when the Provider
 is turned off or halted (`unavailable: true` in its result). Then only its
@@ -110,17 +115,24 @@ The other calls only probe. A run does these steps:
    Source lists fail as "unavailable" (or at least 2 that are half or more of
    that type), and those failures hit at least 3 Accounts (or at least 2 that
    are half or more of the Accounts using that type). A public Source list in
-   several Lists counts once. Only Source lists refreshed in the last 24 hours
-   count. Other reasons (private, not found, a lost Connection) are the user's
-   problems and never alarm.
+   several Lists counts once. A successful read of a public Source list
+   clears earlier failures of that source across Accounts.
+   Only failures from the last hour count, so
+   separate incidents hours apart do not add up. The totals include all
+   Source lists and Accounts refreshed in the last 24 hours. Private or
+   missing lists and lost Connections never alarm. If the check cannot
+   read sync statuses, it sends only known failures. It cannot confirm
+   recovery until it can read the statuses again.
 3. It sends one ping per heartbeat URL. The ping fails when the probe, a
    canary or the alarm of one of its Providers failed. The body has one line
    per failure, for example
    `imdb:ls/list (ls055592025): 12 entries, expected at least 80`. A canary
    that fails for a timeout, a server error or a network failure fails the
    ping only when its previous read failed too (the run before, or the read
-   an hour before for MDBList). Until then, its result is `pending`. Several
-   Providers can use the same URL. A URL whose Providers nothing read gets
+   an hour before for MDBList). A gap of more than an hour between runs
+   resets the failure history. Until confirmation, the result is `pending`.
+   Several Providers can use the same URL, with or without a final slash.
+   A URL whose Providers nothing read gets
    no ping, so Better Stack alerts when the checks stop. A read that lost
    its connection to a reset (`ECONNRESET`), also behind an adapter error,
    is neither a failure nor a success: when every read of a Provider gets
@@ -129,6 +141,12 @@ The other calls only probe. A run does these steps:
 The answer of `/monitor` gives `listChecks.started` and `listChecks.last`:
 the last run, with each canary result (`ok`, `failed`, `skipped` or
 `not_covered` with its reason), the alarms and the failures per Provider.
+`failedProbes` lists the Providers whose probes failed, including those
+awaiting confirmation. `confirmedProbes` keeps confirmed failures across
+connection resets. Each entry in `heartbeats` gives the Providers that
+share the ping, whether it reported a failure (`failed`), and the HTTP status
+Better Stack returned (`httpStatus`, null if no response arrived). The
+summary never stores heartbeat URLs.
 
 A unit test (`monitor-canaries.test.ts`) fails when a list type has no
 canary and no written reason for none. When you add a list type, add its
@@ -201,6 +219,16 @@ Production uses this setup since 2026-11-17 (v2.8.0):
   calls of the app quota.
 
 ## Operations
+
+- Check the home page at `https://stremlist.com/`, the database at
+  `https://api.stremlist.com/health`, and the addon at
+  `https://api.stremlist.com/manifest.json`. Check for `com.stremlist` in
+  the manifest. The frontend can serve an HTML error page with HTTP 200.
+- The Watch tracking cron has a separate heartbeat. An expired Stremio
+  session or a Connection that needs renewal does not count toward the
+  service failure thresholds. The cron still schedules retries. An OAuth
+  refresh that returns `invalid_grant` with HTTP 400 or 401 requires renewal.
+  A token service outage still counts toward the failure threshold.
 
 - Call `/monitor` at least every 15 minutes, so that two failed probes come
   well within the one-hour limit. An outage then shows after two calls.

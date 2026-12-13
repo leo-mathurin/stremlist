@@ -1059,6 +1059,39 @@ describe("list checks", () => {
     ]);
   });
 
+  it("does not combine isolated MDBList failures from different hours on the shared heartbeat", async () => {
+    vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
+    vi.stubEnv("TRAKT_CLIENT_ID", "trakt-app");
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_MDBLIST", APPS_BEAT);
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_TRAKT", APPS_BEAT);
+    const table = db.getTable("list_sync_status");
+    for (const [index, hoursAgo] of [15, 3, 0].entries()) {
+      const id = `list-${index}`;
+      db.getTable("lists").push({ id, account_id: `acc-${index}` });
+      table.push({
+        list_id: id,
+        provider: "mdblist",
+        source_ref: `lists/${index + 1}`,
+        failure_reason: "unavailable",
+        last_attempt_at: new Date(
+          Date.now() - hoursAgo * 3_600_000,
+        ).toISOString(),
+      });
+    }
+
+    await monitor();
+    expect(beats).toEqual([{ url: APPS_BEAT, method: "GET" }]);
+
+    endListCheckInterval();
+    beats = [];
+    for (const row of table) row.last_attempt_at = new Date().toISOString();
+    await monitor();
+    expect(beats).toEqual([{ url: `${APPS_BEAT}/fail`, method: "POST" }]);
+    expect(failBodies.get(`${APPS_BEAT}/fail`)).toBe(
+      "mdblist:lists/{id}: 3 of 3 Lists fail as unavailable",
+    );
+  });
+
   it("reads the MDBList canaries at most once an hour, and keeps their results between reads", async () => {
     vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
     vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_MDBLIST", APPS_BEAT);

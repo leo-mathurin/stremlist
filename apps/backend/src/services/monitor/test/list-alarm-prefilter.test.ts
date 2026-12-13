@@ -27,6 +27,32 @@ beforeEach(() => {
 });
 
 describe("readListAlarms two-step prefilter", () => {
+  it("counts only recent failures against all Accounts active in the last day", async () => {
+    const now = Date.parse("2026-12-13T18:00:00Z");
+    seedStatuses(
+      [5, 30, 61, 120, 600].map((minutes, index) => ({
+        list_id: `list-${index}`,
+        account_id: `acc-${index}`,
+        provider: "mdblist",
+        source_ref: `lists/${index + 1}`,
+        failure_reason: index < 3 ? "unavailable" : null,
+        last_attempt_at: new Date(now - minutes * 60_000).toISOString(),
+      })),
+    );
+
+    expect(await readListAlarms(now)).toEqual({ alarms: [] });
+    expect(await readListAlarms(now - 60_000)).toEqual({
+      alarms: [
+        {
+          type: "mdblist:lists/{id}",
+          provider: "mdblist",
+          failing: 3,
+          total: 5,
+        },
+      ],
+    });
+  });
+
   it("skips step 2 completely when no provider has a group that can reach threshold", async () => {
     const now = Date.parse("2026-12-07T12:00:00.000Z");
     const recent = new Date(now - 60_000).toISOString();
@@ -223,7 +249,7 @@ describe("readListAlarms two-step prefilter", () => {
           a.provider.localeCompare(b.provider) ||
           a.source_ref.localeCompare(b.source_ref),
       );
-    const expected = listAlarms(activeFullSet);
+    const expected = listAlarms(activeFullSet, now);
 
     postgrestRequests.length = 0;
     const actual = await readListAlarms(now);
