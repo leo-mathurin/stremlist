@@ -398,6 +398,7 @@ describe("runListChecks", () => {
   afterEach(() => vi.unstubAllEnvs());
 
   it("isolates each of the eight production probes across the five heartbeats", async () => {
+    vi.stubEnv("BACKEND_PUBLIC_URL", "https://api.stremlist.com/");
     const groups = [
       ["imdb"],
       ["letterboxd"],
@@ -406,13 +407,11 @@ describe("runListChecks", () => {
       ["trakt", "simkl", "mdblist", "bingers"],
     ] as const;
     const providers = groups.flat();
-    for (const group of groups) {
-      for (const provider of group) {
-        vi.stubEnv(
-          `BETTERSTACK_HEARTBEAT_URL_${provider.toUpperCase()}`,
-          `https://beat.example/${group[0]}`,
-        );
-      }
+    for (const provider of providers) {
+      vi.stubEnv(
+        `BETTERSTACK_HEARTBEAT_URL_${provider.toUpperCase()}`,
+        `https://beat.example/${provider}`,
+      );
     }
     await claimListChecks();
     for (const failed of providers) {

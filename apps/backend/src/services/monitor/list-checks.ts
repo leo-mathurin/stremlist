@@ -22,6 +22,14 @@ function env(name: string) {
 }
 
 function providerHeartbeatUrl(provider: ProviderId) {
+  if (
+    env("BACKEND_PUBLIC_URL")?.replace(/\/+$/, "") ===
+      "https://api.stremlist.com" &&
+    ["simkl", "mdblist", "bingers"].includes(provider)
+  ) {
+    const shared = env("BETTERSTACK_HEARTBEAT_URL_TRAKT");
+    if (shared) return shared;
+  }
   return (
     env(`BETTERSTACK_HEARTBEAT_URL_${provider.toUpperCase()}`) ??
     (provider === "imdb" ? env("BETTERSTACK_HEARTBEAT_URL") : undefined)
