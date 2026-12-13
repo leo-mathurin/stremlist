@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.26.0",
+    "date": "December 13, 2026",
+    "changes": [
+      {
+        "type": "enhancement",
+        "label": "Feature",
+        "text": "Choose Discover only to hide a list from Stremio Home and search."
+      }
+    ]
+  },
+  {
     "version": "v2.25.2",
     "date": "December 12, 2026",
     "changes": [
