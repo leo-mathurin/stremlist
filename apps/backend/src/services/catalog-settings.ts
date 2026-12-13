@@ -32,6 +32,7 @@ const catalogSettingsObjectSchema = z.object({
       "Duplicate presets",
     )
     .optional(),
+  discoverOnly: z.literal(true).optional(),
 });
 
 export const catalogSettingsSchema = z.preprocess(

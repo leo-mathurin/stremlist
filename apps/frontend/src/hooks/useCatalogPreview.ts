@@ -1,6 +1,7 @@
 import { createContext, use, useEffect, useRef, useState } from "react";
 import type { InferRequestType } from "hono/client";
 import type { CatalogPreview } from "@stremlist/shared/catalog-preview";
+import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import { listSourcesKey } from "@stremlist/shared/list-merge";
 import type { SourceId } from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
@@ -44,6 +45,11 @@ type CatalogPreviewState =
 
 const SETTINGS_DEBOUNCE_MS = 300;
 
+function withoutDiscoverOnly(settings: CatalogSettings = {}) {
+  const { discoverOnly: _discoverOnly, ...rest } = settings;
+  return rest;
+}
+
 export function previewBody(
   subject: PreviewSubject,
   accountKey: string | null,
@@ -55,7 +61,7 @@ export function previewBody(
       accountKey: accountKey ?? undefined,
       sortOption: newTitlesSort(sortOption),
       displayMode,
-      catalogSettings,
+      catalogSettings: withoutDiscoverOnly(catalogSettings),
       sources: subject.sources,
     } satisfies PreviewBody;
   }
@@ -73,7 +79,7 @@ export function previewBody(
         : undefined,
     sortOption: list.sortOption,
     displayMode: list.displayMode,
-    catalogSettings: list.catalogSettings,
+    catalogSettings: withoutDiscoverOnly(list.catalogSettings),
   } satisfies PreviewBody;
 }
 

@@ -25,7 +25,9 @@ import { ConnectionsContext } from "../hooks/useCatalogPreview";
 import { describeSource } from "../lib/list-sources";
 import { attentionTone } from "../lib/list-sync";
 import type { ListSyncState } from "../lib/list-sync";
-import CatalogFilterSettings from "./CatalogFilterSettings";
+import CatalogFilterSettings, {
+  DiscoverOnlyBadge,
+} from "./CatalogFilterSettings";
 import MergedSources from "./MergedSources";
 import type { MergeControls } from "./MergedSources";
 import CatalogPreview from "./CatalogPreview";
@@ -177,6 +179,7 @@ export default function SortableListRow({
               {title}
             </p>
             <p className="mt-0.5 flex min-w-0 items-center gap-1 text-xs text-black/50">
+              {list.catalogSettings.discoverOnly && <DiscoverOnlyBadge />}
               <span className="truncate tabular-nums">
                 {merged ? (
                   `${sources.length} lists · ${providerLabels}`

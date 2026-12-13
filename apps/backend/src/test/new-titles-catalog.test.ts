@@ -138,6 +138,12 @@ describe("New titles catalog", () => {
       `/${accountId}/catalog/movie/new-titles-movie/skip=1.json`,
     );
     expect(ids((await readJson(res, metasBody)).metas)).toEqual(["tt0000003"]);
+    const discover = await app.request(
+      `/${accountId}/catalog/movie/new-titles-movie/genre=All&skip=1.json`,
+    );
+    expect(ids((await readJson(discover, metasBody)).metas)).toEqual([
+      "tt0000003",
+    ]);
   });
 
   it("is empty when the Account has not turned it on", async () => {

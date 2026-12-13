@@ -86,6 +86,42 @@ async function saveList(accountId: string, list: Partial<ConfigListInput>) {
 test.beforeEach(resetDb);
 
 test(
+  "Discover only survives clearing filters and reload, and can be turned off",
+  { tags: ["local"] },
+  async ({ page }) => {
+    const { accountId } = await seedCatalog();
+    const discoverOnly = page.getByRole("checkbox", { name: "Discover only" });
+    await openFilters(page, accountId);
+    await choose(page, "Decade", "1990s");
+    await discoverOnly.check();
+    await page.getByRole("button", { name: "Clear filters" }).click();
+    await expect(discoverOnly).toBeChecked();
+    await saveConfigure(page, { message: SAVED_REINSTALL });
+    expect((await getConfig(accountId)).body.lists[0].catalogSettings).toEqual({
+      discoverOnly: true,
+    });
+    await page.reload();
+    await expect(
+      page.getByTitle("Shows only in Stremio Discover"),
+    ).toBeVisible();
+    await page.getByRole("button", { name: "I'll reinstall myself" }).click();
+    await page.getByRole("button", { name: "I did it" }).click();
+    await openFilters(page, accountId);
+    await expect(discoverOnly).toBeChecked();
+    await discoverOnly.uncheck();
+    await saveConfigure(page, { message: SAVED_REINSTALL });
+    const { catalogs } = await getManifest(accountId);
+    expect(catalogs[0].extra?.find((extra) => extra.name === "search")).toEqual(
+      {
+        name: "search",
+        isRequired: false,
+      },
+    );
+    expect(catalogs[0].extra?.some((extra) => extra.isRequired)).toBe(false);
+  },
+);
+
+test(
   "combined filters persist through reload and clear without disabling presets",
   { tags: ["local"] },
   async ({ page }) => {

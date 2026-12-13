@@ -1,6 +1,6 @@
 import { useId, useState } from "react";
 import type { ReactNode } from "react";
-import { ChevronDown, SlidersHorizontal } from "lucide-react";
+import { ChevronDown, Compass, SlidersHorizontal } from "lucide-react";
 import {
   CATALOG_DECADES,
   CATALOG_PRESETS,
@@ -92,6 +92,19 @@ function CheckboxTile({
   );
 }
 
+/** Marks a collapsed row whose catalogs show only in Stremio Discover. */
+export function DiscoverOnlyBadge() {
+  return (
+    <span
+      title="Shows only in Stremio Discover"
+      className="inline-flex shrink-0 items-center gap-1 rounded-full bg-black/5 px-1.5 text-2xs leading-4 font-semibold text-black/60"
+    >
+      <Compass aria-hidden="true" className="size-2.5" />
+      Discover only
+    </span>
+  );
+}
+
 export default function CatalogFilterSettings({
   value,
   genres,
@@ -107,7 +120,8 @@ export default function CatalogFilterSettings({
   const panelId = useId();
 
   const activeFilters = countCatalogFilters(value);
-  const activeCount = activeFilters + (value.presets?.length ?? 0);
+  const activeCount =
+    activeFilters + (value.presets?.length ?? 0) + (value.discoverOnly ? 1 : 0);
   const included = value.genres ?? [];
   const excluded = value.excludedGenres ?? [];
   const genreLocked =
@@ -156,15 +170,22 @@ export default function CatalogFilterSettings({
             <div className="flex items-start justify-between gap-3">
               <p className="text-xs leading-relaxed text-pretty text-muted-foreground">
                 All selected filters apply together
-                {searchable ? ", including in search" : ""}. Use the sort menu
-                of this list to order the results.
+                {searchable && !value.discoverOnly
+                  ? ", including in search"
+                  : ""}
+                . Use the sort menu of this list to order the results.
               </p>
               {activeFilters > 0 && (
                 <Button
                   type="button"
                   variant="quiet"
                   size="xs"
-                  onClick={() => onChange({ presets: value.presets })}
+                  onClick={() =>
+                    onChange({
+                      presets: value.presets,
+                      discoverOnly: value.discoverOnly,
+                    })
+                  }
                   className="-mt-1 -mr-2 shrink-0"
                 >
                   Clear filters
@@ -307,6 +328,30 @@ export default function CatalogFilterSettings({
                     </CheckboxTile>
                   );
                 })}
+              </div>
+            </div>
+
+            <div className="mt-4">
+              <p className="text-xs font-semibold text-black/60">
+                Where it shows in Stremio
+              </p>
+              <p className="mt-0.5 text-xs text-pretty text-muted-foreground">
+                Hide all catalogs for this list from Home
+                {searchable ? " and search" : ""}. Save and update Stremlist in
+                Stremio to apply the change.
+              </p>
+              <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                <CheckboxTile
+                  checked={value.discoverOnly === true}
+                  onCheckedChange={(next) =>
+                    onChange({
+                      ...value,
+                      discoverOnly: next ? true : undefined,
+                    })
+                  }
+                >
+                  Discover only
+                </CheckboxTile>
               </div>
             </div>
           </div>

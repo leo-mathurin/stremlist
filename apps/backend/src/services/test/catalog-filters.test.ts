@@ -22,6 +22,20 @@ const metas = [
 ];
 
 describe("catalog selection", () => {
+  it("keeps the saved sort, preset and filters for the Discover default option", () => {
+    const settings: CatalogSettings = { minRating: 7, discoverOnly: true };
+    expect(resolveCatalogSelection("title-asc", settings, "All")).toEqual(
+      resolveCatalogSelection("title-asc", settings),
+    );
+    expect(
+      resolveCatalogSelection("title-asc", settings, "All", "rated"),
+    ).toEqual(resolveCatalogSelection("title-asc", settings, null, "rated"));
+    const selection = resolveCatalogSelection("added_at-asc", settings, "All");
+    expect(
+      filterCatalog(metas, selection.filters).map((meta) => meta.id),
+    ).toEqual(["tt1", "tt2"]);
+  });
+
   it.each([
     ["90 min or less", ["tt1"]],
     ["120 min or less", ["tt1", "tt2"]],
