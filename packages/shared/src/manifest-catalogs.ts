@@ -76,6 +76,7 @@ interface ManifestCatalogEntry extends ListCatalog {
   name: string;
   search: boolean;
   genres: string[];
+  discoverOnly?: true;
 }
 
 function isV1Setup(lists: TitledList[]) {
@@ -109,6 +110,7 @@ function manifestCatalogEntries(lists: ManifestList[], namePrefix: boolean) {
     ]
       .filter((genre) => !excluded.has(genre))
       .sort();
+    const discoverOnly = list.catalogSettings?.discoverOnly;
     return listCatalogs(list).map(({ type, preset }) => {
       const label = CATALOG_PRESETS.find((entry) => entry.id === preset)?.label;
       return {
@@ -116,8 +118,9 @@ function manifestCatalogEntries(lists: ManifestList[], namePrefix: boolean) {
         type,
         preset,
         name: label ? `${name} · ${label}` : name,
-        search: !preset,
+        search: !preset && !discoverOnly,
         genres,
+        ...(discoverOnly ? { discoverOnly } : {}),
       } satisfies ManifestCatalogEntry;
     });
   });
@@ -128,6 +131,7 @@ interface NewTitlesCatalogEntry {
   type: TitleType;
   name: string;
   preset?: CatalogPreset;
+  discoverOnly?: true;
 }
 
 export interface NewTitlesCatalogOptions {
@@ -161,6 +165,7 @@ function newTitlesCatalogEntries(
       : namePrefix
         ? DEFAULT_NEW_TITLES_SETTINGS.catalogTitle
         : "New titles";
+  const discoverOnly = settings.catalogSettings?.discoverOnly;
   return listCatalogs(settings).map(({ type, preset }) => {
     const label = CATALOG_PRESETS.find((entry) => entry.id === preset)?.label;
     return {
@@ -168,6 +173,7 @@ function newTitlesCatalogEntries(
       type,
       name: label ? `${name} · ${label}` : name,
       ...(preset ? { preset } : {}),
+      ...(discoverOnly ? { discoverOnly } : {}),
     } satisfies NewTitlesCatalogEntry;
   });
 }

@@ -2,7 +2,10 @@ import type {
   CatalogPreset,
   CatalogSettings,
 } from "@stremlist/shared/catalog-settings";
-import { CATALOG_DECADES } from "@stremlist/shared/catalog-settings";
+import {
+  CATALOG_DECADES,
+  DISCOVER_DEFAULT_OPTION,
+} from "@stremlist/shared/catalog-settings";
 import { parseSortOption } from "@stremlist/shared/constants";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { awaitsDigitalRelease } from "../titles/digital-release";
@@ -60,9 +63,12 @@ export function resolveCatalogSelection(
   filter: string | null = null,
   preset?: CatalogPreset,
 ) {
-  const selected = OPTIONS.get(filter ?? "") ?? {
-    filters: { genres: filter ? [filter] : undefined },
-  };
+  const selected: Selection =
+    filter === DISCOVER_DEFAULT_OPTION
+      ? {}
+      : (OPTIONS.get(filter ?? "") ?? {
+          filters: { genres: filter ? [filter] : undefined },
+        });
   const defaults: {
     sort?: ReturnType<typeof parseSortOption>;
     filters?: CatalogSettings;

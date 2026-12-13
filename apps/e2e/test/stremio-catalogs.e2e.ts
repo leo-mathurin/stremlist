@@ -7,7 +7,11 @@ import {
   listInput,
   postConfig,
 } from "../helpers/api.js";
-import { resetDb, seedImdbAccount } from "../helpers/db.js";
+import {
+  resetDb,
+  seedAccountWithLists,
+  seedImdbAccount,
+} from "../helpers/db.js";
 import { present } from "../helpers/json.js";
 import {
   discoverItemTitles,
@@ -18,6 +22,7 @@ import {
 import {
   PRIVATE_USER,
   PUBLIC_USER,
+  PUBLIC_USER_2,
   UNKNOWN_USER,
 } from "../helpers/test-data.js";
 
@@ -140,3 +145,47 @@ for (const [title, sourceRef, card] of [
     await expect(page.getByText(card, { exact: false }).first()).toBeVisible();
   });
 }
+
+test(
+  "Discover only hides a List on Home but keeps it in the Discover menu",
+  { tags: ["live-regression"] },
+  async ({ page }) => {
+    const {
+      accountId,
+      listIds: [hidden, visible],
+    } = await seedAccountWithLists([
+      {
+        sourceRef: PUBLIC_USER,
+        catalogTitle: "Discover QA",
+        sortOption: "title-asc",
+        catalogSettings: { discoverOnly: true, presets: ["rated"] },
+      },
+      { sourceRef: PUBLIC_USER_2, catalogTitle: "Home QA" },
+    ]);
+    const manifestUrl = addonManifestUrl(accountId);
+    const catalogId = `wl-${hidden}-movie`;
+    const { metas } = await getCatalog(accountId, "movie", catalogId);
+    expect(metas.length).toBeGreaterThan(1);
+    await installAddon(page, manifestUrl);
+    await page.goto("https://web.stremio.com/#/");
+    await expect(
+      page.getByText("Stremlist Home QA - Movie", { exact: true }).first(),
+    ).toBeVisible({ timeout: 30000 });
+    await expect(page.getByText(/Stremlist Discover QA/)).toHaveCount(0);
+    await page.goto(discoverUrl(manifestUrl, "movie", `wl-${visible}-movie`));
+    await page.getByText("Stremlist Home QA", { exact: true }).click();
+    const menu = page.getByRole("listbox");
+    await expect(
+      menu.getByText("Stremlist Discover QA · Top rated", { exact: true }),
+    ).toBeVisible();
+    const response = page.waitForResponse((res) =>
+      res.url().endsWith(`/catalog/movie/${catalogId}/genre=All.json`),
+    );
+    await menu.getByText("Stremlist Discover QA", { exact: true }).click();
+    expect((await response).status()).toBe(200);
+    const rendered = await discoverItemTitles(page);
+    expect(rendered.slice(0, 5)).toEqual(
+      metas.slice(0, 5).map((meta) => meta.name),
+    );
+  },
+);

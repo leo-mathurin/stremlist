@@ -401,6 +401,7 @@ describe("catalog dropdown filters", () => {
     ["Shortest", ["Alpha", "Beta", "Zulu", "Unknown"]],
     ["Longest", ["Zulu", "Beta", "Alpha", "Unknown"]],
     ["Nonexistent", []],
+    ["All", ["Zulu", "Unknown", "Beta", "Alpha"]],
   ])("applies %s without changing the saved sort", async (filter, expected) => {
     expect(await names(`/genre=${encodeURIComponent(filter)}.json`)).toEqual(
       expected,

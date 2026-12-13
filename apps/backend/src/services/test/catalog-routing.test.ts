@@ -247,4 +247,91 @@ describe("manifest catalog generation", () => {
       ),
     );
   });
+
+  describe("Discover only", () => {
+    type Catalog = ReturnType<typeof buildManifestCatalogs>[number];
+    const genreExtra = (catalog: Catalog) =>
+      catalog.extra.find((extra) => extra.name === "genre");
+    const hasSearch = (catalog: Catalog) =>
+      catalog.extra.some((extra) => extra.name === "search");
+
+    it("keeps the genre extra optional and search on by default", () => {
+      const [catalog] = buildManifestCatalogs([list({ displayMode: "movie" })]);
+      expect(genreExtra(catalog)?.isRequired).toBe(false);
+      expect(genreExtra(catalog)?.options?.[0]).not.toBe("All");
+      expect(hasSearch(catalog)).toBe(true);
+    });
+
+    it("requires the genre extra, offers All first and drops search", () => {
+      const catalogs = buildManifestCatalogs([
+        list({
+          displayMode: "movie",
+          catalogSettings: { discoverOnly: true, presets: ["rated"] },
+          availableGenres: ["Drama"],
+        }),
+      ]);
+      expect(catalogs.map((catalog) => catalog.id)).toEqual([
+        `wl-${FIRST}-movie`,
+        `wl-${FIRST}-movie--rated`,
+      ]);
+      for (const catalog of catalogs) {
+        const genre = genreExtra(catalog);
+        expect(genre?.isRequired).toBe(true);
+        expect(genre?.options?.[0]).toBe("All");
+        expect(genre?.options).toContain("Drama");
+        expect(genre?.options?.filter((option) => option === "All")).toEqual([
+          "All",
+        ]);
+        expect(hasSearch(catalog)).toBe(false);
+      }
+    });
+
+    it("leaves the other Lists on the Home screen", () => {
+      const [first, , other] = buildManifestCatalogs([
+        list({ catalogSettings: { discoverOnly: true } }),
+        second(),
+      ]);
+      expect(genreExtra(first)?.isRequired).toBe(true);
+      expect(genreExtra(other)?.isRequired).toBe(false);
+      expect(hasSearch(other)).toBe(true);
+    });
+
+    it("adds a required All genre to the New titles catalogs", () => {
+      const settings: NewTitlesSettings = {
+        ...DEFAULT_NEW_TITLES_SETTINGS,
+        displayMode: "movie",
+        catalogSettings: { discoverOnly: true, presets: ["short"] },
+      };
+      const catalogs = buildManifestCatalogs([], {
+        newTitles: true,
+        newTitlesSettings: settings,
+      });
+      expect(catalogs.map((catalog) => catalog.extra)).toEqual([
+        [
+          { name: "skip", isRequired: false },
+          {
+            name: "genre",
+            isRequired: true,
+            options: ["All"],
+            optionsLimit: 1,
+          },
+        ],
+        [
+          { name: "skip", isRequired: false },
+          {
+            name: "genre",
+            isRequired: true,
+            options: ["All"],
+            optionsLimit: 1,
+          },
+        ],
+      ]);
+      expect(
+        buildManifestCatalogs([], {
+          newTitles: true,
+          newTitlesSettings: { ...settings, catalogSettings: {} },
+        })[0].extra,
+      ).toEqual([{ name: "skip", isRequired: false }]);
+    });
+  });
 });

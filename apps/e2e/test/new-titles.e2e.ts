@@ -765,6 +765,7 @@ test(
     await page.getByRole("option", { name: "8 and above" }).click();
     await expect.poll(previewOrder).toEqual(orderedTitles([fourth, third]));
     await row.getByRole("checkbox", { name: "90 min or less" }).check();
+    await row.getByRole("checkbox", { name: "Discover only" }).check();
 
     await saveConfigure(page, { message: SAVED_REINSTALL });
     await page.reload();
@@ -783,6 +784,17 @@ test(
       "new-titles-movie--short",
     ]);
     expect(manifest.catalogs[1].name).toBe("Recent releases");
+    await expect(
+      row.getByTitle("Shows only in Stremio Discover"),
+    ).toBeVisible();
+    for (const catalog of manifest.catalogs.slice(1)) {
+      expect(catalog.extra?.find((extra) => extra.name === "genre")).toEqual({
+        name: "genre",
+        isRequired: true,
+        options: ["All"],
+        optionsLimit: 1,
+      });
+    }
     const catalog = await getCatalog(accountId, "movie", "new-titles-movie");
     expect(ids(catalog.metas)).toEqual([fourth.id, third.id]);
     expect(catalog.metas[0].description).toMatch(

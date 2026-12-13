@@ -20,7 +20,19 @@ export interface CatalogSettings {
    */
   hideUnreleased?: true | "digital";
   presets?: CatalogPreset[];
+  /**
+   * Show the Catalogs only in Stremio Discover: not on the Home screen, and
+   * not in search. Stremio hides from Home every Catalog with a required
+   * extra, so the manifest makes the genre extra required.
+   */
+  discoverOnly?: true;
 }
+
+/**
+ * The first genre option of a Discover-only Catalog. Stremio Discover selects
+ * it by default; it keeps the List's own sort and filters.
+ */
+export const DISCOVER_DEFAULT_OPTION = "All";
 
 const CATALOG_FILTER_KEYS = [
   "genres",

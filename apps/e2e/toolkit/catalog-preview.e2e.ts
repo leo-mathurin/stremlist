@@ -348,6 +348,8 @@ test("the preview shows a loading state, then every Catalog with its empty hints
   await expect(screen.getByText(LOADING)).not.toBeVisible();
 
   await openFilters(screen, browser);
+  await screen.getByRole("checkbox", "Discover only", { exact: true }).tap();
+  await expect(screen.getByText(NEEDS_REINSTALL)).toBeVisible();
   await screen.getByRole("checkbox", "Top rated", { exact: true }).tap();
   await expect
     .poll(() => requests.at(-1)?.catalogSettings)

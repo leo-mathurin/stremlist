@@ -28,7 +28,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import CatalogFilterSettings from "./CatalogFilterSettings";
+import CatalogFilterSettings, {
+  DiscoverOnlyBadge,
+} from "./CatalogFilterSettings";
 import CatalogPreview from "./CatalogPreview";
 import { CatalogOrderControls, RowActions } from "./ListRowParts";
 
@@ -144,10 +146,16 @@ export default function NewTitlesRow({
             <p className="truncate font-bold leading-tight" title={title}>
               {title}
             </p>
-            <p className="mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-black/50">
+            <p
+              className={cn(
+                "mt-0.5 flex min-w-0 items-center gap-1.5 text-xs text-black/50",
+                settings.catalogSettings?.discoverOnly && "flex-wrap gap-y-0.5",
+              )}
+            >
               <span className="shrink-0 rounded-full bg-black/5 px-1.5 text-2xs leading-4 font-semibold text-black/60">
                 Built-in
               </span>
+              {settings.catalogSettings?.discoverOnly && <DiscoverOnlyBadge />}
               <span className="truncate tabular-nums">
                 <SummaryLine summary={summary} />
               </span>

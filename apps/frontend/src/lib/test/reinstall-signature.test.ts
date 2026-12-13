@@ -270,3 +270,44 @@ test("with New titles off, the signature has the format of a stored reminder", (
   );
   assert.doesNotMatch(signature([list([FIRST])]), /newTitles/u);
 });
+
+test("turning Discover only on or off changes the signature", () => {
+  const normal = signature([list([FIRST])]);
+  const discoverOnly = signature([
+    list([FIRST], { catalogSettings: { discoverOnly: true } }),
+  ]);
+  assert.notEqual(discoverOnly, normal);
+  assert.notEqual(
+    getListReinstallSignature(
+      [list([FIRST], { catalogSettings: { discoverOnly: true } })],
+      null,
+    ),
+    getListReinstallSignature([list([FIRST])], null),
+  );
+});
+
+test("turning Discover only on for New titles changes the signature", () => {
+  const settings = {
+    catalogTitle: "",
+    sortOption: "detected_at-desc",
+    displayMode: "split",
+    position: 0,
+  } as const;
+  assert.notEqual(
+    getListReinstallSignature([list([FIRST])], genres, {
+      newTitles: true,
+      newTitlesSettings: {
+        ...settings,
+        catalogSettings: { discoverOnly: true },
+      },
+    }),
+    getListReinstallSignature([list([FIRST])], genres, {
+      newTitles: true,
+      newTitlesSettings: settings,
+    }),
+  );
+});
+
+test("Lists without Discover only keep the signature of earlier versions", () => {
+  assert.doesNotMatch(signature([list([FIRST])]), /discoverOnly/);
+});
