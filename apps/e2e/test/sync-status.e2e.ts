@@ -101,7 +101,7 @@ test(
 );
 
 test(
-  "a Connection the Provider refuses is marked, and public Lists do not fail with it",
+  "an expired Connection without a refresh token is marked, and public Lists do not fail with it",
   { tags: ["local"] },
   async ({ page }) => {
     const {
@@ -118,6 +118,7 @@ test(
     ]);
     await seedConnection(accountId, "trakt", {
       expiresAt: new Date(Date.now() - HOUR),
+      refreshToken: null,
     });
     await clearRefreshCooldown(accountId);
     const renewal = async () =>

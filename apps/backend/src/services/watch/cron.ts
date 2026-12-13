@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isConnectionReset } from "../../lib/connection-reset";
+import { sendHeartbeat } from "../../lib/heartbeat";
 import { supabase } from "../../lib/supabase";
 import type { ReadStats } from "./reads";
 import { processReads } from "./reads";
@@ -34,6 +35,7 @@ function emptyReadStats() {
     claimed: 0,
     read: 0,
     failed: 0,
+    expiredSessions: 0,
     detected: 0,
     maxLagMs: 0,
   } satisfies ReadStats;
@@ -43,6 +45,7 @@ function emptyWriteStats() {
   return {
     sent: 0,
     failed: 0,
+    needsRenewal: 0,
     gaveUp: 0,
     resets: 0,
     rateLimited: false,
@@ -80,11 +83,14 @@ async function heartbeat(report: CronReport) {
   const backlog = report.simklBacklogSeconds ?? 0;
   const problems = [...report.errors];
   const { reads, writes, simkl } = report;
-  if (reads && reads.failed >= 10 && reads.failed > reads.read) {
-    problems.push(`${reads.failed} of ${reads.claimed} Stremio reads failed`);
+  const failedReads = reads ? reads.failed - reads.expiredSessions : 0;
+  if (reads && failedReads >= 10 && failedReads > reads.read) {
+    problems.push(`${failedReads} of ${reads.claimed} Stremio reads failed`);
   }
   const sent = (writes?.sent ?? 0) + (simkl?.sent ?? 0);
-  const failed = (writes?.failed ?? 0) + (simkl?.failed ?? 0);
+  const failed =
+    (writes ? writes.failed - writes.needsRenewal : 0) +
+    (simkl ? simkl.failed - simkl.needsRenewal : 0);
   if (failed >= 5 && failed > sent) {
     problems.push(`${failed} Destination writes failed, ${sent} sent`);
   }
@@ -97,11 +103,7 @@ async function heartbeat(report: CronReport) {
   if (problems.length === 0 && (report.resets.length > 0 || writeResets > 0))
     return;
   problems.push(...report.resets);
-  try {
-    if (problems.length === 0) await fetch(url);
-    else
-      await fetch(`${url}/fail`, { method: "POST", body: problems.join("\n") });
-  } catch {}
+  await sendHeartbeat(url, problems, "Watch tracking");
 }
 
 export async function runWatchCron() {
@@ -148,6 +150,7 @@ export async function runWatchCron() {
           report.writes = {
             sent: (writes?.sent ?? 0) + fresh.sent,
             failed: (writes?.failed ?? 0) + fresh.failed,
+            needsRenewal: (writes?.needsRenewal ?? 0) + fresh.needsRenewal,
             gaveUp: (writes?.gaveUp ?? 0) + fresh.gaveUp,
             resets: (writes?.resets ?? 0) + fresh.resets,
             rateLimited: (writes?.rateLimited ?? false) || fresh.rateLimited,

@@ -499,7 +499,7 @@ describe("getConnectionAccess", () => {
     await expect(token).resolves.toBe("still-valid");
   });
 
-  it("gives up with ConnectionExpiredError when the token expired and nobody refreshed it", async () => {
+  it("does not mark renewal when the other refresher never finishes", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "Date"] });
     seedConnection(accountId, "trakt", { expiresAt: ago() });
     leaseTaken();
@@ -507,7 +507,10 @@ describe("getConnectionAccess", () => {
     const token = accessToken();
     token.catch(() => {});
     await vi.advanceTimersByTimeAsync(10_000);
-    await expect(token).rejects.toBeInstanceOf(ConnectionExpiredError);
+    await expect(token).rejects.toThrow(
+      "Could not refresh the trakt connection",
+    );
+    expect(connectionRow().needs_renewal_since).toBeNull();
   });
 
   it.each([

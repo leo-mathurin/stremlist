@@ -4,7 +4,7 @@ import { randomUUID } from "node:crypto";
 import { mapWithConcurrency } from "../../lib/concurrency";
 import { decryptSecret } from "../../lib/crypto";
 import { supabase } from "../../lib/supabase";
-import type { LibraryItem } from "../stremio";
+import { type LibraryItem, StremioSessionError } from "../stremio";
 import { recordItems } from "./detect";
 import { readLibraryItems } from "./pace";
 import type { ReadRow } from "./schedule";
@@ -48,6 +48,7 @@ export interface ReadStats {
   claimed: number;
   read: number;
   failed: number;
+  expiredSessions: number;
   detected: number;
   /** The most a due read waited, in ms. */
   maxLagMs: number;
@@ -114,6 +115,7 @@ async function readOne(claimed: ClaimedRead, stats: ReadStats) {
     return planAfterRead(row, item, detected, Date.now());
   } catch (error) {
     stats.failed += 1;
+    if (error instanceof StremioSessionError) stats.expiredSessions += 1;
     console.error(
       `Watch tracking read of ${claimed.item_id} failed:`,
       error instanceof Error ? error.message : error,
@@ -128,6 +130,7 @@ export async function processReads(deadline: number) {
     claimed: 0,
     read: 0,
     failed: 0,
+    expiredSessions: 0,
     detected: 0,
     maxLagMs: 0,
   };

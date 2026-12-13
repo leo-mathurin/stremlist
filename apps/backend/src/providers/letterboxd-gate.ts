@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { scheduleBackgroundTask } from "../lib/background";
+import { sendHeartbeat } from "../lib/heartbeat";
 import { supabase } from "../lib/supabase";
 import type { LetterboxdRequestDetails } from "./letterboxd-request-log";
 import { recordLetterboxdRequest } from "./letterboxd-request-log";
@@ -81,21 +82,9 @@ const unreadable = () =>
   );
 
 async function heartbeat(failure: string | null) {
-  const url = process.env.BETTERSTACK_HEARTBEAT_URL_LETTERBOXD;
+  const url = process.env.BETTERSTACK_HEARTBEAT_URL_LETTERBOXD?.trim();
   if (!url) return;
-  try {
-    await fetch(
-      failure ? `${url}/fail` : url,
-      failure
-        ? { method: "POST", body: failure, signal: AbortSignal.timeout(5000) }
-        : { signal: AbortSignal.timeout(5000) },
-    );
-  } catch (error) {
-    console.error(
-      "Reporting the Letterboxd gate to Better Stack failed:",
-      error instanceof Error ? error.message : error,
-    );
-  }
+  await sendHeartbeat(url, failure ? [failure] : [], "Letterboxd gate");
 }
 
 export async function letterboxdGateStatus() {

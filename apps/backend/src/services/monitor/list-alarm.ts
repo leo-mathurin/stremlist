@@ -14,6 +14,7 @@ const ALARM_MIN_SHARE = 0.5;
  * any more keeps its last failure forever.
  */
 export const ALARM_ACTIVE_MS = 24 * 60 * 60_000;
+const ALARM_FAILURE_MS = 60 * 60_000;
 
 const PAGE_SIZE = 1000;
 
@@ -51,41 +52,40 @@ function sourceKey(row: StatusRow, index: number) {
     : `${row.provider}:${row.source_ref}`;
 }
 
-function deduplicateSources(rows: readonly StatusRow[]) {
+function deduplicateSources(rows: readonly StatusRow[], now: number) {
   const sources = new Map<
     string,
     { latest: StatusRow; failingAccounts: Set<string> }
   >();
-  for (const [index, row] of rows.entries()) {
+  const chronological = rows
+    .map((row) => ({ row, at: Date.parse(row.last_attempt_at) }))
+    .sort(
+      (a, b) =>
+        a.at - b.at ||
+        Number(a.row.failure_reason === null) -
+          Number(b.row.failure_reason === null),
+    );
+  for (const [index, { row, at }] of chronological.entries()) {
     const key = sourceKey(row, index);
-    const entry = sources.get(key);
-    if (!entry) {
-      sources.set(key, {
-        latest: row,
-        failingAccounts: new Set(
-          row.failure_reason === "unavailable" ? [row.account_id] : [],
-        ),
-      });
-      continue;
-    }
-    if (row.last_attempt_at > entry.latest.last_attempt_at) entry.latest = row;
-    if (row.failure_reason === "unavailable")
-      entry.failingAccounts.add(row.account_id);
+    const failingAccounts =
+      sources.get(key)?.failingAccounts ?? new Set<string>();
+    if (row.failure_reason === null) failingAccounts.clear();
+    if (row.failure_reason === "unavailable" && at >= now - ALARM_FAILURE_MS)
+      failingAccounts.add(row.account_id);
+    sources.set(key, { latest: row, failingAccounts });
   }
   return sources;
 }
 
 /**
- * The list types to alarm on. Only "unavailable" is a failure of Stremlist
- * or of the Provider: the other reasons (private, not found, a lost
- * Connection…) are the user's, and never alarm. Both failing Source lists
- * and failing Accounts must reach the threshold, so one Account with
- * several failing Lists or one broken public Source list in several Lists
- * never alarms. A public Source list in several Lists counts once, with its
- * last refresh; one read through a Connection is the Account's own, so it
- * counts for each List.
+ * The list types to alarm on. Count only "unavailable" failures in the
+ * last hour against all Source lists and Accounts active in the last day.
+ * Both failing Source lists and failing Accounts must reach the threshold.
+ * This excludes a single Account with several failing Lists and a single
+ * broken public Source list in several Lists. A public Source list counts
+ * once, with its last refresh. Reads through a Connection count per List.
  */
-export function listAlarms(rows: readonly StatusRow[]) {
+export function listAlarms(rows: readonly StatusRow[], now = Date.now()) {
   const byType = new Map<
     string,
     {
@@ -118,11 +118,14 @@ export function listAlarms(rows: readonly StatusRow[]) {
     if (!isProviderId(row.provider)) continue;
     groupOf(row.provider, row.source_ref).totalAccounts.add(row.account_id);
   }
-  for (const { latest, failingAccounts } of deduplicateSources(rows).values()) {
+  for (const { latest, failingAccounts } of deduplicateSources(
+    rows,
+    now,
+  ).values()) {
     if (!isProviderId(latest.provider)) continue;
     const counts = groupOf(latest.provider, latest.source_ref);
     counts.total += 1;
-    if (latest.failure_reason === "unavailable") {
+    if (latest.failure_reason === "unavailable" && failingAccounts.size > 0) {
       counts.failing += 1;
       for (const accountId of failingAccounts) {
         counts.failingAccounts.add(accountId);
@@ -150,7 +153,8 @@ async function recentStatusRows(
   now: number,
   filter: { failureReason?: string; providers?: ProviderId[] } = {},
 ) {
-  const since = new Date(now - ALARM_ACTIVE_MS).toISOString();
+  const windowMs = filter.failureReason ? ALARM_FAILURE_MS : ALARM_ACTIVE_MS;
+  const since = new Date(now - windowMs).toISOString();
   const rows: StatusRow[] = [];
   for (let from = 0; ; from += PAGE_SIZE) {
     let query = supabase
@@ -178,13 +182,14 @@ async function recentStatusRows(
   }
 }
 
-function candidateProviders(failingRows: readonly StatusRow[]) {
+function candidateProviders(failingRows: readonly StatusRow[], now: number) {
   const byType = new Map<
     string,
     { provider: ProviderId; failing: number; accounts: Set<string> }
   >();
   for (const { latest, failingAccounts } of deduplicateSources(
     failingRows,
+    now,
   ).values()) {
     if (!isProviderId(latest.provider)) continue;
     const type = listTypeOf(latest.provider, latest.source_ref);
@@ -216,13 +221,13 @@ export async function readListAlarms(now = Date.now()) {
     const failing = await recentStatusRows(now, {
       failureReason: "unavailable",
     });
-    const providers = candidateProviders(failing);
+    const providers = candidateProviders(failing, now);
     if (providers.length === 0) {
       const read: ListAlarmRead = { alarms: [] };
       return read;
     }
     const read: ListAlarmRead = {
-      alarms: listAlarms(await recentStatusRows(now, { providers })),
+      alarms: listAlarms(await recentStatusRows(now, { providers }), now),
     };
     return read;
   } catch (error) {

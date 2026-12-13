@@ -1,6 +1,8 @@
 import type { ProviderId } from "@stremlist/shared/providers";
 import { PROVIDER_IDS } from "@stremlist/shared/providers";
 import { isConnectionReset } from "../../lib/connection-reset";
+import { heartbeatUrl, sendHeartbeat } from "../../lib/heartbeat";
+import { OUTAGE_STALE_MS } from "../../providers/outages";
 import { supabase } from "../../lib/supabase";
 import { z } from "zod";
 import type { CanaryResult } from "./canaries";
@@ -19,7 +21,7 @@ function env(name: string) {
   return value === "" ? undefined : value;
 }
 
-function heartbeatUrl(provider: ProviderId) {
+function providerHeartbeatUrl(provider: ProviderId) {
   return (
     env(`BETTERSTACK_HEARTBEAT_URL_${provider.toUpperCase()}`) ??
     (provider === "imdb" ? env("BETTERSTACK_HEARTBEAT_URL") : undefined)
@@ -29,7 +31,7 @@ function heartbeatUrl(provider: ProviderId) {
 /** What the probe of a Provider found in this /monitor call. */
 export type ProbeOutcome =
   | { provider: ProviderId; ok: true }
-  | { provider: ProviderId; ok: false; error: string };
+  | { provider: ProviderId; ok: false; error: string; outage?: boolean };
 
 /** What a run found for one Provider. */
 interface ProviderReport {
@@ -46,6 +48,7 @@ function reportsOf(
   probes: readonly ProbeOutcome[],
   canaries: readonly CanaryResult[],
   alarms: readonly ListAlarm[],
+  confirmedProbes: ReadonlySet<ProviderId>,
 ) {
   const reset = (result: ProbeOutcome | CanaryResult) =>
     ("ok" in result ? !result.ok : result.status === "failed") &&
@@ -62,7 +65,9 @@ function reportsOf(
       (result) => result.provider === provider && !reset(result),
     );
     const failures = [
-      ...(probe && !probe.ok ? [`${provider} probe: ${probe.error}`] : []),
+      ...(probe && !probe.ok && confirmedProbes.has(provider)
+        ? [`${provider} probe: ${probe.error}`]
+        : []),
       ...mine.flatMap((result) =>
         result.status === "failed" && !result.pending
           ? [`${result.type} (${result.ref}): ${result.error}`]
@@ -84,7 +89,8 @@ function reportsOf(
       provider,
       checked,
       failures,
-      lostToResets: resets && !checked,
+      lostToResets:
+        (resets && !checked) || (!probe && confirmedProbes.has(provider)),
     } satisfies ProviderReport;
   });
 }
@@ -92,6 +98,7 @@ function reportsOf(
 /** One heartbeat request: success when `failures` is empty. */
 export interface HeartbeatPing {
   url: string;
+  providers: ProviderId[];
   failures: string[];
 }
 
@@ -104,37 +111,36 @@ export interface HeartbeatPing {
  */
 export function heartbeatPings(
   reports: readonly ProviderReport[],
-  urlOf: (provider: ProviderId) => string | undefined = heartbeatUrl,
+  urlOf: (provider: ProviderId) => string | undefined = providerHeartbeatUrl,
 ) {
   const pings = new Map<
     string,
     HeartbeatPing & { checked: boolean; lost: boolean }
   >();
   for (const { provider, checked, failures, lostToResets } of reports) {
-    const url = urlOf(provider);
-    if (!url) continue;
+    const raw = urlOf(provider);
+    if (!raw) continue;
+    if (!URL.canParse(raw)) {
+      console.error(`Invalid Better Stack heartbeat URL for ${provider}`);
+      continue;
+    }
+    const url = heartbeatUrl(raw);
     const ping = pings.get(url) ?? {
       url,
+      providers: [],
       failures: [],
       checked: false,
       lost: false,
     };
     ping.checked ||= checked;
     ping.lost ||= lostToResets ?? false;
+    ping.providers.push(provider);
     ping.failures.push(...failures);
     pings.set(url, ping);
   }
   return [...pings.values()]
     .filter((ping) => ping.failures.length > 0 || (ping.checked && !ping.lost))
-    .map(({ url, failures }) => ({ url, failures }));
-}
-
-async function sendHeartbeat({ url, failures }: HeartbeatPing) {
-  try {
-    await (failures.length === 0
-      ? fetch(url)
-      : fetch(`${url}/fail`, { method: "POST", body: failures.join("\n") }));
-  } catch {}
+    .map(({ url, failures, providers }) => ({ url, failures, providers }));
 }
 
 async function claimRun(name: string, intervalSeconds: number) {
@@ -160,6 +166,8 @@ export function claimListChecks() {
 
 const previousCanariesSchema = z.object({
   canaries: z.array(canaryResultSchema),
+  failedProbes: z.array(z.enum(PROVIDER_IDS)).optional(),
+  confirmedProbes: z.array(z.enum(PROVIDER_IDS)).optional(),
 });
 
 async function canaryPlan() {
@@ -167,8 +175,11 @@ async function canaryPlan() {
     claimRun(`${RUN_NAME}:mdblist`, MDBLIST_CANARY_INTERVAL_SECONDS),
     lastListChecks(),
   ]);
+  const recent =
+    last?.finishedAt &&
+    Date.now() - Date.parse(last.finishedAt) <= OUTAGE_STALE_MS;
   const parsed = previousCanariesSchema.safeParse(last?.summary);
-  const before = parsed.success ? parsed.data.canaries : [];
+  const before = recent ? (parsed.data?.canaries ?? []) : [];
   const reused = due
     ? []
     : before.filter((result) => result.provider === "mdblist");
@@ -179,6 +190,8 @@ async function canaryPlan() {
         : PROVIDER_IDS.filter((provider) => provider !== "mdblist"),
     reused,
     before,
+    previousFailures: recent ? (parsed.data?.failedProbes ?? []) : [],
+    confirmedProbes: new Set(parsed.data?.confirmedProbes),
   };
 }
 
@@ -204,6 +217,13 @@ function settle(
 // WARNING: Keep this a type alias. An interface does not fit the Json column.
 type ListCheckSummary = {
   canaries: CanaryResult[];
+  failedProbes: ProviderId[];
+  confirmedProbes: ProviderId[];
+  heartbeats: {
+    providers: ProviderId[];
+    failed: boolean;
+    httpStatus: number | null;
+  }[];
   alarms: ListAlarm[];
   alarmError?: string;
   failures: Partial<Record<ProviderId, string[]>>;
@@ -227,10 +247,32 @@ export async function runListChecks(
   ]);
   const canaries = [...settle(read, plan.before), ...plan.reused];
   const alarms = "alarms" in alarmRead ? alarmRead.alarms : [];
-  const reports = reportsOf(probes, canaries, alarms);
-  await Promise.all(heartbeatPings(reports).map(sendHeartbeat));
+  const { confirmedProbes, previousFailures } = plan;
+  const failedProbes: ProviderId[] = [];
+  for (const probe of probes) {
+    if (probe.ok) confirmedProbes.delete(probe.provider);
+    else if (!isConnectionReset(probe.error)) {
+      failedProbes.push(probe.provider);
+      if (!probe.outage || previousFailures.includes(probe.provider))
+        confirmedProbes.add(probe.provider);
+    }
+  }
+  const reports = reportsOf(probes, canaries, alarms, confirmedProbes);
+  const pings = heartbeatPings(reports).filter(
+    (ping) => ping.failures.length > 0 || !("error" in alarmRead),
+  );
+  const heartbeats = await Promise.all(
+    pings.map(async ({ url, providers, failures }) => ({
+      providers,
+      failed: failures.length > 0,
+      httpStatus: await sendHeartbeat(url, failures, providers.join(", ")),
+    })),
+  );
   const summary: ListCheckSummary = {
     canaries,
+    heartbeats,
+    failedProbes,
+    confirmedProbes: [...confirmedProbes],
     alarms,
     ...("error" in alarmRead ? { alarmError: alarmRead.error } : {}),
     failures: Object.fromEntries(

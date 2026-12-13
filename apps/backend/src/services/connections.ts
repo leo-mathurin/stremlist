@@ -28,6 +28,7 @@ interface StoredConnection {
   username: string | null;
   accessToken: string;
   sealedToken: string;
+  needsRenewal: boolean;
   refreshToken: string | null;
   expiresAt: Date | null;
   redirectUri: string;
@@ -43,6 +44,7 @@ function decode(row: Tables<"connections">) {
       username: row.provider_username,
       accessToken: decryptSecret(row.access_token),
       sealedToken: row.access_token,
+      needsRenewal: row.needs_renewal_since != null,
       refreshToken: row.refresh_token ? decryptSecret(row.refresh_token) : null,
       expiresAt: row.expires_at ? new Date(row.expires_at) : null,
       redirectUri: row.redirect_uri,
@@ -289,23 +291,22 @@ async function refreshUnderLease(connection: StoredConnection) {
           latest.redirectUri,
         );
       } catch (refreshError) {
-        console.error(
-          `Refreshing the ${provider} connection of ${accountId} failed:`,
-          refreshError instanceof Error ? refreshError.message : refreshError,
-        );
-        await setNeedsRenewal(latest, true);
-        throw new ConnectionExpiredError(provider);
+        if (refreshError instanceof ConnectionExpiredError)
+          await setNeedsRenewal(latest, true);
+        throw refreshError;
       }
       const sealedToken = await updateTokens(latest, leaseToken, tokens);
       if (!sealedToken) {
         const current = await readConnection(accountId, provider);
         if (current && isUsable(current)) return current;
-        throw new ConnectionExpiredError(provider);
+        if (current?.needsRenewal) throw new ConnectionExpiredError(provider);
+        throw new Error(`Could not refresh the ${provider} connection`);
       }
       return {
         ...latest,
         accessToken: tokens.accessToken,
         sealedToken,
+        needsRenewal: false,
         refreshToken: tokens.refreshToken ?? latest.refreshToken,
         expiresAt: tokens.expiresAt,
       };
@@ -322,10 +323,11 @@ async function refreshUnderLease(connection: StoredConnection) {
     await sleep(LEASE_WAIT_MS);
     const latest = await readConnection(accountId, provider);
     if (latest && isFresh(latest)) return latest;
+    if (latest?.needsRenewal && !isUsable(latest))
+      throw new ConnectionExpiredError(provider);
   }
   if (isUsable(connection)) return connection;
-  await setNeedsRenewal(connection, true);
-  throw new ConnectionExpiredError(provider);
+  throw new Error(`Could not refresh the ${provider} connection`);
 }
 
 /**

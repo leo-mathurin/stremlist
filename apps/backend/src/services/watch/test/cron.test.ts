@@ -21,6 +21,7 @@ import {
   rpcHandlers,
 } from "../../../test/helpers/mock-supabase";
 import { r2Objects, resetR2 } from "../../../test/helpers/r2.test-utils";
+import { connectionRpcs } from "../../../test/helpers/supabase/connection-rpcs";
 import { rpcError } from "../../../test/helpers/supabase/rpc";
 import { runWatchCron } from "../cron";
 import { linkOf } from "../state";
@@ -186,6 +187,129 @@ describe("the Watch tracking cron", () => {
     ]);
     expect(heartbeats).toEqual([{ url: heartbeat, method: "GET", body: "" }]);
   });
+
+  it.each([400, 503])(
+    "distinguishes rejected credentials from a token service outage (HTTP %i)",
+    async (status) => {
+      vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
+      const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
+      vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
+      rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
+      seedConnection("sl_watcher", "mdblist", {
+        expiresAt: new Date(0),
+        refreshToken: "refresh",
+      });
+      const allClaimed = Promise.withResolvers<void>();
+      rpcHandlers.set("claim_connection_refresh", (args) => {
+        const claim = connectionRpcs.claim_connection_refresh(args);
+        if (rpcCallsOf("claim_connection_refresh").length === 6)
+          allClaimed.resolve();
+        return claim;
+      });
+      server.use(
+        http.post("https://api.mdblist.com/oauth/token/", async () => {
+          await allClaimed.promise;
+          return status === 400
+            ? HttpResponse.json({ error: "invalid_grant" }, { status })
+            : new HttpResponse(null, { status });
+        }),
+        http.get(
+          "https://v3-cinemeta.strem.io/meta/series/:file",
+          () => new HttpResponse(null, { status: 404 }),
+        ),
+      );
+      claimEpisodes("mdblist", 0, true);
+
+      const report = await runWatchCron();
+
+      expect(rpcCallsOf("claim_connection_refresh")).toHaveLength(6);
+      expect(rpcCallsOf("release_connection_refresh")).toHaveLength(1);
+
+      expect(report.writes).toMatchObject({
+        failed: 6,
+        needsRenewal: status === 400 ? 6 : 0,
+      });
+      expect(rpcCallsOf("finish_watch_writes")).toMatchObject([
+        {
+          p_rows: Array.from({ length: 6 }, () => ({
+            done: false,
+            error: status === 400 ? "needs_renewal" : "provider_error",
+          })),
+        },
+      ]);
+      expect(heartbeats).toEqual([
+        status === 400
+          ? { url: heartbeat, method: "GET", body: "" }
+          : {
+              url: `${heartbeat}/fail`,
+              method: "POST",
+              body: "6 Destination writes failed, 0 sent",
+            },
+      ]);
+    },
+  );
+
+  it.each([true, false])(
+    "distinguishes expired Stremio sessions from upstream errors (expired %s)",
+    async (expired) => {
+      const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
+      vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
+      rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
+      const auth = encryptSecret("session");
+      const now = new Date().toISOString();
+      let claimed = false;
+      rpcHandlers.set("claim_watch_reads", () => {
+        if (claimed) return { data: [], error: null };
+        claimed = true;
+        return {
+          data: Array.from({ length: 10 }, (_, i) => ({
+            account_id: "sl_watcher",
+            item_id: `tt100000${i}`,
+            item_type: "movie",
+            video_id: `tt100000${i}`,
+            due_at: now,
+            generation: 1,
+            phase: "flip",
+            cycle_started_at: now,
+            expected_flip_at: null,
+            expected_end_at: null,
+            start_state: null,
+            last_time_watched: null,
+            last_moved_at: null,
+            reads: 1,
+            failures: 0,
+            auth_key: auth,
+            baseline_at: now,
+            stremio_trakt: false,
+            destinations: [],
+          })),
+          error: null,
+        };
+      });
+      rpcHandlers.set("finish_watch_reads", () => ({ data: 10, error: null }));
+      server.use(
+        http.post("https://api.strem.io/api/datastoreGet", () =>
+          expired
+            ? HttpResponse.json({ error: { code: 1 } })
+            : new HttpResponse(null, { status: 503 }),
+        ),
+      );
+      const report = await runWatchCron();
+      expect(report.reads).toMatchObject({
+        failed: 10,
+        expiredSessions: expired ? 10 : 0,
+      });
+      expect(heartbeats).toEqual([
+        expired
+          ? { url: heartbeat, method: "GET", body: "" }
+          : {
+              url: `${heartbeat}/fail`,
+              method: "POST",
+              body: "10 of 10 Stremio reads failed",
+            },
+      ]);
+    },
+  );
 
   it("sends no ping for a step that only lost its connection to a reset", async () => {
     const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
@@ -518,7 +642,7 @@ describe("the Watch tracking cron preflight", () => {
 const RESET =
   "TypeError: ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
 
-function claimEpisodes(provider: string, attempts: number) {
+function claimEpisodes(provider: string, attempts: number, separate = false) {
   let claimed = false;
   rpcHandlers.set("claim_watch_writes", (args) => {
     const simkl = provider === "simkl";
@@ -534,7 +658,7 @@ function claimEpisodes(provider: string, attempts: number) {
       item_type: "series",
       season: 1,
       episode: index + 1,
-      watched_at: "2026-11-25T02:37:00.000Z",
+      watched_at: `2026-11-25T02:37:0${separate ? index : 0}.000Z`,
       attempts,
       first_failed_at: attempts > 0 ? new Date().toISOString() : null,
       uncertain: false,
