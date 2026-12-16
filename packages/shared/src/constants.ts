@@ -24,6 +24,7 @@ export const DEFAULT_SORT_OPTION = "added_at-asc";
 
 export const DISPLAY_MODE_OPTIONS = [
   { value: "split", label: "Movies & TV shows" },
+  { value: "mixed", label: "Movies & TV shows together" },
   { value: "movie", label: "Movies only" },
   { value: "series", label: "TV shows only" },
 ] as const;
@@ -32,7 +33,7 @@ export const DEFAULT_DISPLAY_MODE = "split";
 
 export type DisplayMode = (typeof DISPLAY_MODE_OPTIONS)[number]["value"];
 
-/** The two kinds of Title, and of Catalog. */
+export type CatalogType = Exclude<DisplayMode, "split">;
 export type TitleType = "movie" | "series";
 
 export type SortField =

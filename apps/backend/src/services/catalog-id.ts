@@ -1,6 +1,6 @@
 import { CATALOG_PRESETS } from "@stremlist/shared/catalog-settings";
 import type { CatalogPreset } from "@stremlist/shared/catalog-settings";
-import type { TitleType } from "@stremlist/shared/constants";
+import type { CatalogType } from "@stremlist/shared/constants";
 const CATALOG_ID_PREFIX = "wl";
 const CATALOG_ID_SEPARATOR = "-";
 const PREFIX_OFFSET = CATALOG_ID_PREFIX.length + CATALOG_ID_SEPARATOR.length;
@@ -9,7 +9,7 @@ const LIST_ID_PATTERN =
 
 export function buildCatalogId(
   listId: string,
-  type: TitleType,
+  type: CatalogType,
   preset?: CatalogPreset,
 ) {
   return `${CATALOG_ID_PREFIX}${CATALOG_ID_SEPARATOR}${listId}${CATALOG_ID_SEPARATOR}${type}${preset ? `--${preset}` : ""}`;
@@ -17,13 +17,13 @@ export function buildCatalogId(
 
 interface ListCatalogId {
   listId: string;
-  type: TitleType;
+  type: CatalogType;
   preset?: CatalogPreset;
 }
 
 type ParsedCatalogId =
   | ({ kind: "list" } & ListCatalogId)
-  | { kind: "new-titles"; type: TitleType; preset?: CatalogPreset };
+  | { kind: "new-titles"; type: CatalogType; preset?: CatalogPreset };
 
 function parseListCatalogId(catalogId: string) {
   const separator = catalogId.indexOf("--");
@@ -45,7 +45,7 @@ function parseBaseListCatalogId(catalogId: string) {
     return null;
   }
 
-  for (const type of ["movie", "series"] as const) {
+  for (const type of ["movie", "series", "mixed"] as const) {
     if (catalogId.endsWith(`${CATALOG_ID_SEPARATOR}${type}`)) {
       const listId = catalogId.slice(
         PREFIX_OFFSET,
@@ -60,7 +60,7 @@ function parseBaseListCatalogId(catalogId: string) {
 const NEW_TITLES_PREFIX = "new-titles-";
 
 export function buildNewTitlesCatalogId(
-  type: TitleType,
+  type: CatalogType,
   preset?: CatalogPreset,
 ) {
   return `${NEW_TITLES_PREFIX}${type}${preset ? `--${preset}` : ""}`;
@@ -71,7 +71,11 @@ export function parseCatalogId(catalogId: string) {
     const [type, suffix, ...rest] = catalogId
       .slice(NEW_TITLES_PREFIX.length)
       .split("--");
-    if ((type !== "movie" && type !== "series") || rest.length > 0) return null;
+    if (
+      (type !== "movie" && type !== "series" && type !== "mixed") ||
+      rest.length > 0
+    )
+      return null;
     const preset = CATALOG_PRESETS.find((option) => option.id === suffix)?.id;
     if (suffix !== undefined && !preset) return null;
     return { kind: "new-titles", type, preset } satisfies ParsedCatalogId;

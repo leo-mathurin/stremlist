@@ -1,5 +1,5 @@
 import type { CatalogSettings } from "./catalog-settings";
-import type { DisplayMode, TitleType } from "./constants";
+import type { CatalogType, DisplayMode, TitleType } from "./constants";
 import type { ListSource } from "./list-merge";
 import type { NewTitlesSort } from "./manifest-catalogs";
 import type { MetadataLanguage } from "./metadata-language";
@@ -184,7 +184,7 @@ export type StremioCatalogMeta = Omit<StremioMeta, "description"> & {
 export interface StremioCatalog {
   id: string;
   name: string;
-  type: TitleType;
+  type: CatalogType;
   extra?: {
     name: "skip" | "genre" | "search";
     isRequired?: boolean;

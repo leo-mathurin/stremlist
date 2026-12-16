@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-11-10T14:16:45.983Z",
+  "createdAt": "2026-12-16T14:05:47.330Z",
   "payload": {
     "actions": [
       {
@@ -20,20 +20,14 @@
         }
       },
       {
-        "name": "tap",
-        "summary": "tap combobox \"Show\"",
+        "name": "check",
+        "summary": "check radio \"Movies only\" in \"Show in Stremio\"",
         "target": {
-          "role": "combobox",
-          "name": "Show"
-        }
-      },
-      {
-        "name": "tap",
-        "summary": "tap option \"Movies only\"",
-        "target": {
-          "role": "option",
-          "name": "Movies only"
-        }
+          "role": "radio",
+          "name": "Movies only",
+          "within": "Show in Stremio"
+        },
+        "checked": true
       },
       {
         "name": "tap",
@@ -56,7 +50,7 @@
       "callIndex": 0,
       "agent": "default"
     },
-    "summary": "Opened Test catalog preview, followed its instruction to set Show to Movies only, and saved. The empty TV shows catalog is removed from the preview; the app confirms the changes were saved and says to reinstall Stremlist in Stremio to see them.",
+    "summary": "Opened the Test catalog preview, which showed 0 TV shows and instructed setting Show to Movies only. Changed the catalog to Movies only and saved; the save confirmation appeared.",
     "startPath": "/configure?account=sl_E2eFixtureAccount00001",
     "endPath": "/configure?account=sl_E2eFixtureAccount00001",
     "endAnchors": [
@@ -96,9 +90,6 @@
         "name": "Settings for Test catalog"
       },
       {
-        "text": "No new titles detected yet."
-      },
-      {
         "role": "heading",
         "name": "Install or reinstall in Stremio"
       },
@@ -106,6 +97,6 @@
         "text": "Use these links anytime to open or reinstall your Addon URL in Stremio."
       }
     ],
-    "endWaitMs": 15421
+    "endWaitMs": 12600
   }
 }

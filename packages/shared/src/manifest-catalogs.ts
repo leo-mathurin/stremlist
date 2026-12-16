@@ -1,7 +1,7 @@
 import { CATALOG_PRESETS } from "./catalog-settings";
 import type { CatalogPreset, CatalogSettings } from "./catalog-settings";
 import { SORT_OPTIONS } from "./constants";
-import type { DisplayMode, TitleType } from "./constants";
+import type { DisplayMode, CatalogType } from "./constants";
 import type { MergeableList } from "./list-merge";
 import { isMergedList } from "./list-merge";
 import { describeSourceRef, sourceTitle } from "./providers";
@@ -24,7 +24,7 @@ export type NewTitlesSort = (typeof NEW_TITLES_SORT_OPTIONS)[number]["value"];
 
 /** One Catalog that a List adds to Stremio. */
 export interface ListCatalog {
-  type: TitleType;
+  type: CatalogType;
   /** The extra Catalog of a preset, or null for the List's main Catalog. */
   preset: CatalogPreset | null;
 }
@@ -37,8 +37,10 @@ export function listCatalogs(list: {
   displayMode?: DisplayMode;
   catalogSettings?: CatalogSettings;
 }) {
-  const types: TitleType[] =
-    list.displayMode === "movie" || list.displayMode === "series"
+  const types: CatalogType[] =
+    list.displayMode === "movie" ||
+    list.displayMode === "series" ||
+    list.displayMode === "mixed"
       ? [list.displayMode]
       : ["movie", "series"];
   const presets = CATALOG_PRESETS.filter((preset) =>
@@ -128,7 +130,7 @@ function manifestCatalogEntries(lists: ManifestList[], namePrefix: boolean) {
 
 interface NewTitlesCatalogEntry {
   newTitles: true;
-  type: TitleType;
+  type: CatalogType;
   name: string;
   preset?: CatalogPreset;
   discoverOnly?: true;

@@ -223,7 +223,7 @@ function catalogMetas(
   const generation = `preview:${listSources(request).map(sourceKey).join(",")}`;
   return filterCatalog(
     sortCatalog(metas, selection.sort, generation).filter(
-      (meta) => meta.type === type,
+      (meta) => type === "mixed" || meta.type === type,
     ),
     selection.filters,
   );

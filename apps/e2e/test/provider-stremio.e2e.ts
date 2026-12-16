@@ -4,7 +4,13 @@ import type { ProviderId } from "@stremlist/shared/providers";
 import { FRONTEND_URL } from "../env.js";
 import type { Api } from "../helpers/api.js";
 import { hasAccountId, listInput, ok } from "../helpers/api.js";
-import { configureUrl, saveButton, SAVE_NEW } from "../helpers/configure.js";
+import {
+  configureUrl,
+  saveButton,
+  SAVE_NEW,
+  saveConfigure,
+  SAVED_REINSTALL,
+} from "../helpers/configure.js";
 import {
   clearResolverCache,
   resetDb,
@@ -242,6 +248,74 @@ test(
           )
           .toEqual([title.name]);
       }
+    }
+  },
+);
+
+async function seedMixedSource(displayMode: "split" | "mixed") {
+  const accountId = await seedAccount();
+  ok(
+    await backend.api.postConfig(accountId, [
+      listInput("trakt", "users/fixture-user/watchlist", {
+        catalogTitle: "Weekend",
+        displayMode,
+        sortOption: "title-asc",
+      }),
+    ]),
+  );
+  const { lists } = ok(await backend.api.getConfig(accountId));
+  return { accountId, catalogId: `wl-${lists[0].id}-mixed` };
+}
+
+test(
+  "Configure combines movies and shows and saves one sorted catalog",
+  { tags: ["local"] },
+  async ({ page }) => {
+    const { accountId, catalogId } = await seedMixedSource("split");
+    await routePageTo(page, backend.url);
+    await page.goto(configureUrl(accountId));
+    const settings = page.getByRole("button", { name: "Settings for Weekend" });
+    await settings.click();
+    await page.getByRole("button", { name: "Preview Weekend" }).click();
+    await expect(
+      page.getByRole("region", { name: /^(Movies|TV shows) 1 title$/ }),
+    ).toHaveCount(2);
+    const together = page.getByRole("radio", { name: "Together" });
+    await together.check();
+    await expect(
+      page.getByRole("region", { name: "1 movie · 1 TV show" }),
+    ).toBeVisible();
+    await saveConfigure(page, { message: SAVED_REINSTALL });
+    await page.reload();
+    await settings.click();
+    await expect(together).toBeChecked();
+    const { catalogs } = await backend.api.getManifest(accountId);
+    expect(catalogs).toMatchObject([{ id: catalogId, type: "mixed" }]);
+    const { metas } = await backend.api.getCatalog(
+      accountId,
+      "mixed",
+      catalogId,
+    );
+    expect(metas).toMatchObject([SERIES, MOVIE]);
+  },
+);
+
+test(
+  "Stremio Web opens a mixed catalog with native movie and series links",
+  { tags: ["live-regression"] },
+  async ({ page }) => {
+    const { accountId, catalogId } = await seedMixedSource("mixed");
+    const url = `${backend.url}/${accountId}/manifest.json`;
+    await installAddon(page, url);
+    await page.goto(discoverUrl(url, "mixed", catalogId));
+    for (const title of [SERIES, MOVIE]) {
+      await expect(
+        page
+          .locator(
+            `a[data-index][href="#/detail/${title.type}/${title.id}"]:visible`,
+          )
+          .first(),
+      ).toBeVisible();
     }
   },
 );

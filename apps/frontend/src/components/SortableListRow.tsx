@@ -1,8 +1,5 @@
 import { use, useId, useState } from "react";
-import {
-  SORT_OPTIONS,
-  DISPLAY_MODE_OPTIONS,
-} from "@stremlist/shared/constants";
+import { SORT_OPTIONS } from "@stremlist/shared/constants";
 import {
   CHART_BY_ID,
   CHART_REGISTRY,
@@ -31,6 +28,7 @@ import CatalogFilterSettings, {
 import MergedSources from "./MergedSources";
 import type { MergeControls } from "./MergedSources";
 import CatalogPreview from "./CatalogPreview";
+import { DisplayModeField } from "./DisplayModeField";
 import { CatalogOrderControls, RowActions } from "./ListRowParts";
 import { traktCutsList } from "../lib/connections";
 import { ListSyncLine, ListSyncNotice, TraktCutNotice } from "./ListSyncStatus";
@@ -109,7 +107,6 @@ export default function SortableListRow({
   const previewId = useId();
   const titleId = useId();
   const sortId = useId();
-  const showId = useId();
   const chartId = useId();
 
   const connections = use(ConnectionsContext);
@@ -276,9 +273,9 @@ export default function SortableListRow({
       <Collapsible open={open} onOpenChange={setOpen}>
         <CollapsibleContent id={panelId}>
           <div className="border-t border-black/5 px-4 pt-4 pb-4 sm:px-5">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="flex flex-wrap gap-3">
               {isChart && (
-                <div className="sm:col-span-2">
+                <div className="w-full">
                   <Label
                     htmlFor={chartId}
                     variant="caption"
@@ -317,7 +314,7 @@ export default function SortableListRow({
                 </div>
               )}
 
-              <div className={cn(isChart && "sm:col-span-2")}>
+              <div className="min-w-0 flex-[2_1_11rem]">
                 <Label
                   htmlFor={titleId}
                   variant="caption"
@@ -337,40 +334,13 @@ export default function SortableListRow({
               </div>
 
               {!isChart && (
-                <div>
-                  <Label
-                    htmlFor={showId}
-                    variant="caption"
-                    className="mb-1 block"
-                  >
-                    Show
-                  </Label>
-                  <Select
-                    value={list.displayMode}
-                    onValueChange={(value) => {
-                      const mode = DISPLAY_MODE_OPTIONS.find(
-                        (option) => option.value === value,
-                      )?.value;
-                      if (mode)
-                        onFieldChange(list.localId, "displayMode", mode);
-                    }}
-                  >
-                    <SelectTrigger id={showId} className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {DISPLAY_MODE_OPTIONS.map((opt) => (
-                        <SelectItem
-                          key={opt.value}
-                          value={opt.value}
-                          disabled={!displayModes.includes(opt.value)}
-                        >
-                          {opt.label}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                <DisplayModeField
+                  value={list.displayMode}
+                  allowed={displayModes}
+                  choose={(mode) =>
+                    onFieldChange(list.localId, "displayMode", mode)
+                  }
+                />
               )}
             </div>
 

@@ -186,9 +186,10 @@ export function singleTypeReason(
  */
 export function allowedDisplayModes(list: MergeableList) {
   const { movie, series } = singleTypeSources(list);
-  return (["split", "movie", "series"] as const).filter(
+  return (["split", "mixed", "movie", "series"] as const).filter(
     (mode) =>
       mode === "split" ||
+      mode === "mixed" ||
       (mode === "movie" ? series.length === 0 : movie.length === 0),
   );
 }

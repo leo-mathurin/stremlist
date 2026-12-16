@@ -43,7 +43,7 @@ export const catalogSettingsSchema = z.preprocess(
 export const newTitlesSettingsSchema = z.object({
   catalogTitle: z.string().trim().max(60),
   sortOption: z.enum(NEW_TITLES_SORT_OPTIONS.map(({ value }) => value)),
-  displayMode: z.enum(["split", "movie", "series"]),
+  displayMode: z.enum(["split", "mixed", "movie", "series"]),
   position: z.number().int().min(0),
   catalogSettings: catalogSettingsSchema.optional(),
 });

@@ -105,8 +105,7 @@ test("the preview follows the sort and Show of the List", async ({
   await expect(screen.getByText(NEEDS_REINSTALL)).not.toBeVisible();
 
   await screen.getByRole("button", "Settings for Test catalog").tap();
-  await screen.getByRole("combobox", "Show", { exact: true }).tap();
-  await screen.getByRole("option", "Movies only").tap();
+  await screen.getByRole("radio", "Movies only").tap();
   await expect.poll(() => requests.at(-1)?.displayMode).toBe("movie");
   await expect(
     screen.getByText(

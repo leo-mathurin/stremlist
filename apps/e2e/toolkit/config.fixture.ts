@@ -454,8 +454,8 @@ export function previewOf(
     catalogs: types.map((type) => ({
       type,
       preset: null,
-      total: type === "movie" ? titles.length : 0,
-      titles: type === "movie" ? titles : [],
+      total: type === "series" ? 0 : titles.length,
+      titles: type === "series" ? [] : titles,
     })),
     unresolved: { count: 0, notCheckedYet: 0, entries: [] },
     withoutDetails: 0,

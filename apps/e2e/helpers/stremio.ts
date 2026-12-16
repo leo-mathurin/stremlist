@@ -1,3 +1,4 @@
+import type { CatalogType } from "@stremlist/shared/constants";
 import { routeAddonRequests, type Page } from "../integration-browser.js";
 import { expect } from "../integration-expect.js";
 import { BACKEND_URL, STREMIO_WEB_URL } from "../env.js";
@@ -8,7 +9,7 @@ export function addonsDeepLink(manifestUrl: string) {
 
 export function discoverUrl(
   manifestUrl: string,
-  type: "movie" | "series",
+  type: CatalogType,
   catalogId: string,
 ) {
   return `${STREMIO_WEB_URL}/#/discover/${encodeURIComponent(manifestUrl)}/${type}/${encodeURIComponent(catalogId)}`;

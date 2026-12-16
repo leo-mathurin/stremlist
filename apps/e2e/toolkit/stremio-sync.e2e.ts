@@ -536,8 +536,7 @@ const CATALOG_EDITS: {
     name: "showing movies only",
     edit: async (screen) => {
       await screen.getByRole("button", "Settings for Test catalog").tap();
-      await screen.getByRole("combobox", "Show", { exact: true }).first().tap();
-      await screen.getByRole("option", "Movies only").tap();
+      await screen.getByRole("radio", "Movies only").tap();
     },
   },
 ];

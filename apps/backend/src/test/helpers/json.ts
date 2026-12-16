@@ -110,7 +110,7 @@ export const stremioManifest = z
         .object({
           id: z.string(),
           name: z.string(),
-          type: titleType,
+          type: z.enum(["movie", "series", "mixed"]),
           extra: z
             .array(
               z
