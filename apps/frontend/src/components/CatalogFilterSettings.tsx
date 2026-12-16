@@ -182,6 +182,7 @@ export default function CatalogFilterSettings({
                   size="xs"
                   onClick={() =>
                     onChange({
+                      hideWatched: value.hideWatched,
                       presets: value.presets,
                       discoverOnly: value.discoverOnly,
                     })

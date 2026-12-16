@@ -1,3 +1,4 @@
+import { watchVisibility } from "../services/watch/visibility";
 import type { TitleType } from "@stremlist/shared/constants";
 import { defaultNewTitlesSettings } from "@stremlist/shared/manifest-catalogs";
 import { queuedCatalogCopy } from "@stremlist/shared/provider-queue";
@@ -126,6 +127,7 @@ async function serveCatalog(c: Context) {
       return c.json({ metas: [] });
     }
     const { access } = context;
+    const viewer = access.via === "private" ? access.account.id : null;
 
     if (parsedCatalog.kind === "new-titles") {
       if (!access.account.newTitlesCatalog || extra.has("search")) {
@@ -151,8 +153,16 @@ async function serveCatalog(c: Context) {
         { type, preset: preset ?? null },
         access.account.id,
       );
+      const { hidden } = await watchVisibility(
+        viewer,
+        settings.catalogSettings?.hideWatched,
+        metas,
+      );
       const withPosters = await withAccountPosters(
-        metas.slice(skip, skip + CATALOG_PAGE_SIZE).map(toStremioMeta),
+        metas
+          .filter((t) => !hidden.has(t.id))
+          .slice(skip, skip + CATALOG_PAGE_SIZE)
+          .map(toStremioMeta),
         access.account,
       );
       return c.json({
@@ -195,13 +205,19 @@ async function serveCatalog(c: Context) {
         : listData.metas.filter((item) => item.type === requestedType),
       selection.filters,
     );
+    const { hidden } = await watchVisibility(
+      viewer,
+      list.catalogSettings?.hideWatched,
+      filteredMetas,
+    );
+    const unwatched = filteredMetas.filter((t) => !hidden.has(t.id));
     const localizedNames = search?.trim()
-      ? await localizedTitlesForAccount(filteredMetas, access.account)
+      ? await localizedTitlesForAccount(unwatched, access.account)
       : undefined;
     const matchingMetas =
       search === null
-        ? filteredMetas
-        : filterCatalog(filteredMetas, [], search, localizedNames);
+        ? unwatched
+        : filterCatalog(unwatched, [], search, localizedNames);
     const withPosters = await withAccountPosters(
       matchingMetas.slice(skip, skip + CATALOG_PAGE_SIZE).map(toStremioMeta),
       access.account,

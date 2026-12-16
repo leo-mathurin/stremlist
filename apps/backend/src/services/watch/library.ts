@@ -30,7 +30,7 @@ const cinemetaMetaSchema = z.object({
     .nullish(),
 });
 
-async function seriesVideos(imdbId: string, fresh = false) {
+export async function seriesVideos(imdbId: string, fresh = false) {
   const cached = fresh ? undefined : videoLists.get(imdbId);
   if (cached) return cached;
   const response = await providerFetch(

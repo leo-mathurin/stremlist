@@ -26,6 +26,8 @@ export interface PreviewTitle {
 export interface CatalogPreviewRow extends ListCatalog {
   /** Titles in this Catalog, after the List's filters. */
   total: number;
+  /** Visible titles of each type in a mixed catalog, including later pages. */
+  typeCounts?: Record<TitleType, number>;
   /** The first Titles, in the order that Stremio shows them. */
   titles: PreviewTitle[];
 }
@@ -49,6 +51,11 @@ export interface CatalogPreview {
    */
   typeCounts: { movie: number; series: number };
   catalogs: CatalogPreviewRow[];
+  watched?: {
+    count: number;
+    examples: PreviewTitle[];
+    status: "ok" | "unlinked" | "unavailable" | "partial";
+  };
   unresolved: {
     count: number;
     /** Unresolved entries that Stremlist did not check yet. */

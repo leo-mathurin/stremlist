@@ -1,3 +1,4 @@
+import { WatchStatusContext } from "@/components/WatchStatusContext";
 import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { ACCOUNT_KEY_PATTERN } from "@stremlist/shared/constants";
@@ -626,94 +627,121 @@ export default function Configure() {
                     }
                   }}
                 >
-                  <ConnectionsContext value={config.connections}>
-                    <div className="space-y-3">
-                      {shownRows.map((row, index) => {
-                        const onMoveUp =
-                          !policy.editLock && index > 0
-                            ? () => config.reorderRows(index, index - 1)
-                            : undefined;
-                        const onMoveDown =
-                          !policy.editLock && index < shownRows.length - 1
-                            ? () => config.reorderRows(index, index + 1)
-                            : undefined;
-                        if (row.kind === "new-titles") {
+                  <WatchStatusContext
+                    value={{
+                      linked: !!config.stremio.connection,
+                      busy:
+                        config.stremio.link.kind === "waiting" ||
+                        config.stremio.link.kind === "switching",
+                      action: policy.editLock
+                        ? undefined
+                        : legacy
+                          ? {
+                              kind: "upgrade",
+                              run: scrollToUpgrade,
+                            }
+                          : !accountId
+                            ? {
+                                kind: "save",
+                                run: () => void config.handleSave(),
+                                disabled: saveDisabled || config.saving,
+                              }
+                            : {
+                                kind: "connect",
+                                run: () => stremioStep(config.stremio.connect),
+                              },
+                    }}
+                  >
+                    <ConnectionsContext value={config.connections}>
+                      <div className="space-y-3">
+                        {shownRows.map((row, index) => {
+                          const onMoveUp =
+                            !policy.editLock && index > 0
+                              ? () => config.reorderRows(index, index - 1)
+                              : undefined;
+                          const onMoveDown =
+                            !policy.editLock && index < shownRows.length - 1
+                              ? () => config.reorderRows(index, index + 1)
+                              : undefined;
+                          if (row.kind === "new-titles") {
+                            return (
+                              <NewTitlesRow
+                                key={row.id}
+                                settings={config.newTitles.settings}
+                                index={index}
+                                justAdded={row.id === lastAdded?.localId}
+                                summary={config.newTitlesSummary}
+                                genres={allGenres}
+                                sources={lists
+                                  .flatMap(listSources)
+                                  .map(({ provider, sourceRef }) => ({
+                                    provider,
+                                    sourceRef,
+                                  }))
+                                  .sort((a, b) =>
+                                    sourceKey(a).localeCompare(sourceKey(b)),
+                                  )}
+                                previewRevision={config.newTitlesRevision}
+                                locked={!!policy.editLock}
+                                accountKey={accountId ?? accountKey}
+                                rpdbApiKey={config.rpdbApiKey}
+                                posterSource={config.posterSource}
+                                onFieldChange={config.setNewTitlesField}
+                                onRemove={config.removeNewTitles}
+                                onMoveUp={onMoveUp}
+                                onMoveDown={onMoveDown}
+                              />
+                            );
+                          }
+                          const { list } = row;
+                          const { sync, missing, connectProvider, saved } =
+                            rows[row.listIndex];
                           return (
-                            <NewTitlesRow
-                              key={row.id}
-                              settings={config.newTitles.settings}
+                            <SortableListRow
+                              key={list.localId}
+                              list={list}
                               index={index}
-                              justAdded={row.id === lastAdded?.localId}
-                              summary={config.newTitlesSummary}
-                              genres={allGenres}
-                              sources={lists
-                                .flatMap(listSources)
-                                .map(({ provider, sourceRef }) => ({
-                                  provider,
-                                  sourceRef,
-                                }))
-                                .sort((a, b) =>
-                                  sourceKey(a).localeCompare(sourceKey(b)),
-                                )}
-                              previewRevision={config.newTitlesRevision}
-                              locked={!!policy.editLock}
+                              justAdded={list.localId === lastAdded?.localId}
                               accountKey={accountId ?? accountKey}
                               rpdbApiKey={config.rpdbApiKey}
                               posterSource={config.posterSource}
-                              onFieldChange={config.setNewTitlesField}
-                              onRemove={config.removeNewTitles}
+                              onFieldChange={config.setListField}
+                              onRemove={config.removeList}
                               onMoveUp={onMoveUp}
                               onMoveDown={onMoveDown}
+                              missingProviders={missing}
+                              sync={sync}
+                              saved={saved}
+                              onConnect={
+                                config.providerStatus[connectProvider]
+                                  .connectable
+                                  ? () => connectFor(connectProvider)
+                                  : undefined
+                              }
+                              onConnectTrakt={
+                                config.providerStatus.trakt.connectable
+                                  ? () => connectFor("trakt")
+                                  : undefined
+                              }
+                              merge={
+                                policy.editLock
+                                  ? undefined
+                                  : {
+                                      others: lists.filter(
+                                        (other) => other !== list,
+                                      ),
+                                      canSplit: !full,
+                                      onMerge: config.mergeLists,
+                                      onRemoveSource: config.removeSource,
+                                      onSplitSource: config.splitSource,
+                                    }
+                              }
                             />
                           );
-                        }
-                        const { list } = row;
-                        const { sync, missing, connectProvider, saved } =
-                          rows[row.listIndex];
-                        return (
-                          <SortableListRow
-                            key={list.localId}
-                            list={list}
-                            index={index}
-                            justAdded={list.localId === lastAdded?.localId}
-                            accountKey={accountId ?? accountKey}
-                            rpdbApiKey={config.rpdbApiKey}
-                            posterSource={config.posterSource}
-                            onFieldChange={config.setListField}
-                            onRemove={config.removeList}
-                            onMoveUp={onMoveUp}
-                            onMoveDown={onMoveDown}
-                            missingProviders={missing}
-                            sync={sync}
-                            saved={saved}
-                            onConnect={
-                              config.providerStatus[connectProvider].connectable
-                                ? () => connectFor(connectProvider)
-                                : undefined
-                            }
-                            onConnectTrakt={
-                              config.providerStatus.trakt.connectable
-                                ? () => connectFor("trakt")
-                                : undefined
-                            }
-                            merge={
-                              policy.editLock
-                                ? undefined
-                                : {
-                                    others: lists.filter(
-                                      (other) => other !== list,
-                                    ),
-                                    canSplit: !full,
-                                    onMerge: config.mergeLists,
-                                    onRemoveSource: config.removeSource,
-                                    onSplitSource: config.splitSource,
-                                  }
-                            }
-                          />
-                        );
-                      })}
-                    </div>
-                  </ConnectionsContext>
+                        })}
+                      </div>
+                    </ConnectionsContext>
+                  </WatchStatusContext>
                 </DragDropProvider>
               )}
               <p className="px-1 text-xs text-black/45 tabular-nums">

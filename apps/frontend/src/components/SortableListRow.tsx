@@ -1,3 +1,4 @@
+import { WatchStatusField } from "./WatchStatusField";
 import { use, useId, useState } from "react";
 import { SORT_OPTIONS } from "@stremlist/shared/constants";
 import {
@@ -344,6 +345,13 @@ export default function SortableListRow({
               )}
             </div>
 
+            <WatchStatusField
+              settings={list.catalogSettings}
+              sources={sources}
+              onChange={(next) =>
+                onFieldChange(list.localId, "catalogSettings", next)
+              }
+            />
             <CatalogOrderControls
               title={title}
               onMoveUp={onMoveUp}

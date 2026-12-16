@@ -1,3 +1,4 @@
+import { WatchStatusField } from "./WatchStatusField";
 import { useId, useState } from "react";
 import { NEW_TITLES_SORT_OPTIONS } from "@stremlist/shared/manifest-catalogs";
 import type { PosterSource } from "@stremlist/shared/poster";
@@ -247,6 +248,10 @@ export default function NewTitlesRow({
               />
             </div>
 
+            <WatchStatusField
+              settings={settings.catalogSettings ?? {}}
+              onChange={(next) => onFieldChange("catalogSettings", next)}
+            />
             <CatalogOrderControls
               title={title}
               onMoveUp={onMoveUp}

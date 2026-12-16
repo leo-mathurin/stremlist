@@ -478,3 +478,77 @@ test(
     await expect(screen.getByRole("heading", /^TV shows/)).not.toBeVisible();
   },
 );
+
+test("a mixed list shows the visible counts and a single more tile as watched titles change", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await captureConfig(browser, {
+    ...configuration,
+    stremio: { email: "member@example.com" },
+    lists: [{ ...configuration.lists[0], displayMode: "mixed" }],
+  });
+  await browser.route(`${backend}/${accountId}/stremio/update`, (route) =>
+    route.fulfill({ json: { result: "unchanged" } }),
+  );
+  await routePreview(browser, (request) => {
+    const hide = request.catalogSettings?.hideWatched;
+    const preview = previewOf(request);
+    const titles = preview.catalogs[0].titles;
+    return {
+      ...preview,
+      titleCount: 26,
+      typeCounts: { movie: 12, series: 14 },
+      watched: hide
+        ? {
+            status: "ok",
+            count: 7,
+            examples: [
+              {
+                ...titles[0],
+                id: "tt0076759",
+                name: "A New Hope",
+                releaseInfo: "1977",
+              },
+            ],
+          }
+        : undefined,
+      catalogs: [
+        {
+          type: "mixed",
+          preset: null,
+          total: hide ? 19 : 26,
+          typeCounts: hide
+            ? { movie: 7, series: 12 }
+            : { movie: 12, series: 14 },
+          titles,
+        },
+      ],
+    };
+  });
+  await app.open(`/configure?account=${accountId}`);
+  await screen.getByRole("button", "Settings for Test catalog").tap();
+  await screen.getByRole("button", "Preview Test catalog").tap();
+  await expect(
+    screen.getByRole("heading", "12 movies · 14 TV shows"),
+  ).toBeVisible();
+  await screen.getByRole("radio", "Hide watched").tap();
+  await expect(
+    screen.getByRole("heading", "7 movies · 12 TV shows"),
+  ).toBeVisible();
+  await expect(screen.getByRole("button", /^View all/)).toHaveCount(0);
+  await expect(
+    screen.getByRole("button", "Show all 19 titles of this catalog"),
+  ).toBeVisible();
+  const hidden = screen.getByRole("button", "7 watched titles hidden");
+  await hidden.tap();
+  await expect(hidden).toBeExpanded();
+  await expect(screen.getByText("A New Hope")).toBeVisible();
+  await expect(screen.getByText("Movie · 1977")).toBeVisible();
+  await screen.getByRole("radio", "Show all").tap();
+  await expect(
+    screen.getByRole("heading", "12 movies · 14 TV shows"),
+  ).toBeVisible();
+  await expect(hidden).toHaveCount(0);
+});

@@ -1,6 +1,6 @@
 {
   "schemaVersion": "trace-1",
-  "createdAt": "2026-11-24T19:28:11.830Z",
+  "createdAt": "2026-12-16T15:46:34.163Z",
   "payload": {
     "actions": [
       {
@@ -46,10 +46,14 @@
       },
       {
         "name": "tap",
-        "summary": "tap button \"Save\"",
+        "summary": "tap button \"Save\" (1 of 2)",
         "target": {
           "role": "button",
-          "name": "Save"
+          "name": "Save",
+          "position": {
+            "index": 0,
+            "of": 2
+          }
         }
       }
     ],
@@ -65,7 +69,7 @@
       "callIndex": 0,
       "agent": "default"
     },
-    "summary": "Selected Drama as the only shown genre, enabled the Top rated extra catalog, and saved. The app confirmed “Saved! Choose how Stremio gets your changes.”",
+    "summary": "Saved the Test catalog settings. The screen confirms “Saved! Choose how Stremio gets your changes”; Drama and Top rated were already selected before saving.",
     "startPath": "/configure?account=sl_E2eFixtureAccount00001",
     "endPath": "/configure?account=sl_E2eFixtureAccount00001",
     "endAnchors": [
@@ -108,6 +112,6 @@
         "text": "Use these links anytime to open or reinstall your Addon URL in Stremio."
       }
     ],
-    "endWaitMs": 12332
+    "endWaitMs": 12441
   }
 }
