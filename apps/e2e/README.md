@@ -5,7 +5,7 @@ Two suites cover the frontend and addon:
 - **Toolkit:** browser journeys with intercepted API responses, plus recorded AI
   actions replayed without credentials in CI. No database is needed.
 - **Integration:** real backend, Supabase and S3-compatible storage, with controlled
-  Provider fixtures or live IMDb and hosted Stremio Web. Runs on ports 7301/7302.
+  Provider fixtures or live IMDb, TheTVDB and hosted Stremio Web. Runs on ports 7301/7302.
 
 ## Toolkit
 
@@ -60,9 +60,16 @@ docker run --rm -d --name stremlist-e2e-r2 \
 
 bun run test:e2e
 bun run --filter @stremlist/e2e test:e2e --tag local
+bun run --filter @stremlist/e2e test:e2e --tag live-tvdb
 bun run --filter @stremlist/e2e test:e2e --tag live-smoke
 bun run --filter @stremlist/e2e test:e2e --tag live-regression
 ```
+
+The `live-tvdb` test needs `TVDB_LIVE_API_KEY`. For manual runs and pull
+requests from this repository, a separate CI job runs the backend and E2E
+poster tests with the repository secret. A TheTVDB outage does not block a
+merge. Forks and Dependabot skip this step. Local runs skip the live test
+when the key is absent.
 
 Tests delete fixture Legacy alias Accounts and Accounts created since the run
 started, their R2 caches/Connection objects and dependent database rows. Use a

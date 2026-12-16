@@ -222,7 +222,7 @@ const TVDB_ARTWORK =
 
 test(
   "TheTVDB posters, with the real API, save and reach Stremio",
-  { tags: ["local"] },
+  { tags: ["live-tvdb"] },
   async ({ page }) => {
     test.skip(!LIVE_TVDB_KEY, "Needs TVDB_LIVE_API_KEY (a real TheTVDB key)");
     const live = await startFixtureBackend("./provider.fixture.ts", {

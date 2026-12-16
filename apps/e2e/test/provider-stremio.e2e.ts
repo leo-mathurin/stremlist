@@ -1,9 +1,12 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect } from "../integration-expect.js";
-import { test } from "../integration-browser.js";
+import { type Page, test } from "../integration-browser.js";
 import type { ProviderId } from "@stremlist/shared/providers";
 import { FRONTEND_URL } from "../env.js";
 import type { Api } from "../helpers/api.js";
-import { hasAccountId, listInput, ok } from "../helpers/api.js";
+import { asInput, hasAccountId, listInput, ok } from "../helpers/api.js";
 import {
   configureUrl,
   saveButton,
@@ -13,10 +16,21 @@ import {
 } from "../helpers/configure.js";
 import {
   clearResolverCache,
+  getWatchRows,
   resetDb,
   seedAccount,
   seedConnection,
+  seedDetectionHistory,
+  seedStremioLink,
 } from "../helpers/db.js";
+import { CATALOG_TITLES, seedCatalog } from "../helpers/catalog.fixture.js";
+import { CATALOG_FIXTURE_USER } from "../helpers/test-data.js";
+import {
+  type FakeStremio,
+  LAST_WATCHED,
+  movie,
+  series,
+} from "../helpers/fake-stremio.js";
 import type { FixtureBackend } from "../helpers/fixture-backend.js";
 import { startFixtureBackend } from "../helpers/fixture-backend.js";
 import { parsed } from "../helpers/json.js";
@@ -28,6 +42,8 @@ import {
 } from "../helpers/stremio.js";
 
 let backend: FixtureBackend;
+let dir: string;
+let stremioFile: string;
 
 const MOVIE = {
   id: "tt0111161",
@@ -37,10 +53,18 @@ const MOVIE = {
 const SERIES = { id: "tt0903747", type: "series", name: "Breaking Bad" };
 
 test.beforeAll(async () => {
-  backend = await startFixtureBackend("./provider.fixture.ts");
+  dir = mkdtempSync(join(tmpdir(), "stremlist-catalog-"));
+  stremioFile = join(dir, "stremio.json");
+  backend = await startFixtureBackend("./provider.fixture.ts", {
+    E2E_WATCH_STREMIO: stremioFile,
+  });
 });
 test.afterAll(async () => {
-  await backend?.stop();
+  try {
+    await backend?.stop();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test.beforeEach(async () => {
@@ -284,7 +308,11 @@ async function seedMixedSource(displayMode: "split" | "mixed") {
     ]),
   );
   const { lists } = ok(await backend.api.getConfig(accountId));
-  return { accountId, catalogId: `wl-${lists[0].id}-mixed` };
+  return {
+    accountId,
+    listId: lists[0].id,
+    catalogId: `wl-${lists[0].id}-mixed`,
+  };
 }
 
 test(
@@ -337,5 +365,223 @@ test(
           .first(),
       ).toBeVisible();
     }
+  },
+);
+
+async function linkStremio(
+  accountId: string,
+  library: FakeStremio["library"],
+  unavailable = false,
+) {
+  const authKey = "fixture-" + accountId;
+  const state: FakeStremio = {
+    authKey,
+    trakt: true,
+    unavailable,
+    library,
+    addons: [
+      {
+        transportUrl: `${backend.url}/${accountId}/manifest.json`,
+        manifest: { id: "com.stremlist.test", resources: [] },
+      },
+    ],
+  };
+  writeFileSync(stremioFile, JSON.stringify(state));
+  await seedStremioLink(accountId, authKey);
+  return state;
+}
+
+async function openWatchSettings(page: Page, accountId: string) {
+  await routePageTo(page, backend.url);
+  await page.goto(configureUrl(accountId));
+  await page.getByRole("button", { name: "Settings for Weekend" }).click();
+  await page.getByRole("button", { name: "Preview Weekend" }).click();
+}
+
+test(
+  "Hide watched keeps only the unfinished show in each provider’s mixed catalog",
+  { tags: ["local"] },
+  async () => {
+    const { accountId, lists } = await seedEveryProvider("mixed");
+    await linkStremio(accountId, [
+      movie(MOVIE.id, 1, LAST_WATCHED),
+      series([1, 2], LAST_WATCHED),
+    ]);
+    ok(
+      await backend.api.postConfig(
+        accountId,
+        asInput(lists).map((list) => ({
+          ...list,
+          catalogSettings: { hideWatched: true },
+        })),
+      ),
+    );
+    for (const { id, provider, sourceRef } of lists) {
+      const { status, metas } = await backend.api.getCatalog(
+        accountId,
+        "mixed",
+        `wl-${id}-mixed`,
+      );
+      expect(status).toBe(200);
+      expect(metas, `${provider} ${sourceRef}`).toMatchObject([SERIES]);
+    }
+  },
+);
+
+test(
+  "Hide watched persists on a mixed Trakt list, keeps unfinished shows and clears with Show all",
+  { tags: ["local"] },
+  async ({ page }) => {
+    const { accountId, catalogId } = await seedMixedSource("mixed");
+    await linkStremio(accountId, [
+      movie(MOVIE.id, 1, LAST_WATCHED),
+      series([1, 2], LAST_WATCHED),
+    ]);
+    await openWatchSettings(page, accountId);
+    const hide = page.getByRole("radio", { name: "Hide watched" });
+    await hide.check();
+    await expect(
+      page.getByRole("region", { name: "0 movies · 1 TV show" }),
+    ).toBeVisible();
+    const hidden = page.getByRole("button", { name: "1 watched title hidden" });
+    await hidden.click();
+    await expect(page.getByText(MOVIE.name, { exact: true })).toBeVisible();
+    await hidden.click();
+    await expect(page.getByText(MOVIE.name, { exact: true })).not.toBeVisible();
+    const catalog = (search?: string) =>
+      backend.api.getCatalog(accountId, "mixed", catalogId, { search });
+    expect((await catalog()).metas).toMatchObject([SERIES, MOVIE]);
+    await saveConfigure(page);
+    await page.reload();
+    await page.getByRole("button", { name: "Settings for Weekend" }).click();
+    await expect(hide).toBeChecked();
+    expect((await catalog()).metas).toMatchObject([SERIES]);
+    expect(await catalog("Shawshank")).toEqual({ status: 200, metas: [] });
+    await page.getByRole("radio", { name: "Show all" }).check();
+    await saveConfigure(page);
+    expect((await catalog()).metas).toMatchObject([SERIES, MOVIE]);
+    expect(await getWatchRows(accountId)).toEqual({
+      tracking: null,
+      reads: [],
+      writes: [],
+    });
+  },
+);
+
+test(
+  "a caught-up show and a watched movie leave both split catalogs empty until Stremio disconnects",
+  { tags: ["local"] },
+  async ({ page }) => {
+    const { accountId, listId } = await seedMixedSource("split");
+    await linkStremio(accountId, [
+      movie(MOVIE.id, 1, LAST_WATCHED),
+      series([1, 2, 3], LAST_WATCHED),
+    ]);
+    await openWatchSettings(page, accountId);
+    await page.getByRole("radio", { name: "Hide watched" }).check();
+    await expect(page.getByText("You’re all caught up")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "2 watched titles hidden" }),
+    ).toBeVisible();
+    await saveConfigure(page);
+    const catalog = (type: string) =>
+      backend.api.getCatalog(accountId, type, `wl-${listId}-${type}`);
+    for (const type of ["movie", "series"])
+      expect(await catalog(type)).toEqual({ status: 200, metas: [] });
+    const result = await fetch(`${backend.url}/${accountId}/stremio`, {
+      method: "DELETE",
+    });
+    expect(result.status).toBe(200);
+    await page.reload();
+    await page.getByRole("button", { name: "Settings for Weekend" }).click();
+    await expect(
+      page.getByText("Reconnect to hide watched titles again."),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("button", { name: "Connect Stremio", exact: true })
+        .first(),
+    ).toBeVisible();
+    expect((await catalog("movie")).metas).toMatchObject([MOVIE]);
+    expect((await catalog("series")).metas).toMatchObject([SERIES]);
+  },
+);
+
+test(
+  "an unavailable Stremio library leaves the preview and saved catalog visible",
+  { tags: ["local"] },
+  async ({ page }) => {
+    const { accountId, catalogId } = await seedMixedSource("mixed");
+    const state = await linkStremio(
+      accountId,
+      [movie(MOVIE.id, 1, LAST_WATCHED)],
+      true,
+    );
+    await openWatchSettings(page, accountId);
+    await page.getByRole("radio", { name: "Hide watched" }).check();
+    await expect(
+      page.getByText(
+        "Stremio is unavailable. Watched titles are visible for now.",
+      ),
+    ).toBeVisible();
+    await expect(
+      page.getByRole("region", { name: "1 movie · 1 TV show" }),
+    ).toBeVisible();
+    await saveConfigure(page);
+    const catalog = () => backend.api.getCatalog(accountId, "mixed", catalogId);
+    expect((await catalog()).metas).toMatchObject([SERIES, MOVIE]);
+
+    writeFileSync(
+      stremioFile,
+      JSON.stringify({ ...state, unavailable: false }),
+    );
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(
+      page.getByRole("button", { name: "1 watched title hidden" }),
+    ).toBeVisible();
+    expect((await catalog()).metas).toMatchObject([SERIES]);
+  },
+);
+
+test(
+  "New titles hides watched detections without filtering the source catalog",
+  { tags: ["local"] },
+  async ({ page }) => {
+    const [seen, unseen] = CATALOG_TITLES;
+    const { accountId, catalogId } = await seedCatalog([seen, unseen]);
+    const daysAgo = (days: number) =>
+      new Date(Date.now() - days * 86400000).toISOString();
+    await seedDetectionHistory(
+      accountId,
+      { provider: "imdb", sourceRef: CATALOG_FIXTURE_USER },
+      { baselineAt: daysAgo(5), lastSyncAt: daysAgo(1) },
+      [seen, unseen].map(({ id }) => ({ imdbId: id, detectedAt: daysAgo(2) })),
+    );
+    await linkStremio(accountId, [movie(seen.id, 1, LAST_WATCHED)]);
+    await routePageTo(page, backend.url);
+    await page.goto(configureUrl(accountId));
+    await page.getByRole("button", { name: "Add New titles" }).click();
+    const row = page.getByTestId("new-titles-row");
+    await row
+      .getByRole("button", { name: "Settings for Stremlist New titles" })
+      .click();
+    await row.getByRole("radio", { name: "Hide watched" }).check();
+    await expect(
+      row.getByRole("button", { name: "1 watched title hidden" }),
+    ).toBeVisible();
+    await expect(row.getByRole("link", { name: /on IMDb/ })).toHaveAttribute(
+      "href",
+      `https://www.imdb.com/title/${unseen.id}/`,
+    );
+    await saveButton(page).click();
+    await expect(
+      page.getByRole("button", { name: "Stremio updated" }),
+    ).toBeVisible();
+    const ids = async (id: string) =>
+      (await backend.api.getCatalog(accountId, "movie", id)).metas
+        .map((meta) => meta.id)
+        .sort();
+    expect(await ids("new-titles-movie")).toEqual([unseen.id]);
+    expect(await ids(catalogId)).toEqual([seen.id, unseen.id]);
   },
 );
