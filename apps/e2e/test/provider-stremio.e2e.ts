@@ -123,7 +123,7 @@ const EVERY_PROVIDER: [ProviderId, string, string][] = [
   ["letterboxd", "users/fixture_user/watchlist", "Letterboxd"],
 ];
 
-async function seedEveryProvider() {
+async function seedEveryProvider(displayMode: "split" | "mixed" = "split") {
   const accountId = await seedAccount();
   await seedConnection(accountId, "simkl");
   await seedConnection(accountId, "mdblist");
@@ -131,7 +131,7 @@ async function seedEveryProvider() {
     await backend.api.postConfig(
       accountId,
       EVERY_PROVIDER.map(([provider, sourceRef, catalogTitle]) =>
-        listInput(provider, sourceRef, { catalogTitle, displayMode: "split" }),
+        listInput(provider, sourceRef, { catalogTitle, displayMode }),
       ),
     ),
   );
@@ -151,6 +151,26 @@ test(
       await expectListInStremio(backend.api, accountId, list.id);
     }
     await expectMetaAndStreams(backend.api, accountId);
+  },
+);
+
+test(
+  "each provider keeps the native movie and series IDs in one mixed catalog",
+  { tags: ["local"] },
+  async () => {
+    const { accountId, lists } = await seedEveryProvider("mixed");
+    const { catalogs } = await backend.api.getManifest(accountId);
+    expect(catalogs).toMatchObject(
+      lists.map(({ id }) => ({ id: `wl-${id}-mixed`, type: "mixed" })),
+    );
+    for (const { id } of catalogs) {
+      const { metas } = await backend.api.getCatalog(accountId, "mixed", id);
+      expect(
+        metas
+          .map(({ id, type, name }) => ({ id, type, name }))
+          .sort((a, b) => byCodeUnits(a.type, b.type)),
+      ).toEqual([MOVIE, SERIES]);
+    }
   },
 );
 
