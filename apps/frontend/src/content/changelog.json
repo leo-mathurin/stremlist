@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.27.0",
+    "date": "December 16, 2026",
+    "changes": [
+      {
+        "type": "enhancement",
+        "label": "Feature",
+        "text": "Show movies and TV shows together in one Stremio row."
+      }
+    ]
+  },
+  {
     "version": "v2.26.1",
     "date": "December 13, 2026",
     "changes": [
