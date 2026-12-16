@@ -1,0 +1,36 @@
+name: Dependency advisories
+
+# Runs outside CI so an upstream transitive advisory does not silently block
+# supabase-deploy.yml from releasing a production fix on main.
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly check every Monday at 07:00 UTC.
+    - cron: "0 7 * * 1"
+  push:
+    branches: [main, staging]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  advisories:
+    name: Advisories in production dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: ./.github/actions/setup
+
+      - name: Install dependencies
+        run: bun ci
+
+      # Only what ships to users. Some dev tools pin vulnerable versions.
+      - name: Advisories in production dependencies
+        run: bun audit --prod
