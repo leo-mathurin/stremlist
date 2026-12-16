@@ -1,3 +1,4 @@
+import { watchVisibility } from "./watch/visibility";
 import type {
   CatalogPreview,
   CatalogPreviewResponse,
@@ -255,7 +256,13 @@ async function addPosters(titles: PreviewTitle[]) {
   }
 }
 
+function countTypes(items: StremioMeta[]) {
+  const movie = items.filter((item) => item.type === "movie").length;
+  return { movie, series: items.length - movie };
+}
+
 async function presentPreview(
+  viewer: string | null,
   settings: Pick<PreviewRequest, "displayMode" | "catalogSettings">,
   metas: StremioMeta[],
   matchingMetas: (catalog: ListCatalog) => StremioMeta[],
@@ -264,25 +271,45 @@ async function presentPreview(
 ) {
   const unresolvedEntries = read.flatMap((built) => built.unresolvedEntries);
 
-  const catalogs: CatalogPreviewRow[] = listCatalogs(settings).map(
-    (catalog) => {
-      const matching = matchingMetas(catalog);
-      return {
-        ...catalog,
-        total: matching.length,
-        titles: matching.slice(0, TITLES_PER_CATALOG).map(toPreviewTitle),
-      };
-    },
+  const selected = listCatalogs(settings).map((catalog) => ({
+    catalog,
+    items: matchingMetas(catalog),
+  }));
+  const main = selected.flatMap(({ catalog, items }) =>
+    catalog.preset ? [] : items,
   );
+  const { hidden, status } = await watchVisibility(
+    viewer,
+    settings.catalogSettings?.hideWatched,
+    main,
+  );
+  const catalogs: CatalogPreviewRow[] = selected.map(({ catalog, items }) => {
+    const matching = items.filter((t) => !hidden.has(t.id));
+    return {
+      ...catalog,
+      ...(catalog.type === "mixed" ? { typeCounts: countTypes(matching) } : {}),
+      total: matching.length,
+      titles: matching.slice(0, TITLES_PER_CATALOG).map(toPreviewTitle),
+    };
+  });
   await addPosters(catalogs.flatMap((row) => row.titles));
 
   return {
     ok: true,
+    ...(settings.catalogSettings?.hideWatched
+      ? {
+          watched: {
+            status,
+            count: hidden.size,
+            examples: main
+              .filter((t) => hidden.has(t.id))
+              .slice(0, 20)
+              .map(toPreviewTitle),
+          },
+        }
+      : {}),
     titleCount: metas.length,
-    typeCounts: {
-      movie: metas.filter((meta) => meta.type === "movie").length,
-      series: metas.filter((meta) => meta.type === "series").length,
-    },
+    typeCounts: countTypes(metas),
     catalogs,
     unresolved: {
       count: unresolvedEntries.length,
@@ -379,6 +406,7 @@ export async function previewList(request: PreviewRequest) {
   if (!reads.ok) return reads.answer;
   const metas = previewMetas(request, reads.read);
   return presentPreview(
+    request.connectionAccountId,
     request,
     metas,
     (catalog) => catalogMetas(request, metas, catalog),
@@ -402,7 +430,15 @@ export async function previewCatalogTitles(
     previewMetas(request, reads.read),
     request.catalog,
   );
-  return previewTitlesPage(matching, request.offset);
+  const { hidden } = await watchVisibility(
+    request.connectionAccountId,
+    request.catalogSettings?.hideWatched,
+    matching,
+  );
+  return previewTitlesPage(
+    matching.filter((t) => !hidden.has(t.id)),
+    request.offset,
+  );
 }
 
 /** Preview a detection list against the account's cached detection history. */
@@ -411,8 +447,12 @@ export async function previewDetectedList(
   access: AccountAccess | null,
 ) {
   const metas = access ? await getDetectedMetas(access, request.sources) : [];
-  return presentPreview(request, metas, (catalog) =>
-    selectNewTitlesCatalog(metas, request, catalog, access?.account.id ?? ""),
+  return presentPreview(
+    access?.via === "private" ? access.account.id : null,
+    request,
+    metas,
+    (catalog) =>
+      selectNewTitlesCatalog(metas, request, catalog, access?.account.id ?? ""),
   );
 }
 
@@ -428,7 +468,15 @@ export async function previewDetectedCatalogTitles(
         access.account.id,
       )
     : [];
-  return previewTitlesPage(matching, request.offset);
+  const { hidden } = await watchVisibility(
+    access?.via === "private" ? access.account.id : null,
+    request.catalogSettings?.hideWatched,
+    matching,
+  );
+  return previewTitlesPage(
+    matching.filter((t) => !hidden.has(t.id)),
+    request.offset,
+  );
 }
 
 async function previewTitlesPage(matching: StremioMeta[], offset: number) {

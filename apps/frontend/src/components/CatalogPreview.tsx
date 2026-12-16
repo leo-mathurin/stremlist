@@ -1,3 +1,9 @@
+import { WatchStatusContext } from "./WatchStatusContext";
+import {
+  Collapsible,
+  CollapsibleContent,
+  CollapsibleTrigger,
+} from "@/components/ui/collapsible";
 import {
   Dialog,
   DialogContent,
@@ -6,9 +12,13 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
-import { memo, useEffect, useId, useRef, useState } from "react";
+import { memo, use, useEffect, useId, useRef, useState } from "react";
 import {
   Clapperboard,
+  ChevronDown,
+  CircleCheck,
+  EyeOff,
+  Info,
   ExternalLink,
   Loader2,
   RotateCw,
@@ -113,16 +123,25 @@ export default function CatalogPreview({
   /** The panel is visible: only then the preview is read. */
   open: boolean;
 }) {
+  const { linked } = use(WatchStatusContext);
   const unsavedNewTitles = subject.kind === "new-titles" && !accountKey;
   const { state, retry } = useCatalogPreview({
     subject,
     accountKey,
     enabled: open && !unsavedNewTitles,
+    stremioLinked: linked,
   });
   const [allTitlesOf, setAllTitlesOf] = useState<CatalogPreviewRow | null>(
     null,
   );
   const { displayMode, settings } = subjectCatalog(subject);
+  const watched =
+    state.status === "ready" && settings.hideWatched
+      ? state.preview.watched
+      : undefined;
+  const watchSummary = watched && (
+    <WatchSummary watched={watched} retry={retry} />
+  );
 
   return (
     <div className="space-y-4 border-t border-black/5 px-4 pt-4 pb-4 sm:px-5">
@@ -140,8 +159,16 @@ export default function CatalogPreview({
           {state.status === "ready" && state.updating && (
             <Loader2 className="size-3 animate-spin" aria-hidden="true" />
           )}
-          {state.status === "ready" &&
-            count(state.preview.titleCount, "title", "titles")}
+          {state.status === "ready" && (
+            <span>
+              {!!state.preview.watched?.count &&
+                state.preview.catalogs.reduce(
+                  (sum, row) => sum + (row.preset ? 0 : row.total),
+                  0,
+                ) + " of "}
+              {count(state.preview.titleCount, "title", "titles")}
+            </span>
+          )}
         </p>
       </div>
 
@@ -176,6 +203,7 @@ export default function CatalogPreview({
             state.updating && "opacity-60",
           )}
         >
+          {!watched?.count && watchSummary}
           <PreviewBody
             preview={state.preview}
             newTitles={subject.kind === "new-titles"}
@@ -185,6 +213,7 @@ export default function CatalogPreview({
             posterSource={posterSource}
             onShowAll={state.updating ? null : setAllTitlesOf}
           />
+          {!!watched?.count && watchSummary}
         </div>
       )}
 
@@ -347,8 +376,11 @@ function PreviewBody({
     displayMode === "split" || displayMode === "mixed" ? null : displayMode;
   const hiddenType = shownType && OTHER_TYPE[shownType];
   const hiddenCount = hiddenType ? preview.typeCounts[hiddenType] : 0;
-  const filtered = countCatalogFilters(settings) > 0;
+  const filtered = countCatalogFilters(settings) > 0 || !!settings.hideWatched;
 
+  const caughtUp =
+    !!preview.watched?.count &&
+    preview.catalogs.every((row) => row.total === 0);
   if (
     newTitles &&
     preview.typeCounts.movie + preview.typeCounts.series === 0 &&
@@ -364,18 +396,34 @@ function PreviewBody({
 
   return (
     <>
-      {preview.catalogs.map((row) => (
-        <CatalogRow
-          key={`${row.type}:${row.preset ?? "main"}`}
-          row={row}
-          newTitles={newTitles}
-          typeCounts={preview.typeCounts}
-          filtered={filtered}
-          rpdbApiKey={rpdbApiKey}
-          posterSource={posterSource}
-          onShowAll={onShowAll && (() => onShowAll(row))}
-        />
-      ))}
+      {caughtUp ? (
+        <div
+          className="flex flex-col items-center gap-1 py-5 text-center"
+          role="status"
+        >
+          <CircleCheck
+            className="mb-1 size-6 text-success-600"
+            aria-hidden="true"
+          />
+          <p className="text-sm font-semibold">You’re all caught up</p>
+          <p className="text-xs text-black/60">
+            Choose Show all to see watched titles again.
+          </p>
+        </div>
+      ) : (
+        preview.catalogs.map((row) => (
+          <CatalogRow
+            key={`${row.type}:${row.preset ?? "main"}`}
+            row={row}
+            newTitles={newTitles}
+            typeCounts={preview.typeCounts}
+            filtered={filtered}
+            rpdbApiKey={rpdbApiKey}
+            posterSource={posterSource}
+            onShowAll={onShowAll && (() => onShowAll(row))}
+          />
+        ))
+      )}
 
       {shownType &&
         hiddenType &&
@@ -438,42 +486,40 @@ function CatalogRow({
   const headingId = useId();
   const more = row.total - row.titles.length;
   const nouns = TYPE_NOUNS[row.type];
+  const visible =
+    row.typeCounts ??
+    (row.total === typeCounts.movie + typeCounts.series ? typeCounts : null);
 
   return (
     <section aria-labelledby={headingId} className="space-y-2">
-      <div className="flex items-baseline justify-between gap-2">
-        <h4
-          id={headingId}
-          className="flex flex-wrap items-baseline gap-x-2 text-xs font-semibold text-black/60"
-        >
-          {row.type === "mixed" &&
-          !row.preset &&
-          row.total > 0 &&
-          row.total === typeCounts.movie + typeCounts.series ? (
-            <>
-              {count(typeCounts.movie, "movie", "movies")} ·{" "}
-              {count(typeCounts.series, "TV show", "TV shows")}
-            </>
-          ) : (
-            <>
-              {catalogLabel(row)}
-              <span className="font-normal text-black/45 tabular-nums">
-                {count(row.total, "title", "titles")}
+      <h4
+        id={headingId}
+        className="flex flex-wrap items-baseline gap-x-2 text-xs font-semibold text-black/60 tabular-nums"
+      >
+        {row.type === "mixed" && visible ? (
+          <>
+            {row.preset && (
+              <span>
+                {
+                  CATALOG_PRESETS.find((entry) => entry.id === row.preset)
+                    ?.label
+                }
               </span>
-            </>
-          )}
-        </h4>
-        {row.type === "mixed" && more > 0 && onShowAll && (
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            className="shrink-0 cursor-pointer text-xs font-semibold underline underline-offset-2 hover:text-black/60"
-            onClick={onShowAll}
-          >
-            View all {row.total.toLocaleString("en")}
-          </button>
+            )}
+            <span>
+              {count(visible.movie, "movie", "movies")} ·{" "}
+              {count(visible.series, "TV show", "TV shows")}
+            </span>
+          </>
+        ) : (
+          <>
+            {catalogLabel(row)}
+            <span className="font-normal text-black/45">
+              {count(row.total, "title", "titles")}
+            </span>
+          </>
         )}
-      </div>
+      </h4>
       {row.titles.length === 0 ? (
         <p className="rounded-2xl border-2 border-dashed border-black/10 px-4 py-3 text-sm text-pretty text-black/55">
           {row.type === "mixed"
@@ -895,5 +941,121 @@ function UnresolvedRow({ entry }: { entry: PreviewUnresolvedEntry }) {
         </a>
       )}
     </li>
+  );
+}
+
+function WatchedPoster({ title }: { title: PreviewTitle }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <span className="flex aspect-[2/3] h-full shrink-0 items-center justify-center overflow-hidden rounded-sm bg-cloud ring-1 ring-black/10 ring-inset">
+      {title.poster && !failed ? (
+        <img
+          src={title.poster}
+          alt=""
+          className="size-full object-cover"
+          loading="lazy"
+          decoding="async"
+          onError={() => setFailed(true)}
+        />
+      ) : (
+        <Clapperboard className="size-3.5 text-black/40" aria-hidden="true" />
+      )}
+    </span>
+  );
+}
+
+function WatchSummary({
+  watched,
+  retry,
+}: {
+  watched: NonNullable<CatalogPreviewData["watched"]>;
+  retry: () => void;
+}) {
+  const [instant, setInstant] = useState(false);
+  const { status, examples } = watched;
+  if (status === "unlinked" || status === "unavailable") {
+    return (
+      <PreviewMessage
+        tone="info"
+        onRetry={status === "unavailable" ? retry : undefined}
+      >
+        {status === "unlinked"
+          ? "Watched titles are visible until you reconnect Stremio."
+          : "Stremio is unavailable. Watched titles are visible for now."}
+      </PreviewMessage>
+    );
+  }
+  return (
+    <div className="space-y-2">
+      {watched.count > 0 ? (
+        <Collapsible>
+          <CollapsibleTrigger asChild>
+            <button
+              type="button"
+              onClick={(event) => setInstant(event.detail === 0)}
+              className="group -mx-1.5 -my-1.5 flex min-h-8 cursor-pointer items-center gap-1.5 rounded-md px-1.5 text-xs font-medium text-black/55 outline-none hover:text-ink focus-visible:text-ink focus-visible:ring-2 focus-visible:ring-brand pointer-coarse:min-h-10"
+            >
+              <EyeOff className="size-3.5" aria-hidden="true" />
+              {count(watched.count, "watched title", "watched titles")} hidden
+              <ChevronDown
+                className={cn(
+                  "size-3.5 group-aria-expanded:rotate-180",
+                  !instant &&
+                    "motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-in-out-quart",
+                )}
+                aria-hidden="true"
+              />
+            </button>
+          </CollapsibleTrigger>
+          <CollapsibleContent motion={instant ? "instant" : "compact"}>
+            <div className="pt-3">
+              <ul className="grid max-h-[28rem] gap-x-4 gap-y-3 overflow-y-auto pr-1 sm:max-h-72 sm:grid-cols-2">
+                {examples.map((title) => (
+                  <li
+                    key={title.id}
+                    className="flex min-w-0 items-center gap-2.5"
+                  >
+                    <span className="h-12 shrink-0">
+                      <WatchedPoster title={title} />
+                    </span>
+                    <div className="min-w-0">
+                      <p
+                        className="line-clamp-2 text-xs leading-snug font-semibold text-ink"
+                        title={title.name}
+                      >
+                        {title.name}
+                      </p>
+                      <p className="mt-0.5 text-2xs text-black/55 tabular-nums">
+                        {title.type === "movie" ? "Movie" : "TV show"}
+                        {title.releaseInfo && " · " + title.releaseInfo}
+                      </p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+              {watched.count > examples.length && (
+                <p className="mt-3 text-center text-xs text-black/55">
+                  Showing {examples.length} of{" "}
+                  {watched.count.toLocaleString("en")} hidden titles
+                </p>
+              )}
+            </div>
+          </CollapsibleContent>
+        </Collapsible>
+      ) : (
+        status === "ok" && (
+          <p className="flex items-center gap-1.5 text-xs text-black/60">
+            <EyeOff className="size-3.5" aria-hidden="true" />
+            No watched titles to hide.
+          </p>
+        )
+      )}
+      {status === "partial" && (
+        <p className="flex items-start gap-1.5 text-xs text-black/65">
+          <Info className="mt-px size-3.5 shrink-0" aria-hidden="true" />
+          Some titles could not be checked. They stay visible.
+        </p>
+      )}
+    </div>
   );
 }

@@ -11,6 +11,7 @@ export interface CatalogSettings {
   genres?: string[];
   /** Hide the Titles that have any of these genres. */
   excludedGenres?: string[];
+  hideWatched?: true;
   decade?: number;
   maxRuntime?: number;
   minRating?: number;

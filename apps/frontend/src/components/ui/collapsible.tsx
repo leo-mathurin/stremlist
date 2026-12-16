@@ -49,20 +49,31 @@ function CollapsibleTrigger({
  * overflow-hidden.
  */
 function CollapsibleContent({
+  motion = "default",
   className,
   children,
   ...props
 }: Omit<
   React.ComponentProps<typeof CollapsiblePrimitive.CollapsibleContent>,
   "forceMount"
->) {
+> & {
+  /** Compact disclosures keep their duration while Radix measures the panel. */
+  motion?: "default" | "compact" | "instant";
+}) {
   const open = useContext(OpenContext);
   return (
     <CollapsiblePrimitive.CollapsibleContent
       forceMount
       data-slot="collapsible-content"
       className={cn(
-        "grid transition-[grid-template-rows,opacity,visibility] ease-out-quint motion-reduce:transition-[opacity,visibility] data-[state=closed]:invisible data-[state=closed]:opacity-0 data-[state=closed]:grid-rows-[0fr] data-[state=closed]:duration-200 data-[state=open]:grid-rows-[1fr] data-[state=open]:duration-250",
+        "grid data-[state=closed]:invisible data-[state=closed]:opacity-0 data-[state=closed]:grid-rows-[0fr] data-[state=open]:grid-rows-[1fr]",
+        motion !== "instant" &&
+          "transition-[grid-template-rows,opacity,visibility] ease-out-quint motion-reduce:transition-[opacity,visibility]",
+        motion === "instant"
+          ? "transition-none"
+          : motion === "compact"
+            ? "duration-200!"
+            : "data-[state=closed]:duration-200 data-[state=open]:duration-250",
         className,
       )}
       {...props}

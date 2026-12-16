@@ -289,6 +289,29 @@ function stremlistEntry(collection: Addon[]) {
   return collection.find((addon) => addon.transportUrl === ADDON_URL);
 }
 
+test("a list can connect Stremio to hide watched titles without enabling automatic watched marks", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await preparePage(browser);
+  const stremio = await routeStremio(browser);
+  await openConfigure(app, screen);
+  await screen.getByRole("button", "Settings for Test catalog").tap();
+  await screen.getByRole("button", "Connect Stremio", { exact: true }).tap();
+  await expect(screen.getByText(WAITING)).toBeVisible();
+  await expect.poll(() => stremioTab(browser)).toBe(LINK);
+  stremio.approved = true;
+  const hide = screen.getByRole("radio", "Hide watched");
+  await expect(hide).toBeVisible({ timeout: 15000 });
+  await expect(screen.getByRole("radio", "Show all")).toBeChecked();
+  await hide.tap();
+  await saveButton(screen).tap();
+  await expect
+    .poll(() => stremio.submissions[0]?.lists[0].catalogSettings?.hideWatched)
+    .toBe(true);
+});
+
 test("a catalog save offers both ways, and linking Stremio updates the install", async ({
   app,
   screen,
