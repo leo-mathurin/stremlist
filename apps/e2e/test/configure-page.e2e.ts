@@ -208,8 +208,7 @@ test(
     await page
       .getByRole("button", { name: "Settings for My watchlist" })
       .click();
-    await page.getByRole("combobox", { name: "Show", exact: true }).click();
-    await page.getByRole("option", { name: "Movies only" }).click();
+    await page.getByRole("radio", { name: "Movies only" }).check();
     await saveConfigure(page);
 
     const { body } = await getConfig(accountId);

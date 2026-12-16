@@ -56,6 +56,26 @@ afterEach(() => {
 });
 
 describe("New titles catalog", () => {
+  it("inherits a mixed list's mode when New titles has no settings", async () => {
+    seedNewTitlesAccount();
+    seedList(accountId, {
+      id: LIST_IDS[0],
+      source_ref: "ur1",
+      display_mode: "mixed",
+    });
+    const source = sourceList("imdb", []);
+    await sync(LIST_IDS[0]);
+    source.metas = [movie("tt0000001"), series("tt0000002")];
+    await sync(LIST_IDS[0]);
+    const res = await app.request(
+      `/${accountId}/catalog/mixed/new-titles-mixed.json`,
+    );
+    expect(ids((await readJson(res, metasBody)).metas)).toEqual([
+      "tt0000001",
+      "tt0000002",
+    ]);
+  });
+
   async function seedImdbAndTraktLists(traktTitle: string) {
     seedNewTitlesAccount();
     seedList(accountId, {

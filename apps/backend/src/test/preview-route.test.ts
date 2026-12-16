@@ -81,6 +81,31 @@ afterEach(() => {
 });
 
 describe("POST /lists/preview", () => {
+  it("previews movies and shows in a single sorted catalog", async () => {
+    const show = movie("tt0903747", { name: "Breaking Bad", type: "series" });
+    imdb.watchlists.set("ur1000001", [TITLE, show]);
+    const res = await preview({
+      provider: "imdb",
+      sourceRef: "ur1000001",
+      displayMode: "mixed",
+      sortOption: "title-asc",
+    });
+    expect(await res.json()).toMatchObject({
+      ok: true,
+      typeCounts: { movie: 1, series: 1 },
+      catalogs: [
+        {
+          type: "mixed",
+          total: 2,
+          titles: [
+            { type: "series", id: show.id },
+            { type: "movie", id: TITLE.id },
+          ],
+        },
+      ],
+    });
+  });
+
   it("previews every Source list of a merged List, through the Account's Connection", async () => {
     const account = seedAccount();
     seedConnection(account.id, "trakt", { accessToken: "token-of-account" });

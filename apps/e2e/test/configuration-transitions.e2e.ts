@@ -128,7 +128,7 @@ test(
     ).toHaveText("Top 250 TV Shows");
     await openSettings(page, "Release QA");
     await expect(
-      page.getByRole("combobox", { name: "Show", exact: true }),
+      page.getByRole("group", { name: "Show in Stremio" }),
     ).toHaveCount(1);
   },
 );

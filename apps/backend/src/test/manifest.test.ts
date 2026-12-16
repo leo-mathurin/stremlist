@@ -54,6 +54,27 @@ afterEach(() => {
 });
 
 describe("private manifest", () => {
+  it("advertises one mixed catalog per preset without changing the types of titles", async () => {
+    const account = seedAccount();
+    seedList(account.id, {
+      id: LIST_IDS[0],
+      source_ref: IMDB_USER,
+      display_mode: "mixed",
+      catalog_settings: { presets: ["rated"] },
+    });
+    const addon = await manifest(account.id);
+    expect(addon.types).toEqual(["movie", "series", "mixed"]);
+    expect(addon.resources).toEqual(["catalog", META_RESOURCE]);
+    expect(catalogIds(addon)).toEqual([
+      `wl-${LIST_IDS[0]}-mixed`,
+      `wl-${LIST_IDS[0]}-mixed--rated`,
+    ]);
+    expect(addon.catalogs.map((catalog) => catalog.type)).toEqual([
+      "mixed",
+      "mixed",
+    ]);
+  });
+
   it("has a stable ID that does not contain the Account ID", async () => {
     const account = seedAccount();
     seedList(account.id, { id: LIST_IDS[0], source_ref: IMDB_USER });

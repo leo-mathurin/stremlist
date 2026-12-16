@@ -49,8 +49,13 @@ import { cn } from "@/lib/utils";
 const UNRESOLVED_COLLAPSED = 5;
 const DIALOG_CHUNK = 60;
 
-const TYPE_LABELS = { movie: "Movies", series: "TV shows" } as const;
+const TYPE_LABELS = {
+  mixed: "Movies & TV shows",
+  movie: "Movies",
+  series: "TV shows",
+} as const;
 const TYPE_NOUNS = {
+  mixed: { one: "title", other: "titles" },
   movie: { one: "movie", other: "movies" },
   series: { one: "TV show", other: "TV shows" },
 } as const;
@@ -338,7 +343,8 @@ function PreviewBody({
   posterSource: PosterSource;
   onShowAll: ((row: CatalogPreviewRow) => void) | null;
 }) {
-  const shownType = displayMode === "split" ? null : displayMode;
+  const shownType =
+    displayMode === "split" || displayMode === "mixed" ? null : displayMode;
   const hiddenType = shownType && OTHER_TYPE[shownType];
   const hiddenCount = hiddenType ? preview.typeCounts[hiddenType] : 0;
   const filtered = countCatalogFilters(settings) > 0;
@@ -435,32 +441,60 @@ function CatalogRow({
 
   return (
     <section aria-labelledby={headingId} className="space-y-2">
-      <h4
-        id={headingId}
-        className="flex items-baseline gap-2 text-xs font-semibold text-black/60"
-      >
-        {catalogLabel(row)}
-        <span className="font-normal text-black/45 tabular-nums">
-          {count(row.total, "title", "titles")}
-        </span>
-      </h4>
+      <div className="flex items-baseline justify-between gap-2">
+        <h4
+          id={headingId}
+          className="flex flex-wrap items-baseline gap-x-2 text-xs font-semibold text-black/60"
+        >
+          {row.type === "mixed" &&
+          !row.preset &&
+          row.total > 0 &&
+          row.total === typeCounts.movie + typeCounts.series ? (
+            <>
+              {count(typeCounts.movie, "movie", "movies")} ·{" "}
+              {count(typeCounts.series, "TV show", "TV shows")}
+            </>
+          ) : (
+            <>
+              {catalogLabel(row)}
+              <span className="font-normal text-black/45 tabular-nums">
+                {count(row.total, "title", "titles")}
+              </span>
+            </>
+          )}
+        </h4>
+        {row.type === "mixed" && more > 0 && onShowAll && (
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            className="shrink-0 cursor-pointer text-xs font-semibold underline underline-offset-2 hover:text-black/60"
+            onClick={onShowAll}
+          >
+            View all {row.total.toLocaleString("en")}
+          </button>
+        )}
+      </div>
       {row.titles.length === 0 ? (
         <p className="rounded-2xl border-2 border-dashed border-black/10 px-4 py-3 text-sm text-pretty text-black/55">
-          {newTitles
-            ? typeCounts[row.type] === 0
-              ? `No new ${nouns.other} detected yet, so this catalog stays empty in Stremio for now.`
-              : filtered
-                ? `No new ${nouns.one} matches the filters, so this catalog stays empty in Stremio.`
-                : "This catalog stays empty in Stremio."
-            : typeCounts[row.type] === 0
-              ? `This list has no ${nouns.other}, so this catalog stays empty in Stremio.${
-                  typeCounts[OTHER_TYPE[row.type]] > 0
-                    ? ` Set Show to ${showOnlyLabel(OTHER_TYPE[row.type])} in Settings to remove it.`
-                    : ""
-                }`
-              : filtered
-                ? `No ${nouns.one} of this list matches its filters, so this catalog stays empty in Stremio.`
-                : "This catalog stays empty in Stremio."}
+          {row.type === "mixed"
+            ? filtered
+              ? "No titles match the filters."
+              : "This catalog has no titles yet."
+            : newTitles
+              ? typeCounts[row.type] === 0
+                ? `No new ${nouns.other} detected yet, so this catalog stays empty in Stremio for now.`
+                : filtered
+                  ? `No new ${nouns.one} matches the filters, so this catalog stays empty in Stremio.`
+                  : "This catalog stays empty in Stremio."
+              : typeCounts[row.type] === 0
+                ? `This list has no ${nouns.other}, so this catalog stays empty in Stremio.${
+                    typeCounts[OTHER_TYPE[row.type]] > 0
+                      ? ` Set Show to ${showOnlyLabel(OTHER_TYPE[row.type])} in Settings to remove it.`
+                      : ""
+                  }`
+                : filtered
+                  ? `No ${nouns.one} of this list matches its filters, so this catalog stays empty in Stremio.`
+                  : "This catalog stays empty in Stremio."}
         </p>
       ) : (
         <ul
@@ -475,6 +509,7 @@ function CatalogRow({
             return (
               <li key={title.id} className="snap-start">
                 <PosterTile
+                  mixed={row.type === "mixed"}
                   key={candidates.join(" ")}
                   title={title}
                   posters={candidates}
@@ -529,10 +564,12 @@ function posterCandidates(
 function PosterTile({
   title,
   posters,
+  mixed = false,
   fill = false,
 }: {
   title: PreviewTitle;
   posters: string[];
+  mixed?: boolean;
   fill?: boolean;
 }) {
   const [attempt, setAttempt] = useState(0);
@@ -585,8 +622,10 @@ function PosterTile({
       <p className="mt-1.5 line-clamp-2 text-2xs leading-tight font-semibold">
         {title.name}
       </p>
-      {title.releaseInfo && (
+      {(mixed || title.releaseInfo) && (
         <p className="text-2xs leading-tight text-black/45 tabular-nums">
+          {mixed && (title.type === "movie" ? "Movie" : "TV show")}
+          {mixed && title.releaseInfo && " · "}
           {title.releaseInfo}
         </p>
       )}
@@ -694,6 +733,7 @@ function CatalogTitlesContent({
                   .slice(chunk * DIALOG_CHUNK, (chunk + 1) * DIALOG_CHUNK)
                   .map((title) => (
                     <DialogTile
+                      mixed={row.type === "mixed"}
                       key={title.id}
                       title={title}
                       posterSource={posterSource}
@@ -735,10 +775,12 @@ function CatalogTitlesContent({
 
 const DialogTile = memo(function DialogTile({
   title,
+  mixed,
   posterSource,
   rpdbApiKey,
 }: {
   title: PreviewTitle;
+  mixed: boolean;
   posterSource: PosterSource;
   rpdbApiKey: string;
 }) {
@@ -746,6 +788,7 @@ const DialogTile = memo(function DialogTile({
   return (
     <li>
       <PosterTile
+        mixed={mixed}
         key={candidates.join(" ")}
         title={title}
         posters={candidates}

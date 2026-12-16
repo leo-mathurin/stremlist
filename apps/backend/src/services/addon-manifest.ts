@@ -45,19 +45,23 @@ export async function buildAccountManifest(
     }
   }
 
+  const catalogs = buildManifestCatalogs(
+    await withAvailableGenres(lists, context?.authorizations),
+    {
+      newTitles: account.newTitlesCatalog,
+      newTitlesSettings: account.newTitlesSettings,
+      catalogNamePrefix: account.catalogNamePrefix,
+    },
+  );
   return {
     ...structuredClone(BASE_MANIFEST),
     id: manifestId(access, key),
     description: `${APP_DESCRIPTION}. Changelog: https://stremlist.com/changelog`,
     resources,
-    catalogs: buildManifestCatalogs(
-      await withAvailableGenres(lists, context?.authorizations),
-      {
-        newTitles: account.newTitlesCatalog,
-        newTitlesSettings: account.newTitlesSettings,
-        catalogNamePrefix: account.catalogNamePrefix,
-      },
-    ),
+    catalogs,
+    types: catalogs.some((catalog) => catalog.type === "mixed")
+      ? [...BASE_MANIFEST.types, "mixed"]
+      : [...BASE_MANIFEST.types],
     config: [
       {
         key: "rpdbApiKey",

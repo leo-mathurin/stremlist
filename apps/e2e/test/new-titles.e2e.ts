@@ -755,8 +755,7 @@ test(
       .getByRole("button", { name: "Settings for Stremlist New titles" })
       .click();
     await row.getByLabel("Catalog title").fill("Recent releases");
-    await row.getByLabel("Show", { exact: true }).click();
-    await page.getByRole("option", { name: "Movies only" }).click();
+    await row.getByRole("radio", { name: "Movies only" }).check();
     await row
       .getByRole("button", { name: "Move down, Recent releases" })
       .click();

@@ -47,7 +47,7 @@ const newTitlesPreviewBody = newTitlesSettingsSchema
 const previewBody = z.union([sourcePreviewBody, newTitlesPreviewBody]);
 const pageFields = {
   catalog: z.object({
-    type: z.enum(["movie", "series"]),
+    type: z.enum(["movie", "series", "mixed"]),
     preset: z.enum(CATALOG_PRESETS.map((preset) => preset.id)).nullable(),
   }),
   offset: z.number().int().min(0).max(100_000),

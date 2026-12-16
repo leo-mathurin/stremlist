@@ -126,7 +126,9 @@ async function runPrewarmBatch(
             ? (["movie", "series"] as const)
             : [list.displayMode];
         for (const type of types) {
-          const typed = metas.filter((meta) => meta.type === type);
+          const typed = metas.filter(
+            (meta) => type === "mixed" || meta.type === type,
+          );
           if (source) {
             await findPosters(
               source,

@@ -137,10 +137,12 @@ describe("merge rules", () => {
 
     expect(allowedDisplayModes(merged(WATCHLIST, [TOP_MOVIES]))).toEqual([
       "split",
+      "mixed",
       "movie",
     ]);
     expect(allowedDisplayModes(merged(TOP_MOVIES, [TOP_TV]))).toEqual([
       "split",
+      "mixed",
     ]);
     expect(
       listMergeProblem(

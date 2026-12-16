@@ -303,6 +303,25 @@ describe("catalog route degrades gracefully on fetch failure", () => {
 });
 
 describe("catalog pagination", () => {
+  it("sorts and pages across types only for a mixed catalog", async () => {
+    seedWatchlist("title-asc");
+    cache.seed(UUID_1, [
+      movie("tt0000001", { name: "Charlie" }),
+      movie("tt0000002", { type: "series", name: "Bravo" }),
+      movie("tt0000003", { name: "Alpha" }),
+    ]);
+    const url = `/${OWNER}/catalog/mixed/wl-${UUID_1}-mixed/skip=1.json`;
+    expect((await readJson(await app.request(url), metasBody)).metas).toEqual(
+      [],
+    );
+    db.getTable("lists")[0].display_mode = "mixed";
+    const page = await readJson(await app.request(url), metasBody);
+    expect(page.metas).toMatchObject([
+      { type: "series", name: "Bravo" },
+      { type: "movie", name: "Charlie" },
+    ]);
+  });
+
   it("serves Stremio pages of at most 100 items using the skip extra", async () => {
     seedWatchlist();
     cache.seed(UUID_1, numberedMovies(205));

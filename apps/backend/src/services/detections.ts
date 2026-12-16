@@ -328,7 +328,7 @@ export function selectNewTitlesCatalog(
   );
   return filterCatalog(
     sortCatalog(metas, sort, `new-titles:${accountId}`).filter(
-      (meta) => meta.type === type,
+      (meta) => type === "mixed" || meta.type === type,
     ),
     filters,
   );

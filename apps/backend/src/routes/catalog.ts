@@ -1,5 +1,5 @@
 import type { TitleType } from "@stremlist/shared/constants";
-import { DEFAULT_NEW_TITLES_SETTINGS } from "@stremlist/shared/manifest-catalogs";
+import { defaultNewTitlesSettings } from "@stremlist/shared/manifest-catalogs";
 import { queuedCatalogCopy } from "@stremlist/shared/provider-queue";
 import {
   sourceProblemCopy,
@@ -89,11 +89,6 @@ async function serveCatalog(c: Context) {
   const accountKey = c.req.param("accountKey");
   const requestedType = c.req.param("type");
   const catalogId = (routeParam(c, "id") ?? "").replace(/\.json$/u, "");
-  const titleType: TitleType | null =
-    requestedType === "movie" || requestedType === "series"
-      ? requestedType
-      : null;
-
   try {
     if (!accountKey || !requestedType || !catalogId) {
       console.warn(
@@ -103,7 +98,11 @@ async function serveCatalog(c: Context) {
       return c.json({ metas: [] });
     }
 
-    if (!titleType) {
+    if (
+      requestedType !== "movie" &&
+      requestedType !== "series" &&
+      requestedType !== "mixed"
+    ) {
       return c.json({ metas: [] });
     }
 
@@ -133,9 +132,14 @@ async function serveCatalog(c: Context) {
         return c.json({ metas: [] });
       }
       const settings =
-        access.account.newTitlesSettings ?? DEFAULT_NEW_TITLES_SETTINGS;
+        access.account.newTitlesSettings ??
+        defaultNewTitlesSettings(visibleLists(access, context.lists));
       const { type, preset } = parsedCatalog;
-      if (settings.displayMode !== "split" && settings.displayMode !== type) {
+      if (
+        settings.displayMode === "split"
+          ? type === "mixed"
+          : settings.displayMode !== type
+      ) {
         return c.json({ metas: [] });
       }
       if (preset && !settings.catalogSettings?.presets?.includes(preset)) {
@@ -160,7 +164,7 @@ async function serveCatalog(c: Context) {
       visibleLists(access, context.lists).find(
         (candidate) => candidate.id === parsedCatalog.listId,
       ) ?? null;
-    if (!list) {
+    if (!list || (requestedType === "mixed" && list.displayMode !== "mixed")) {
       console.warn(`List not found for ${accountKey}: ${parsedCatalog.listId}`);
       return c.json({ metas: [] });
     }
@@ -186,7 +190,9 @@ async function serveCatalog(c: Context) {
 
     const search = extra.get("search");
     const filteredMetas = filterCatalog(
-      listData.metas.filter((item) => item.type === requestedType),
+      requestedType === "mixed"
+        ? listData.metas
+        : listData.metas.filter((item) => item.type === requestedType),
       selection.filters,
     );
     const localizedNames = search?.trim()
@@ -208,17 +214,14 @@ async function serveCatalog(c: Context) {
 
     return c.json({ metas });
   } catch (err) {
-    if (
-      err instanceof ListUnavailableError &&
-      err.hasInformationCard &&
-      titleType
-    ) {
+    if (err instanceof ListUnavailableError && err.hasInformationCard) {
       console.warn(
         `Catalog unavailable for ${accountKey} (${err.queued ? "queued" : err.reason}): ${requestedType}/${catalogId}`,
       );
       if (catalogExtra(c).has("search")) {
         return c.json({ metas: [] });
       }
+      const titleType = requestedType === "series" ? "series" : "movie";
       return c.json({
         metas: [
           err.queued

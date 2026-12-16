@@ -189,16 +189,8 @@ test("merging a chart turns off Date added and TV shows only, with the reasons",
     );
   }
   await browser.keyboard.press("Escape");
-  await screen.getByLabel("Show", { exact: true }).first().tap();
-  await expect(screen.getByRole("option", "TV shows only")).toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
-  await expect(screen.getByRole("option", "Movies only")).not.toHaveAttribute(
-    "aria-disabled",
-    "true",
-  );
-  await browser.keyboard.press("Escape");
+  await expect(screen.getByRole("radio", "TV shows only")).toBeDisabled();
+  await expect(screen.getByRole("radio", "Movies only")).toBeEnabled();
 
   await saveButton(screen).tap();
   await expect(screen.getByText(SAVED_REINSTALL)).toBeVisible();
@@ -518,16 +510,11 @@ test("a movie chart and a TV chart in one List show both, with the reasons", asy
       "Date added sorting is off: Top 250 Movies and Top 250 TV Shows do not give the date when each title was added.",
     ),
   ).toBeVisible();
-  const show = screen.getByLabel("Show", { exact: true }).first();
-  await expect(show).toHaveText("Movies & TV shows");
-  await show.tap();
+  await expect(screen.getByRole("radio", "Separate")).toBeChecked();
+  await expect(screen.getByRole("radio", "Together")).toBeEnabled();
   for (const option of ["Movies only", "TV shows only"]) {
-    await expect(screen.getByRole("option", option)).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
+    await expect(screen.getByRole("radio", option)).toBeDisabled();
   }
-  await screen.getByRole("option", "Movies & TV shows").tap();
 
   await saveButton(screen).tap();
   await expect(screen.getByText(SAVED_REINSTALL)).toBeVisible();

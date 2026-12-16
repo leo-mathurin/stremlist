@@ -1,5 +1,4 @@
 import { useId, useState } from "react";
-import { DISPLAY_MODE_OPTIONS } from "@stremlist/shared/constants";
 import { NEW_TITLES_SORT_OPTIONS } from "@stremlist/shared/manifest-catalogs";
 import type { PosterSource } from "@stremlist/shared/poster";
 import type { SourceId } from "@stremlist/shared/providers";
@@ -32,6 +31,7 @@ import CatalogFilterSettings, {
   DiscoverOnlyBadge,
 } from "./CatalogFilterSettings";
 import CatalogPreview from "./CatalogPreview";
+import { DisplayModeField } from "./DisplayModeField";
 import { CatalogOrderControls, RowActions } from "./ListRowParts";
 
 function plural(count: number, one: string, other: string) {
@@ -106,7 +106,7 @@ export default function NewTitlesRow({
   const previewId = useId();
   const titleId = useId();
   const sortId = useId();
-  const showId = useId();
+
   const title = newTitlesTitle(settings);
   const waiting = summary?.waitingLists ?? 0;
 
@@ -222,8 +222,8 @@ export default function NewTitlesRow({
               {waiting > 0 &&
                 ` Stremlist could not read ${plural(waiting, "list", "lists")} in full yet, so it cannot compare ${waiting === 1 ? "it" : "them"}.`}
             </p>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
+            <div className="flex flex-wrap gap-3">
+              <div className="min-w-0 flex-[2_1_11rem]">
                 <Label
                   htmlFor={titleId}
                   variant="caption"
@@ -241,35 +241,10 @@ export default function NewTitlesRow({
                   placeholder={NEW_TITLES_FALLBACK_TITLE}
                 />
               </div>
-              <div>
-                <Label
-                  htmlFor={showId}
-                  variant="caption"
-                  className="mb-1 block"
-                >
-                  Show
-                </Label>
-                <Select
-                  value={settings.displayMode}
-                  onValueChange={(value) => {
-                    const mode = DISPLAY_MODE_OPTIONS.find(
-                      (option) => option.value === value,
-                    )?.value;
-                    if (mode) onFieldChange("displayMode", mode);
-                  }}
-                >
-                  <SelectTrigger id={showId} className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {DISPLAY_MODE_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {option.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <DisplayModeField
+                value={settings.displayMode}
+                choose={(mode) => onFieldChange("displayMode", mode)}
+              />
             </div>
 
             <CatalogOrderControls

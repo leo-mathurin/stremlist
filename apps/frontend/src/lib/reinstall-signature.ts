@@ -47,7 +47,7 @@ function listGenres(row: SignatureRow, known: KnownSourceGenres) {
   return listSources(row).flatMap((source) => {
     const genres = known[sourceKey(source)];
     if (!genres) return [];
-    return row.displayMode === "split"
+    return row.displayMode === "split" || row.displayMode === "mixed"
       ? [...genres.movie, ...genres.series]
       : genres[row.displayMode];
   });

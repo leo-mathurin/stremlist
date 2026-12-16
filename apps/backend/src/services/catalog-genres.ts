@@ -23,7 +23,7 @@ export async function withAvailableGenres(
       const genres = summaries.flatMap((summary) =>
         !summary
           ? []
-          : list.displayMode === "split"
+          : list.displayMode === "split" || list.displayMode === "mixed"
             ? [...summary.movie, ...summary.series]
             : summary[list.displayMode],
       );
