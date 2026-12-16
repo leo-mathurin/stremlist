@@ -182,7 +182,9 @@ jobs:
           fi
 
   e2e:
-    name: E2E (${{ matrix.suite }} ${{ matrix.shard }}/2)
+    name: ${{ matrix.suite == 'tvdb' && 'TheTVDB (live)' || format('E2E ({0} {1}/2)', matrix.suite, matrix.shard) }}
+    # An upstream outage must not block the deterministic suites.
+    continue-on-error: ${{ matrix.suite == 'tvdb' }}
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -191,12 +193,14 @@ jobs:
       matrix:
         suite: [integration, toolkit]
         shard: [1, 2]
+        include:
+          - suite: tvdb
     steps:
       - uses: actions/checkout@v4
 
       - uses: ./.github/actions/setup
         with:
-          supabase: ${{ matrix.suite == 'integration' }}
+          supabase: ${{ matrix.suite != 'toolkit' }}
 
       - name: Cache Chromium
         uses: actions/cache@v4
@@ -212,7 +216,7 @@ jobs:
           bun run --cwd apps/e2e e2e-web install chromium --with-deps
 
       - name: Start local R2-compatible store
-        if: matrix.suite == 'integration'
+        if: matrix.suite != 'toolkit'
         run: |
           docker run --rm -d --name stremlist-e2e-r2 \
             -p 127.0.0.1:7431:9000 \
@@ -221,7 +225,7 @@ jobs:
             rustfs/rustfs:1.0.1 /data
 
       - name: Start local Supabase (db + REST only)
-        if: matrix.suite == 'integration'
+        if: matrix.suite != 'toolkit'
         run: supabase start -x gotrue,realtime,storage-api,imgproxy,studio,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta
 
       - wait: install
@@ -232,10 +236,22 @@ jobs:
 
       - name: Run E2E integration tests
         if: matrix.suite == 'integration'
-        run: bun run --filter @stremlist/e2e test:e2e --shard ${{ matrix.shard }}/2
+        run: bun run --filter @stremlist/e2e test:e2e --exclude-tag live-tvdb --shard ${{ matrix.shard }}/2
+
+      - name: Verify TheTVDB posters with the live API
+        if: matrix.suite == 'tvdb' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]'
+        env:
+          TVDB_LIVE_API_KEY: ${{ secrets.TVDB_LIVE_API_KEY }}
+        run: |
+          if [ -z "$TVDB_LIVE_API_KEY" ]; then
+            echo "::error::TVDB_LIVE_API_KEY is missing"
+            exit 1
+          fi
+          STREMLIST_LIVE_TESTS=1 bun run --cwd apps/backend vp test run src/titles/test/poster-source.live.test.ts src/titles/test/title-posters.live.test.ts
+          bun run --filter @stremlist/e2e test:e2e --tag live-tvdb
 
       - name: Upload E2E report
-        if: always()
+        if: always() && matrix.suite != 'tvdb'
         uses: actions/upload-artifact@v4
         with:
           name: e2e-${{ matrix.suite }}-${{ matrix.shard }}

@@ -1,3 +1,4 @@
+import { stremioHosts } from "./stremio.fixture.js";
 import { plexHosts } from "./plex.fixture.js";
 import type { FixtureRequest } from "./fetch.fixture.js";
 import {
@@ -817,6 +818,8 @@ installFetchFixture({
     "query.wikidata.org": wikidata,
     "api.graphql.imdb.com": imdb,
     "api.themoviedb.org": tmdb,
-    "v3-cinemeta.strem.io": cinemetaWithoutTitles,
+    ...(process.env.E2E_WATCH_STREMIO
+      ? stremioHosts
+      : { "v3-cinemeta.strem.io": cinemetaWithoutTitles }),
   },
 });

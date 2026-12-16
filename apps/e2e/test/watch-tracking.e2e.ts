@@ -1,7 +1,6 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { deflateSync } from "node:zlib";
 import { expect } from "../integration-expect.js";
 import { test } from "../integration-browser.js";
 import type { WatchTrackingStatus } from "@stremlist/shared/watch-tracking";
@@ -19,15 +18,20 @@ import { startFixtureBackend } from "../helpers/fixture-backend.js";
 import { configureUrl } from "../helpers/configure.js";
 import { routePageTo } from "../helpers/page-backend.js";
 import { BACKEND_URL } from "../env.js";
-import { type FakeStremio, isFakeStremio } from "../helpers/fake-stremio.js";
+import {
+  type FakeStremio,
+  isFakeStremio,
+  LAST_WATCHED,
+  SHOW,
+  movie,
+  series,
+} from "../helpers/fake-stremio.js";
 import { isRecord, optional, parseJson, parsed } from "../helpers/json.js";
 
 const CRON_SECRET = "e2e-cron-secret";
 const AUTH_KEY = "fixture-stremio-session";
 const MOVIE = "tt0111161";
 const SEEN_BEFORE = "tt0068646";
-const SHOW = "tt0903747";
-const LAST_WATCHED = "2026-11-12T20:40:00.000Z";
 
 let backend: FixtureBackend;
 let dir: string;
@@ -97,41 +101,6 @@ function isShowsWrite(value: unknown): value is {
       ),
     )
   );
-}
-
-function watchedField(episodes: number[]) {
-  const bits = episodes.reduce((sum, episode) => sum | (1 << (episode - 1)), 0);
-  const last = Math.max(...episodes);
-  const encoded = deflateSync(Buffer.from([bits])).toString("base64");
-  return `${SHOW}:1:${last}:${last}:${encoded}`;
-}
-
-function movie(id: string, timesWatched: number, mtime: string) {
-  return {
-    _id: id,
-    type: "movie",
-    _mtime: mtime,
-    state: {
-      timesWatched,
-      timeWatched: 0,
-      duration: 0,
-      video_id: id,
-      ...(timesWatched > 0 && { lastWatched: LAST_WATCHED }),
-    },
-  };
-}
-
-function series(episodes: number[], mtime: string) {
-  return {
-    _id: SHOW,
-    type: "series",
-    _mtime: mtime,
-    state: {
-      watched: watchedField(episodes),
-      lastWatched: LAST_WATCHED,
-      timesWatched: 1,
-    },
-  };
 }
 
 async function call(path: string, init: RequestInit & { json?: unknown } = {}) {
