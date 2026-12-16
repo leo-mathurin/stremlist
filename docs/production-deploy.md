@@ -94,7 +94,10 @@ to a v1 deployment does not work.
 ## Sequence
 
 The workflow starts when `CI` passes on the push to `main`. It does not start
-when `CI` fails, so a red `main` never reaches production.
+when `CI` fails, so a red `main` never reaches production. Production dependency
+advisories run in the separate [`advisories.yml`](../.github/workflows/advisories.yml)
+workflow so an upstream transitive advisory stays visible without silently
+skipping a release.
 
 1. **Release commit.** The commit to release is the merge commit, or the
    `chore(release): vX.Y.Z [skip ci]` commit that the CI `version-bump` job
