@@ -89,7 +89,10 @@ async function getWatchHistory(connection: ConnectionAccess) {
   const options = { maxItems: MAX_MEMBERSHIP_ITEMS };
   const [movies, shows] = await Promise.all([
     traktGetAll("/sync/watched/movies", traktItemSchema, connection, options),
-    traktGetAll("/sync/watched/shows", watchedShowSchema, connection, options),
+    traktGetAll("/sync/watched/shows", watchedShowSchema, connection, {
+      ...options,
+      query: { extended: "progress" },
+    }),
   ]);
   return parseWatched(movies.items, shows.items);
 }
