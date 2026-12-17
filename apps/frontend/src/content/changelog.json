@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.29.0",
+    "date": "December 17, 2026",
+    "changes": [
+      {
+        "type": "enhancement",
+        "label": "Feature",
+        "text": "Hide watched titles using any combination of Stremio, Trakt, Simkl and MDBList."
+      }
+    ]
+  },
+  {
     "version": "v2.28.0",
     "date": "December 16, 2026",
     "changes": [
