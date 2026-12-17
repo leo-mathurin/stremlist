@@ -673,18 +673,7 @@ function validRating(value: number | null | undefined) {
   return rating >= 1 && rating <= 10 ? rating : null;
 }
 
-async function getMembership(connection: ConnectionAccess) {
-  const [watchlistItems, watched, rated] = await Promise.all([
-    readAllItems(connection, "/watchlist/items").then((read) => read.items),
-    readAllSync(connection, "/sync/watched").then((read) => read.sync),
-    readAllSync(connection, "/sync/ratings").then((read) => read.sync),
-  ]);
-
-  const watchlist = watchlistItems.flatMap((item) => {
-    const id = imdbIdOf(item.ids, item.imdb_id);
-    return id ? [id] : [];
-  });
-
+function parseWatched(watched: SyncPage) {
   const watchedIds = new Set<string>();
   for (const ids of [
     ...(watched.movies ?? []).map((row) => row.movie?.ids),
@@ -707,6 +696,24 @@ async function getMembership(connection: ConnectionAccess) {
     }
   }
 
+  return {
+    watched: [...watchedIds],
+    watchedEpisodes: [...new Set(watchedEpisodes)],
+  };
+}
+
+async function getMembership(connection: ConnectionAccess) {
+  const [watchlistItems, watched, rated] = await Promise.all([
+    readAllItems(connection, "/watchlist/items").then((read) => read.items),
+    readAllSync(connection, "/sync/watched").then((read) => read.sync),
+    readAllSync(connection, "/sync/ratings").then((read) => read.sync),
+  ]);
+
+  const watchlist = watchlistItems.flatMap((item) => {
+    const id = imdbIdOf(item.ids, item.imdb_id);
+    return id ? [id] : [];
+  });
+
   const ratings: Record<string, number> = {};
   for (const [ids, value] of [
     ...(rated.movies ?? []).map((row) => [row.movie?.ids, row.rating] as const),
@@ -719,8 +726,7 @@ async function getMembership(connection: ConnectionAccess) {
 
   return {
     watchlist: [...new Set(watchlist)],
-    watched: [...watchedIds],
-    watchedEpisodes: [...new Set(watchedEpisodes)],
+    ...parseWatched(watched),
     ratings,
   };
 }
@@ -1017,6 +1023,15 @@ export const mdblistProvider: ProviderAdapter = {
   actions: {
     kinds: ["watchlist", "watched", "rating"],
     getMembership,
+    async getWatchHistory(connection) {
+      const { sync } = await readAllSync(connection, "/sync/watched");
+      const history = parseWatched(sync);
+      for (const { season } of sync.seasons) {
+        const id = imdbIdOf(season?.show?.ids);
+        if (id) history.watched.push(id);
+      }
+      return history;
+    },
     perform,
     affectedSources(intent) {
       switch (intent.kind) {

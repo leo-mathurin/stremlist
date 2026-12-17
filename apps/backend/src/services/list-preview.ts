@@ -278,7 +278,7 @@ async function presentPreview(
   const main = selected.flatMap(({ catalog, items }) =>
     catalog.preset ? [] : items,
   );
-  const { hidden, status } = await watchVisibility(
+  const { hidden, status, missingSources } = await watchVisibility(
     viewer,
     settings.catalogSettings?.hideWatched,
     main,
@@ -300,6 +300,7 @@ async function presentPreview(
       ? {
           watched: {
             status,
+            missingSources,
             count: hidden.size,
             examples: main
               .filter((t) => hidden.has(t.id))

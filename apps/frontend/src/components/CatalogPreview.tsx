@@ -1,3 +1,4 @@
+import { sourceName } from "./history/options";
 import { WatchStatusContext } from "./WatchStatusContext";
 import {
   Collapsible,
@@ -972,7 +973,16 @@ function WatchSummary({
   retry: () => void;
 }) {
   const [instant, setInstant] = useState(false);
-  const { status, examples } = watched;
+  const { status, examples, missingSources } = watched;
+  const missing = missingSources?.map(sourceName).join(", ");
+  if (missing && status !== "partial") {
+    return (
+      <PreviewMessage
+        tone="info"
+        onRetry={retry}
+      >{`Could not read ${missing}. Watched titles are visible for now.`}</PreviewMessage>
+    );
+  }
   if (status === "unlinked" || status === "unavailable") {
     return (
       <PreviewMessage
@@ -1053,7 +1063,18 @@ function WatchSummary({
       {status === "partial" && (
         <p className="flex items-start gap-1.5 text-xs text-black/65">
           <Info className="mt-px size-3.5 shrink-0" aria-hidden="true" />
-          Some titles could not be checked. They stay visible.
+          {missing
+            ? `Could not read ${missing}. Using the other selected histories.`
+            : "Some titles could not be checked. They stay visible."}
+          {missing && (
+            <button
+              type="button"
+              className="shrink-0 font-semibold underline"
+              onClick={retry}
+            >
+              Try again
+            </button>
+          )}
         </p>
       )}
     </div>

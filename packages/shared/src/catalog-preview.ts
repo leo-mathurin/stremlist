@@ -1,3 +1,4 @@
+import type { WatchSource } from "./catalog-settings";
 import type { TitleType } from "./constants";
 import type { ListCatalog } from "./manifest-catalogs";
 import type { SourceId } from "./providers";
@@ -52,6 +53,7 @@ export interface CatalogPreview {
   typeCounts: { movie: number; series: number };
   catalogs: CatalogPreviewRow[];
   watched?: {
+    missingSources?: WatchSource[];
     count: number;
     examples: PreviewTitle[];
     status: "ok" | "unlinked" | "unavailable" | "partial";

@@ -112,11 +112,18 @@ export function useCatalogPreview({
   const source = subjectSource(subject);
   const shownSource = useRef<string | null>(null);
   const connections = use(ConnectionsContext);
-  const connectionKey =
+  const listConnectionKey =
     subject.kind === "list"
       ? previewConnectionKey(subject.list, connections)
       : "";
   const nextBody = previewBody(subject, accountKey);
+  const histories = nextBody.catalogSettings.hideWatched;
+  const connectionKey = Array.isArray(histories)
+    ? JSON.stringify([
+        listConnectionKey,
+        connections.filter((c) => histories.some((id) => id === c.provider)),
+      ])
+    : listConnectionKey;
   const bodyKey = JSON.stringify(nextBody);
   const [shown, setShown] = useState({ key: bodyKey, body: nextBody });
   if (shown.key !== bodyKey) setShown({ key: bodyKey, body: nextBody });

@@ -1,6 +1,13 @@
+import {
+  WATCH_SOURCES,
+  type WatchSource,
+  type CatalogSettings,
+} from "@stremlist/shared/catalog-settings";
+import { ConnectionsContext } from "@/hooks/useCatalogPreview";
+import { WatchHistoryMenu } from "./history/WatchHistoryMenu";
+import { sourceName } from "./history/options";
 import { use, useId } from "react";
 import { Eye, EyeOff, Loader2, Info } from "lucide-react";
-import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import { describeSourceRef } from "@stremlist/shared/providers";
 import type { SourceId } from "@stremlist/shared/providers";
 import { Button } from "@/components/ui/button";
@@ -23,7 +30,7 @@ function overlap(sources: SourceId[]) {
       progress = true;
   }
   return progress
-    ? "This list already uses viewing progress. Your Stremio history may differ."
+    ? "This list already uses viewing progress. Your selected histories may differ."
     : null;
 }
 
@@ -36,19 +43,58 @@ export function WatchStatusField({
   onChange: (value: CatalogSettings) => void;
   sources?: SourceId[];
 }) {
-  const { linked, action, busy } = use(WatchStatusContext);
+  const { linked, action, busy, connectProvider, canConnect } =
+    use(WatchStatusContext);
+  const connections = use(ConnectionsContext);
   const name = useId();
-  const checked = !!settings.hideWatched;
-  const warning = checked && linked && overlap(sources);
-  const choose = (hide: boolean) =>
-    onChange({ ...settings, hideWatched: hide ? true : undefined });
-  if (!action && !linked) return null;
+  const selected: WatchSource[] =
+    settings.hideWatched === true ? ["stremio"] : (settings.hideWatched ?? []);
+  const checked = selected.length > 0;
+  const update = (next: WatchSource[]) =>
+    onChange({
+      ...settings,
+      hideWatched: !next.length
+        ? undefined
+        : next.length === 1 && next[0] === "stremio"
+          ? true
+          : next,
+    });
+  const options = WATCH_SOURCES.map((id) => {
+    const connection = connections.find((c) => c.provider === id);
+    const expired = !!connection?.needsRenewalSince;
+    const connected = id === "stremio" ? linked : !!connection && !expired;
+    const active = selected.includes(id);
+    return {
+      id,
+      selected: active,
+      connected,
+      expired,
+      toggle: () =>
+        update(
+          WATCH_SOURCES.filter((s) =>
+            s === id ? !active : selected.includes(s),
+          ),
+        ),
+    };
+  });
+  const first = options.find((o) => o.connected);
+  const warning = checked && first && overlap(sources);
+  const choose = (hide: boolean) => {
+    if (!hide) update([]);
+    else if (first && !checked) update([first.id]);
+  };
+  if (!action && !first) return null;
+  const available = options.filter((o) => o.connected || o.selected);
+  const connectable = options.filter(
+    (o) => o.id !== "stremio" && canConnect?.(o.id),
+  );
+  const alone = available.length === 1;
   return (
     <div className="mt-3 space-y-2">
-      {linked ? (
+      {first ? (
         <fieldset className="min-w-0" aria-describedby={name + "-hint"}>
           <legend className="mb-1 text-xs font-semibold text-black/60">
-            Watch status in Stremio
+            Watch status
           </legend>
           <div className="grid grid-cols-2 gap-1.5">
             {[false, true].map((hide) => {
@@ -76,12 +122,20 @@ export function WatchStatusField({
               );
             })}
           </div>
+          {checked && !alone && (
+            <WatchHistoryMenu
+              options={available}
+              describedBy={name + "-hint"}
+            />
+          )}
           <p
             id={name + "-hint"}
             className="mt-1.5 text-xs text-pretty text-black/55"
           >
             {checked
-              ? "Shows return when a new episode airs."
+              ? alone
+                ? `We use your ${sourceName(first.id)} watch history to hide watched titles. Shows return when a new episode airs.`
+                : "We hide movies you’ve seen and shows you’re caught up on. Shows return when a new episode airs."
               : "You can hide movies you’ve seen and shows you’re caught up on."}
           </p>
         </fieldset>
@@ -107,7 +161,7 @@ export function WatchStatusField({
                         ? "Connect Stremio with a private Addon URL."
                         : checked
                           ? "Reconnect to hide watched titles again."
-                          : "Use your Stremio history to show only what’s left to watch."}
+                          : "Connect an account to see only what’s left to watch."}
                 </p>
               </div>
             </div>
@@ -138,6 +192,22 @@ export function WatchStatusField({
                 )}
                 {busy ? "Connecting…" : actionLabels[action.kind]}
               </Button>
+              {action.kind === "connect" &&
+                connectProvider &&
+                !busy &&
+                connectable.map((o) => (
+                  <Button
+                    key={o.id}
+                    type="button"
+                    size="pill-sm"
+                    variant="quiet"
+                    onClick={() => {
+                      if (o.id !== "stremio") connectProvider(o.id);
+                    }}
+                  >
+                    {o.expired ? "Reconnect" : "Connect"} {sourceName(o.id)}
+                  </Button>
+                ))}
             </div>
           </div>
         )
