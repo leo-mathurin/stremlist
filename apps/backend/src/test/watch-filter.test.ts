@@ -415,6 +415,56 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
+it("hides caught-up Trakt shows across pages even when the next episode is scheduled", async () => {
+  vi.stubEnv("TRAKT_CLIENT_ID", "trakt-app");
+  const { id } = seedAccount();
+  seedConnection(id, "trakt");
+  const behind = movie("tt31710249", { type: "series" });
+  const caughtUpShow = movie("tt15203646", { type: "series" });
+  const titles = [behind, caughtUpShow];
+  server.use(
+    http.get("https://api.trakt.tv/sync/watched/movies", () =>
+      HttpResponse.json([]),
+    ),
+    http.get("https://api.trakt.tv/sync/watched/shows", ({ request }) => {
+      const query = new URL(request.url).searchParams;
+      const second = query.get("page") === "2";
+      const episodes = second
+        ? [{ number: 1 }, { number: 2 }]
+        : [{ number: 1 }];
+      return HttpResponse.json(
+        [
+          {
+            show: { ids: { imdb: second ? caughtUpShow.id : behind.id } },
+            seasons:
+              query.get("extended") === "progress"
+                ? [{ number: 1, episodes }]
+                : undefined,
+          },
+        ],
+        { headers: { "X-Pagination-Page-Count": "2" } },
+      );
+    }),
+    ...titles.map((title) =>
+      http.get(
+        "https://v3-cinemeta.strem.io/meta/series/" + title.id + ".json",
+        () => {
+          const videos = episodes.map((e) => ({
+            ...e,
+            id: title.id + ":1:" + e.episode,
+            released: e.episode === 3 ? "2099-01-01" : e.released,
+          }));
+          return HttpResponse.json({ meta: { videos } });
+        },
+      ),
+    ),
+  );
+  expect(await watchVisibility(id, ["trakt"], titles)).toEqual({
+    status: "ok",
+    hidden: new Set([caughtUpShow.id]),
+  });
+});
+
 it("combines episodes across accounts and keeps filtering if a source is disconnected", async () => {
   vi.stubEnv("TRAKT_CLIENT_ID", "trakt-app");
   const { id } = seedAccount();
