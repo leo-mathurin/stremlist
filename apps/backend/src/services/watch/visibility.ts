@@ -1,3 +1,7 @@
+import type { WatchSource } from "@stremlist/shared/catalog-settings";
+import { getConnectionAccess } from "../connections";
+import { getProvider, isProviderEnabled } from "../../providers/registry";
+import type { Membership } from "../../providers/types";
 import type { CatalogPreview } from "@stremlist/shared/catalog-preview";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
@@ -14,9 +18,14 @@ import { linkOf } from "./state";
 
 type Title = Pick<StremioMeta, "id" | "type">;
 type Status = NonNullable<CatalogPreview["watched"]>["status"];
-type Visibility = { status: Status; hidden: Set<string> };
+type Visibility = {
+  status: Status;
+  hidden: Set<string>;
+  missingSources?: WatchSource[];
+};
 function visible(status: Status = "ok") {
-  return { status, hidden: new Set<string>() };
+  const result: Visibility = { status, hidden: new Set() };
+  return result;
 }
 
 export function caughtUp(
@@ -39,7 +48,7 @@ const snapshots = new LruCache<string, Promise<Map<string, number>>>({
   maxEntries: 30,
   ttlMs: 60_000,
 });
-const decisions = new LruCache<string, boolean>({
+const libraryItems = new LruCache<string, LibraryItem>({
   maxEntries: 20_000,
   ttlMs: 60_000,
 });
@@ -50,22 +59,48 @@ export async function fromLibrary(
   episodes = seriesVideos,
   now = Date.now(),
   signal?: AbortSignal,
+  history?: { watched: Set<string>; episodes: Set<string> },
 ) {
   const result = visible();
   const byId = new Map(items.map((item) => [item._id, item]));
-  await mapWithConcurrency(titles, 5, async (title) => {
-    signal?.throwIfAborted();
-    const item = byId.get(title.id);
-    if (!item || item.type !== title.type) return;
-    if (item.type === "movie") {
-      if (movieWatched(item)) result.hidden.add(title.id);
-      return;
+  const shows: Title[] = [];
+  for (const title of titles) {
+    if (title.type === "series") {
+      shows.push(title);
+      continue;
     }
-    const field = item.state?.watched;
-    if (!field) return;
+    const item = byId.get(title.id);
+    if (
+      history?.watched.has(title.id) ||
+      (item?.type === "movie" && movieWatched(item))
+    )
+      result.hidden.add(title.id);
+  }
+  const deadline =
+    signal &&
+    new Promise<SeriesVideo[]>((resolve) => {
+      signal.addEventListener("abort", () => resolve([]), { once: true });
+    });
+  await mapWithConcurrency(shows, 5, async (title) => {
+    const item = byId.get(title.id);
+    const marked = history?.watched.has(title.id);
+    const field = item?.type === "series" ? item.state?.watched : undefined;
+    if (!field && !marked) return;
     try {
-      const videos = await episodes(title.id);
+      signal?.throwIfAborted();
+      const read = episodes(title.id);
+      const videos = await (deadline ? Promise.race([read, deadline]) : read);
       const watched = watchedVideos(field, videos);
+      if (marked) {
+        for (const video of videos) {
+          if (
+            history?.episodes.has(
+              `${title.id}:${video.season}:${video.episode}`,
+            )
+          )
+            watched.add(video.id);
+        }
+      }
       const done = watched.size ? caughtUp(videos, watched, now) : null;
       if (done == null) result.status = "partial";
       if (done) result.hidden.add(title.id);
@@ -76,7 +111,7 @@ export async function fromLibrary(
   return result;
 }
 
-async function current(
+async function stremioItems(
   accountId: string,
   titles: Title[],
   signal: AbortSignal,
@@ -87,7 +122,7 @@ async function current(
     .eq("account_id", accountId)
     .maybeSingle();
   if (error) throw error;
-  if (!data) return visible("unlinked");
+  if (!data) return null;
   signal.throwIfAborted();
   const link = linkOf(data.auth_key);
   const auth = decryptSecret(data.auth_key);
@@ -102,61 +137,137 @@ async function current(
     snapshots.set(link, snapshot);
   }
   const meta = await snapshot;
-  const result = visible();
-  const missing: Title[] = [];
-  const cacheKey = (t: Title) => [link, t.type, t.id, meta.get(t.id)].join("/");
-  for (const t of titles) {
-    if (!meta.has(t.id)) continue;
-    const value = decisions.get(cacheKey(t));
-    if (value === undefined) missing.push(t);
-    else if (value) result.hidden.add(t.id);
+  const items: LibraryItem[] = [];
+  const missing: string[] = [];
+  const key = (id: string) => [link, id, meta.get(id)].join("/");
+  for (const { id } of titles) {
+    if (!meta.has(id)) continue;
+    const item = libraryItems.get(key(id));
+    if (item) items.push(item);
+    else missing.push(id);
   }
   for (let i = 0; i < missing.length; i += 100) {
     signal.throwIfAborted();
-    const batch = missing.slice(i, i + 100);
-    const items = await readLibraryItems(
-      auth,
-      batch.map((t) => t.id),
-    );
-    const read = await fromLibrary(
-      batch,
-      items,
-      seriesVideos,
-      Date.now(),
-      signal,
-    );
-    if (read.status === "partial") result.status = "partial";
-    for (const t of batch) {
-      const hide = read.hidden.has(t.id);
-      if (read.status === "ok" || hide) decisions.set(cacheKey(t), hide);
-      if (hide) result.hidden.add(t.id);
+    const batch = await readLibraryItems(auth, missing.slice(i, i + 100));
+    for (const item of batch) {
+      libraryItems.set(key(item._id), item);
+      items.push(item);
     }
+  }
+  return items;
+}
+
+type History = Pick<Membership, "watched" | "watchedEpisodes">;
+const histories = new LruCache<string, Promise<History>>({
+  maxEntries: 30,
+  ttlMs: 60_000,
+});
+
+async function providerHistory(
+  accountId: string,
+  provider: Exclude<WatchSource, "stremio">,
+) {
+  const actions = getProvider(provider).actions;
+  if (!actions?.getWatchHistory || !isProviderEnabled(provider)) return null;
+  const connection = await getConnectionAccess(accountId, provider, {
+    throwOnReadError: true,
+  });
+  if (!connection) return null;
+  const key = JSON.stringify([accountId, provider, connection.authorization]);
+  const cached = histories.get(key);
+  if (cached) return cached;
+  const pending = actions
+    .getWatchHistory(connection)
+    .catch((error: unknown) => {
+      histories.delete(key);
+      throw error;
+    });
+  histories.set(key, pending);
+  return pending;
+}
+
+async function current(
+  accountId: string,
+  sources: WatchSource[],
+  titles: Title[],
+  signal: AbortSignal,
+) {
+  const history = { watched: new Set<string>(), episodes: new Set<string>() };
+  const items: LibraryItem[] = [];
+  const missingSources: WatchSource[] = [];
+  let failed = false;
+  await Promise.all(
+    sources.map(async (source) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const read =
+          source === "stremio"
+            ? stremioItems(accountId, titles, signal)
+            : providerHistory(accountId, source);
+        const data = await Promise.race([
+          read,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(
+              () => reject(new Error("History timed out")),
+              4000,
+            );
+          }),
+        ]);
+        if (!data) missingSources.push(source);
+        else if (Array.isArray(data)) items.push(...data);
+        else {
+          for (const id of data.watched) history.watched.add(id);
+          for (const id of data.watchedEpisodes) history.episodes.add(id);
+        }
+      } catch {
+        failed = true;
+        missingSources.push(source);
+      } finally {
+        clearTimeout(timer);
+      }
+    }),
+  );
+  const result = await fromLibrary(
+    titles,
+    items,
+    seriesVideos,
+    Date.now(),
+    signal,
+    history,
+  );
+  if (missingSources.length) {
+    result.status =
+      missingSources.length === sources.length
+        ? failed
+          ? "unavailable"
+          : "unlinked"
+        : "partial";
+    if (sources.length !== 1 || sources[0] !== "stremio")
+      result.missingSources = missingSources;
   }
   return result;
 }
 
 export async function watchVisibility(
   accountId: string | null,
-  enabled: boolean | undefined,
+  enabled: boolean | WatchSource[] | undefined,
   titles: Title[],
 ) {
   if (!enabled || !titles.length) return visible();
   if (!accountId) return visible("unlinked");
   const known = titles.filter((t) => IMDB_TITLE_ID_PATTERN.test(t.id));
   const controller = new AbortController();
-  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timer = setTimeout(() => controller.abort(), 5000);
   try {
-    const result = await Promise.race([
-      current(accountId, known, controller.signal),
-      new Promise<Visibility>((resolve) => {
-        timer = setTimeout(() => resolve(visible("unavailable")), 5000);
-      }),
-    ]);
+    const result = await current(
+      accountId,
+      enabled === true ? ["stremio"] : enabled,
+      known,
+      controller.signal,
+    );
     if (result.status === "ok" && known.length !== titles.length)
       result.status = "partial";
     return result;
-  } catch {
-    return visible("unavailable");
   } finally {
     clearTimeout(timer);
     controller.abort();

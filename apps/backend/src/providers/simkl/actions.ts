@@ -163,6 +163,13 @@ async function perform(
 export const simklActions: ProviderActions = {
   kinds: ["watchlist", "watched", "rating"],
 
+  async getWatchHistory(connection) {
+    const { watched, watchedEpisodes } = membershipFrom(
+      (await syncLibrary(connection)).items,
+    );
+    return { watched, watchedEpisodes };
+  },
+
   async getMembership(connection) {
     return membershipFrom((await syncLibrary(connection)).items);
   },

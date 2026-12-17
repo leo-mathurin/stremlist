@@ -1,3 +1,4 @@
+import { WATCH_SOURCES } from "@stremlist/shared/catalog-settings";
 import { NEW_TITLES_SORT_OPTIONS } from "@stremlist/shared/manifest-catalogs";
 import { z } from "zod";
 
@@ -23,7 +24,19 @@ const catalogSettingsObjectSchema = z.object({
   decade: z.number().int().min(1880).max(2100).multipleOf(10).optional(),
   maxRuntime: z.number().int().min(1).max(600).optional(),
   minRating: z.number().min(0).max(10).optional(),
-  hideWatched: z.literal(true).optional(),
+  hideWatched: z
+    .union([
+      z.literal(true),
+      z
+        .array(z.enum(WATCH_SOURCES))
+        .min(1)
+        .max(WATCH_SOURCES.length)
+        .refine(
+          (items) => new Set(items).size === items.length,
+          "Duplicate histories",
+        ),
+    ])
+    .optional(),
   hideUnreleased: z.union([z.literal(true), z.literal("digital")]).optional(),
   presets: z
     .array(z.enum(["short", "rated", "shuffle"]))

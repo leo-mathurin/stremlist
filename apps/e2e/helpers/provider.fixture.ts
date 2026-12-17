@@ -14,7 +14,13 @@ import {
   PREVIEW_PUBLIC_LIST,
 } from "./preview.fixture.js";
 
-const VALID_TOKENS = new Set(["fixture-access-token", "fresh-access"]);
+const VALID_TOKENS = new Set([
+  "fixture-access-token",
+  "fresh-access",
+  "history-access",
+  "history-episodes",
+  "history-outage",
+]);
 
 const SHAWSHANK = { title: "The Shawshank Redemption", year: 1994 };
 const BREAKING_BAD = { title: "Breaking Bad", year: 2008 };
@@ -319,6 +325,10 @@ function trakt({ request, url, body }: FixtureRequest) {
         { last_collected_at: "2026-01-02T00:00:00.000Z", show: traktShow },
       ]);
     case "/sync/watched/movies":
+      if (bearer(request) === "history-outage") return json({}, 503);
+      return json(
+        bearer(request) === "history-access" ? [{ movie: traktMovie }] : [],
+      );
     case "/sync/watched/shows":
     case "/sync/ratings/movies":
     case "/sync/ratings/shows":
@@ -358,6 +368,16 @@ function mdblist({ request, url, body }: FixtureRequest) {
     case "/user":
       return json({ username: "fixture-user" });
     case "/sync/watched":
+      return json(
+        bearer(request) === "history-access"
+          ? {
+              movies: [{ movie: mdblistItems[0] }],
+              episodes: [
+                { episode: { season: 1, number: 3, show: mdblistItems[1] } },
+              ],
+            }
+          : { movies: [], shows: [], episodes: [] },
+      );
     case "/sync/ratings":
       return json({ movies: [], shows: [], episodes: [] });
     case "/lists/fixture-user/weekend":
@@ -416,7 +436,10 @@ function simkl({ request, url, body }: FixtureRequest) {
       return json({
         movies: [
           {
-            status: "plantowatch",
+            status:
+              bearer(request) === "history-access"
+                ? "completed"
+                : "plantowatch",
             added_to_watchlist_at: "2026-01-01T00:00:00Z",
             movie: {
               title: SHAWSHANK.title,
@@ -429,7 +452,12 @@ function simkl({ request, url, body }: FixtureRequest) {
       return json({
         shows: [
           {
-            status: "plantowatch",
+            ...(bearer(request) === "history-episodes"
+              ? {
+                  status: "watching",
+                  seasons: [{ number: 1, episodes: [{ number: 2 }] }],
+                }
+              : { status: "plantowatch" }),
             added_to_watchlist_at: "2026-01-02T00:00:00Z",
             user_rating: 8,
             user_rated_at: "2026-01-03T00:00:00Z",

@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "../integration-expect.js";
 import { type Page, test } from "../integration-browser.js";
+import { WATCH_SOURCES } from "@stremlist/shared/catalog-settings";
 import type { ProviderId } from "@stremlist/shared/providers";
 import { FRONTEND_URL } from "../env.js";
 import type { Api } from "../helpers/api.js";
@@ -425,6 +426,175 @@ test(
       expect(status).toBe(200);
       expect(metas, `${provider} ${sourceRef}`).toMatchObject([SERIES]);
     }
+  },
+);
+
+test(
+  "Trakt alone hides a movie logged outside Stremio on every provider's catalog",
+  { tags: ["local"] },
+  async () => {
+    const { accountId, lists } = await seedEveryProvider("mixed");
+    await seedConnection(accountId, "trakt", { accessToken: "history-access" });
+    ok(
+      await backend.api.postConfig(
+        accountId,
+        asInput(lists).map((list) => ({
+          ...list,
+          catalogSettings: { hideWatched: ["trakt"] },
+        })),
+      ),
+    );
+    for (const { id, provider, sourceRef } of lists) {
+      const result = await backend.api.getCatalog(
+        accountId,
+        "mixed",
+        `wl-${id}-mixed`,
+      );
+      expect(result.metas, `${provider} ${sourceRef}`).toMatchObject([SERIES]);
+    }
+    expect(
+      backend.requests((u) => u.pathname.startsWith("/api/datastore")),
+    ).toEqual([]);
+  },
+);
+
+async function seedHistories(accountId: string) {
+  for (const provider of ["trakt", "simkl", "mdblist"] as const)
+    await seedConnection(accountId, provider, {
+      accessToken: provider === "simkl" ? "history-episodes" : "history-access",
+    });
+  await linkStremio(accountId, [series([1], LAST_WATCHED)]);
+}
+
+test(
+  "split catalogs and search use only the selected histories for every combination",
+  { tags: ["local"] },
+  async () => {
+    const { accountId, listId } = await seedMixedSource("split");
+    await seedHistories(accountId);
+    const [list] = asInput(ok(await backend.api.getConfig(accountId)).lists);
+    const catalog = async (type: "movie" | "series", search?: string) =>
+      (
+        await backend.api.getCatalog(accountId, type, `wl-${listId}-${type}`, {
+          search,
+        })
+      ).metas;
+    for (let mask = 0; mask < 2 ** WATCH_SOURCES.length; mask++) {
+      const sources = WATCH_SOURCES.filter((_, index) => mask & (1 << index));
+      ok(
+        await backend.api.postConfig(accountId, [
+          {
+            ...list,
+            catalogSettings: sources.length
+              ? { hideWatched: sources }
+              : undefined,
+          },
+        ]),
+      );
+      const movieSeen =
+        sources.includes("trakt") || sources.includes("mdblist");
+      const caughtUp =
+        sources.includes("stremio") &&
+        sources.includes("simkl") &&
+        sources.includes("mdblist");
+      const label = sources.join("+") || "Show all";
+      expect(await catalog("movie"), label).toMatchObject(
+        movieSeen ? [] : [MOVIE],
+      );
+      expect(await catalog("series", "Breaking"), label).toMatchObject(
+        caughtUp ? [] : [SERIES],
+      );
+    }
+  },
+);
+
+test(
+  "Hide watched combines four histories, deduplicates movies and drops disconnected sources",
+  { tags: ["local"] },
+  async ({ page }) => {
+    const { accountId, catalogId } = await seedMixedSource("mixed");
+    await seedHistories(accountId);
+    await openWatchSettings(page, accountId);
+    await page.getByRole("radio", { name: "Hide watched" }).check();
+    const menu = page.getByRole("button", { name: /^Use watch history from/ });
+    await menu.click();
+    for (const name of ["Trakt", "Simkl", "MDBList"])
+      await page.getByRole("menuitemcheckbox", { name, exact: true }).click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByText("You’re all caught up")).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: "2 watched titles hidden" }),
+    ).toBeVisible();
+    await saveConfigure(page);
+    const catalog = () => backend.api.getCatalog(accountId, "mixed", catalogId);
+    expect((await catalog()).metas).toEqual([]);
+    const saved = ok(await backend.api.getConfig(accountId)).lists[0];
+    expect(saved.catalogSettings?.hideWatched).toEqual([
+      "stremio",
+      "trakt",
+      "simkl",
+      "mdblist",
+    ]);
+    expect(
+      backend
+        .requests((u) => u.pathname.startsWith("/sync/"))
+        .every((r) => r.method === "GET"),
+    ).toBe(true);
+    expect(await getWatchRows(accountId)).toEqual({
+      tracking: null,
+      reads: [],
+      writes: [],
+    });
+    ok(await backend.api.disconnect(accountId, "mdblist"));
+    await page.reload();
+    await page.getByRole("button", { name: "Settings for Weekend" }).click();
+    await page.getByRole("button", { name: "Preview Weekend" }).click();
+    await expect(
+      page.getByText("Could not read MDBList.", { exact: false }),
+    ).toBeVisible();
+    expect((await catalog()).metas).toMatchObject([SERIES]);
+    await menu.click();
+    await page.getByRole("menuitemcheckbox", { name: /MDBList/ }).click();
+    await page
+      .getByRole("menuitemcheckbox", { name: "Trakt", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await saveConfigure(page);
+    expect((await catalog()).metas).toMatchObject([SERIES, MOVIE]);
+  },
+);
+
+test(
+  "Simkl works without Stremio and a failed Trakt read does not undo its filter",
+  { tags: ["local"] },
+  async ({ page }) => {
+    const { accountId, catalogId } = await seedMixedSource("mixed");
+    await seedConnection(accountId, "simkl", { accessToken: "history-access" });
+    await openWatchSettings(page, accountId);
+    await page.getByRole("radio", { name: "Hide watched" }).check();
+    await expect(
+      page.getByText(/We use your Simkl watch history/),
+    ).toBeVisible();
+    await saveConfigure(page);
+    const catalog = () => backend.api.getCatalog(accountId, "mixed", catalogId);
+    expect((await catalog()).metas).toMatchObject([SERIES]);
+    await seedConnection(accountId, "trakt", { accessToken: "history-outage" });
+    await page.reload();
+    await page.getByRole("button", { name: "Settings for Weekend" }).click();
+    await page.getByRole("button", { name: "Preview Weekend" }).click();
+    await page
+      .getByRole("button", { name: "Use watch history from Simkl" })
+      .click();
+    await page
+      .getByRole("menuitemcheckbox", { name: "Trakt", exact: true })
+      .click();
+    await page.keyboard.press("Escape");
+    await expect(page.getByText(/Could not read Trakt/)).toBeVisible();
+    await saveConfigure(page);
+    expect((await catalog()).metas).toMatchObject([SERIES]);
+    await page.getByRole("radio", { name: "Show all" }).check();
+    await saveConfigure(page);
+    expect((await catalog()).metas).toMatchObject([SERIES, MOVIE]);
   },
 );
 

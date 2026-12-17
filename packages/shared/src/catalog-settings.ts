@@ -6,12 +6,16 @@ export const CATALOG_PRESETS = [
 
 export type CatalogPreset = (typeof CATALOG_PRESETS)[number]["id"];
 
+export const WATCH_SOURCES = ["stremio", "trakt", "simkl", "mdblist"] as const;
+export type WatchSource = (typeof WATCH_SOURCES)[number];
+
 export interface CatalogSettings {
   /** Show only the Titles that have at least one of these genres. */
   genres?: string[];
   /** Hide the Titles that have any of these genres. */
   excludedGenres?: string[];
-  hideWatched?: true;
+  /** Older configurations use true for Stremio alone. */
+  hideWatched?: true | WatchSource[];
   decade?: number;
   maxRuntime?: number;
   minRating?: number;

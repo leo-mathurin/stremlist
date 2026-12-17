@@ -280,6 +280,9 @@ export function targetEpisodes(target: ActionTarget) {
 
 export interface ProviderActions {
   kinds: readonly ActionKind[];
+  getWatchHistory?(
+    connection: ConnectionAccess,
+  ): Promise<Pick<Membership, "watched" | "watchedEpisodes">>;
   getMembership(connection: ConnectionAccess): Promise<Membership>;
   perform(
     connection: ConnectionAccess,

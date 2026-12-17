@@ -85,6 +85,15 @@ function parseRatings(rows: RatedItem[]) {
   return ratings;
 }
 
+async function getWatchHistory(connection: ConnectionAccess) {
+  const options = { maxItems: MAX_MEMBERSHIP_ITEMS };
+  const [movies, shows] = await Promise.all([
+    traktGetAll("/sync/watched/movies", traktItemSchema, connection, options),
+    traktGetAll("/sync/watched/shows", watchedShowSchema, connection, options),
+  ]);
+  return parseWatched(movies.items, shows.items);
+}
+
 async function getMembership(connection: ConnectionAccess) {
   const all = async <T>(path: string, schema: z.ZodType<T>) =>
     (
@@ -92,17 +101,15 @@ async function getMembership(connection: ConnectionAccess) {
         maxItems: MAX_MEMBERSHIP_ITEMS,
       })
     ).items;
-  const [watchlist, watchedMovies, watchedShows, movieRatings, showRatings] =
-    await Promise.all([
-      all("/users/me/watchlist", traktItemSchema),
-      all("/sync/watched/movies", traktItemSchema),
-      all("/sync/watched/shows", watchedShowSchema),
-      all("/sync/ratings/movies", ratedItemSchema),
-      all("/sync/ratings/shows", ratedItemSchema),
-    ]);
+  const [watchlist, history, movieRatings, showRatings] = await Promise.all([
+    all("/users/me/watchlist", traktItemSchema),
+    getWatchHistory(connection),
+    all("/sync/ratings/movies", ratedItemSchema),
+    all("/sync/ratings/shows", ratedItemSchema),
+  ]);
   return {
     watchlist: watchlistIds(watchlist),
-    ...parseWatched(watchedMovies, watchedShows),
+    ...history,
     ratings: parseRatings([...movieRatings, ...showRatings]),
   };
 }
@@ -206,6 +213,7 @@ export async function traktPlays(
 export const traktActions: ProviderActions = {
   kinds: ["watchlist", "watched", "rating"],
   getMembership,
+  getWatchHistory,
   perform,
   affectedSources(intent) {
     switch (intent.kind) {

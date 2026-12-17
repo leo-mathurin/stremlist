@@ -630,6 +630,9 @@ export default function Configure() {
                   <WatchStatusContext
                     value={{
                       linked: !!config.stremio.connection,
+                      connectProvider:
+                        policy.editLock || legacy ? undefined : connectFor,
+                      canConnect: (id) => config.providerStatus[id].connectable,
                       busy:
                         config.stremio.link.kind === "waiting" ||
                         config.stremio.link.kind === "switching",

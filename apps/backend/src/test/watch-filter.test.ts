@@ -14,8 +14,9 @@ import {
 } from "./helpers/new-titles";
 import { deflateSync } from "node:zlib";
 import { http, HttpResponse } from "msw";
-import { beforeEach, expect, it } from "vite-plus/test";
+import { beforeEach, afterEach, vi, expect, it } from "vite-plus/test";
 import app from "../index";
+import { catalogSettingsSchema } from "../services/catalog-settings";
 import { encryptSecret } from "../lib/crypto";
 import {
   fromLibrary,
@@ -409,3 +410,177 @@ for (const provider of PROVIDER_IDS) {
     },
   );
 }
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
+it("combines episodes across accounts and keeps filtering if a source is disconnected", async () => {
+  vi.stubEnv("TRAKT_CLIENT_ID", "trakt-app");
+  const { id } = seedAccount();
+  seedConnection(id, "trakt");
+  db.insert("stremio_connections", {
+    account_id: id,
+    auth_key: encryptSecret("history-union"),
+  });
+  const series = movie("tt13668894", { type: "series" });
+  const titles = [film, series];
+  const videos = episodes.map((e) => ({
+    ...e,
+    id: e.id.replace(show.id, series.id),
+  }));
+  server.use(
+    http.get("https://api.trakt.tv/sync/watched/movies", () =>
+      HttpResponse.json([{ movie: { ids: { imdb: film.id } } }]),
+    ),
+    http.get("https://api.trakt.tv/sync/watched/shows", () =>
+      HttpResponse.json([
+        {
+          show: { ids: { imdb: series.id } },
+          seasons: [{ number: 1, episodes: [{ number: 3 }] }],
+        },
+      ]),
+    ),
+    http.post("https://api.strem.io/api/datastoreMeta", () =>
+      HttpResponse.json({ result: [[series.id, 3]] }),
+    ),
+    http.post("https://api.strem.io/api/datastoreGet", () =>
+      HttpResponse.json({
+        result: [
+          {
+            _id: series.id,
+            type: "series",
+            state: { watched: bits.replace(show.id, series.id) },
+          },
+        ],
+      }),
+    ),
+    http.get(
+      "https://v3-cinemeta.strem.io/meta/series/" + series.id + ".json",
+      () => HttpResponse.json({ meta: { videos } }),
+    ),
+  );
+  expect((await watchVisibility(id, true, titles)).hidden.size).toBe(0);
+  expect((await watchVisibility(id, ["trakt"], titles)).hidden).toEqual(
+    new Set([film.id]),
+  );
+  expect(await watchVisibility(id, ["stremio", "trakt"], titles)).toEqual({
+    status: "ok",
+    hidden: new Set([film.id, series.id]),
+  });
+  expect(await watchVisibility(id, ["trakt", "simkl"], titles)).toEqual({
+    status: "partial",
+    hidden: new Set([film.id]),
+    missingSources: ["simkl"],
+  });
+});
+
+it("deduplicates Simkl and MDBList movies and keeps a series with only season records visible", async () => {
+  vi.stubEnv("SIMKL_CLIENT_ID", "simkl-app");
+  vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
+  const { id } = seedAccount();
+  seedConnection(id, "simkl");
+  seedConnection(id, "mdblist");
+  const extra = movie("tt0121766");
+  server.use(
+    http.get("https://api.simkl.com/sync/activities", () =>
+      HttpResponse.json({ all: "2026-01-02T00:00:00Z" }),
+    ),
+    http.get("https://api.simkl.com/sync/all-items/:kind", ({ params }) =>
+      HttpResponse.json(
+        params.kind === "movies"
+          ? {
+              movies: [
+                {
+                  status: "completed",
+                  movie: { ids: { imdb: film.id, simkl: 1 } },
+                },
+              ],
+            }
+          : {},
+      ),
+    ),
+    http.get("https://api.mdblist.com/sync/watched", () =>
+      HttpResponse.json({
+        movies: [film, extra].map((t) => ({ movie: { ids: { imdb: t.id } } })),
+        seasons: [{ season: { number: 1, show: { ids: { imdb: show.id } } } }],
+      }),
+    ),
+    http.get(
+      "https://v3-cinemeta.strem.io/meta/series/" + show.id + ".json",
+      () => HttpResponse.json({ meta: { videos: episodes } }),
+    ),
+  );
+  const titles = [film, extra, show];
+  expect(await watchVisibility(id, ["simkl"], titles)).toEqual({
+    status: "ok",
+    hidden: new Set([film.id]),
+  });
+  expect(await watchVisibility(id, ["simkl", "mdblist"], titles)).toEqual({
+    status: "partial",
+    hidden: new Set([film.id, extra.id]),
+  });
+});
+
+it("keeps confirmed movies hidden when episode lookups exceed the deadline", async () => {
+  const slowShows = Array.from({ length: 6 }, (_, i) =>
+    movie("tt" + (2000000 + i), { type: "series" }),
+  );
+  const controller = new AbortController();
+  const titles = [...slowShows, film];
+  const result = fromLibrary(
+    titles,
+    [],
+    () => new Promise<never>(() => {}),
+    Date.now(),
+    controller.signal,
+    { watched: new Set(titles.map((t) => t.id)), episodes: new Set() },
+  );
+  controller.abort();
+  expect(await result).toEqual({
+    status: "partial",
+    hidden: new Set([film.id]),
+  });
+});
+
+it("rejects empty, duplicate or unknown history sources", () => {
+  for (const hideWatched of [
+    [],
+    ["trakt", "trakt"],
+    ["plex"],
+    ["stremio", "bad"],
+    false,
+  ]) {
+    expect(catalogSettingsSchema.safeParse({ hideWatched }).success).toBe(
+      false,
+    );
+  }
+});
+it("keeps Trakt history private and ignores a disabled source even after a successful read", async () => {
+  vi.stubEnv("TRAKT_CLIENT_ID", "trakt-app");
+  const first = seedAccount();
+  const other = seedAccount();
+  seedConnection(first.id, "trakt");
+  let reads = 0;
+  server.use(
+    http.get("https://api.trakt.tv/sync/watched/movies", () => {
+      reads++;
+      return HttpResponse.json([{ movie: { ids: { imdb: film.id } } }]);
+    }),
+    http.get("https://api.trakt.tv/sync/watched/shows", () =>
+      HttpResponse.json([]),
+    ),
+  );
+  expect(
+    (await watchVisibility(first.id, ["trakt"], [film])).hidden.has(film.id),
+  ).toBe(true);
+  expect((await watchVisibility(null, ["trakt"], [film])).hidden.size).toBe(0);
+  expect((await watchVisibility(other.id, ["trakt"], [film])).hidden.size).toBe(
+    0,
+  );
+  vi.stubEnv("DISABLED_PROVIDERS", "trakt");
+  expect((await watchVisibility(first.id, ["trakt"], [film])).hidden.size).toBe(
+    0,
+  );
+  expect(reads).toBe(1);
+});

@@ -1,3 +1,4 @@
+import type { WatchSource } from "@stremlist/shared/catalog-settings";
 import { createContext } from "react";
 
 type WatchAction = {
@@ -7,6 +8,8 @@ type WatchAction = {
 };
 
 type WatchStatus = {
+  connectProvider?: (id: Exclude<WatchSource, "stremio">) => void;
+  canConnect?: (id: Exclude<WatchSource, "stremio">) => boolean;
   linked: boolean;
   busy: boolean;
   action?: WatchAction;
