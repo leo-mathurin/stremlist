@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.29.1",
+    "date": "December 17, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Hide shows when all released episodes have been watched."
+      }
+    ]
+  },
+  {
     "version": "v2.29.0",
     "date": "December 17, 2026",
     "changes": [
