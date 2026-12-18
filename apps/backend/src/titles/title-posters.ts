@@ -1,10 +1,13 @@
 import type { TitleType } from "@stremlist/shared/constants";
 import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
-import { z } from "zod";
 import { scheduleBackgroundTask } from "../lib/background";
 import { mapWithConcurrency } from "../lib/concurrency";
 import { LruCache } from "../lib/lru";
-import { supabase } from "../lib/supabase";
+import {
+  readStoredPosters,
+  resetTitleCacheStore,
+  writeStoredPosters,
+} from "./title-cache-store";
 import { findTmdbPosterPath, isTmdbConfigured, isTmdbPosterPath } from "./tmdb";
 import { findTvdbPosterUrl, isTvdbConfigured, tvdbThumbnailUrl } from "./tvdb";
 
@@ -14,7 +17,6 @@ const MEMORY_TTL_MS = 6 * 60 * 60_000;
 const FAILURE_PAUSE_MS = 60_000;
 const MAX_LOOKUPS = 100;
 const CONCURRENCY = 6;
-const DB_CHUNK = 200;
 const TMDB_IMAGES = "https://image.tmdb.org/t/p";
 
 /** The poster sources that Stremlist looks up by IMDb ID. */
@@ -63,31 +65,15 @@ const running = new Map<string, Promise<void>>();
 
 const memoryKey = (source: LookupSource, id: string) => `${source}:${id}`;
 
-const storedRowSchema = z.object({
-  imdb_id: z.string(),
-  poster: z.string().nullable(),
-  checked_at: z.string(),
-});
-
 async function readStored(source: LookupSource, ids: string[]) {
   const found = new Map<string, string | null>();
-  for (let start = 0; start < ids.length; start += DB_CHUNK) {
-    const { data, error } = await supabase
-      .from("title_posters")
-      .select("imdb_id, poster, checked_at")
-      .eq("source", source)
-      .in("imdb_id", ids.slice(start, start + DB_CHUNK));
-    if (error) {
-      console.error("Failed to read the poster cache:", error.message);
-      continue;
-    }
-    for (const row of z.array(storedRowSchema).parse(data)) {
-      const poster =
-        row.poster && SOURCES[source].valid(row.poster) ? row.poster : null;
-      const age = Date.now() - Date.parse(row.checked_at);
-      if (age >= 0 && age < (poster ? FOUND_TTL_MS : MISSING_TTL_MS)) {
-        found.set(row.imdb_id, poster);
-      }
+  const rows = await readStoredPosters(source, ids);
+  for (const row of rows) {
+    const poster =
+      row.poster && SOURCES[source].valid(row.poster) ? row.poster : null;
+    const age = Date.now() - Date.parse(row.checked_at);
+    if (age >= 0 && age < (poster ? FOUND_TTL_MS : MISSING_TTL_MS)) {
+      found.set(row.imdb_id, poster);
     }
   }
   return found;
@@ -116,13 +102,10 @@ async function lookUpAll(source: LookupSource, titles: PosterTitle[]) {
   });
   if (answered.length === 0) return;
   const checkedAt = new Date().toISOString();
-  const { error } = await supabase.from("title_posters").upsert(
-    answered.map((row) => ({ ...row, source, checked_at: checkedAt })),
-    { onConflict: "source,imdb_id" },
+  await writeStoredPosters(
+    source,
+    answered.map((row) => ({ ...row, checked_at: checkedAt })),
   );
-  if (error) {
-    console.error("Failed to write the poster cache:", error.message);
-  }
 }
 
 /**
@@ -218,4 +201,5 @@ export function resetPosterMemory() {
   running.clear();
   pausedUntil.tmdb = 0;
   pausedUntil.tvdb = 0;
+  resetTitleCacheStore();
 }

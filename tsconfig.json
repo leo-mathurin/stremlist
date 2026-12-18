@@ -5,6 +5,7 @@
     { "path": "./apps/backend/stress" },
     { "path": "./apps/frontend" },
     { "path": "./apps/e2e" },
+    { "path": "./apps/title-cache" },
     { "path": "./packages/shared" },
     { "path": "./tools" }
   ]

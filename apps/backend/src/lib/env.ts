@@ -12,6 +12,8 @@ createEnv({
     R2_ACCESS_KEY_ID: required,
     R2_SECRET_ACCESS_KEY: required,
     R2_BUCKET: required,
+    TITLE_CACHE_URL: required.url().optional(),
+    TITLE_CACHE_TOKEN: required.optional(),
     CONNECTION_ENCRYPTION_KEY: required.refine(
       (value) => Buffer.from(value, "base64").length === 32,
       "must be 32 bytes in base64",
@@ -19,10 +21,20 @@ createEnv({
   },
   runtimeEnv: process.env,
   createFinalSchema: (shape) =>
-    z.object(shape).refine((env) => env.R2_ENDPOINT ?? env.R2_ACCOUNT_ID, {
-      message: "set R2_ACCOUNT_ID, or R2_ENDPOINT for a local store",
-      path: ["R2_ACCOUNT_ID"],
-    }),
+    z
+      .object(shape)
+      .refine((env) => env.R2_ENDPOINT ?? env.R2_ACCOUNT_ID, {
+        message: "set R2_ACCOUNT_ID, or R2_ENDPOINT for a local store",
+        path: ["R2_ACCOUNT_ID"],
+      })
+      .refine(
+        (env) =>
+          Boolean(env.TITLE_CACHE_URL) === Boolean(env.TITLE_CACHE_TOKEN),
+        {
+          message: "set both TITLE_CACHE_URL and TITLE_CACHE_TOKEN together",
+          path: ["TITLE_CACHE_URL"],
+        },
+      ),
   skipValidation: process.env.VITEST === "true",
   onValidationError: (issues) => {
     const lines = issues.map((issue) => {

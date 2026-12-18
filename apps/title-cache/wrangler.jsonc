@@ -1,0 +1,21 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "stremlist-title-cache",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": {
+    "enabled": true,
+  },
+  "triggers": {
+    "crons": ["17 3 * * *"],
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "stremlist-titles",
+      "database_id": "6e19b68b-7132-4798-8415-aa5f5f47a002",
+      "migrations_dir": "migrations",
+    },
+  ],
+}
