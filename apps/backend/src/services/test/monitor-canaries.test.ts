@@ -336,6 +336,79 @@ describe("runCanaries", () => {
     ).toHaveLength(1);
   });
 
+  it("accepts sparse public calendars only when both halves confirm the same titles", async () => {
+    useTraktApp();
+    vi.setSystemTime(new Date("2026-12-18T12:00:00Z"));
+    for (const kind of ["movies", "dvd", "shows/new", "shows/premieres"]) {
+      const row = (trakt: number) => {
+        const media = { ids: { trakt } };
+        return kind.startsWith("shows/")
+          ? { first_aired: "2027-01-02T03:00:00Z", show: media }
+          : { released: "2027-01-02", movie: media };
+      };
+      const path = `/calendars/all/${kind}`;
+      trakt.reply(`${path}/2026-12-18/30`, [row(1), row(2)]);
+      trakt.reply(`${path}/2026-12-18/15`, [row(1)]);
+      trakt.reply(`${path}/2027-01-02/15`, [row(2), row(1)]);
+    }
+    const results = await onFakeClock(() => runCanaries(["trakt"]));
+    const calendars = results.filter((r) =>
+      r.type.startsWith("trakt:calendars/"),
+    );
+    expect(calendars).toHaveLength(4);
+    for (const result of calendars)
+      expect(result).toMatchObject({ status: "ok", entries: 2 });
+    expect(
+      trakt.requests.filter((r) => r.path.startsWith("/calendars/")),
+    ).toHaveLength(12);
+  });
+
+  it("detects truncation, substitutions, empty calendars and failed verification reads", async () => {
+    useTraktApp();
+    vi.setSystemTime(new Date("2026-12-18T12:00:00Z"));
+    const movieRow = (trakt: number) => ({
+      released: "2026-12-20",
+      movie: { ids: { trakt } },
+    });
+    const show = {
+      first_aired: "2026-12-20T04:00:00Z",
+      show: { ids: { trakt: 1 } },
+    };
+    for (const kind of ["dvd", "movies"]) {
+      const path = `/calendars/all/${kind}`;
+      trakt.reply(`${path}/2026-12-18/30`, [movieRow(1)]);
+      trakt.reply(
+        `${path}/2026-12-18/15`,
+        kind === "dvd" ? [movieRow(1), movieRow(2)] : [movieRow(2)],
+      );
+      trakt.reply(`${path}/2027-01-02/15`, []);
+    }
+    trakt.reply("/calendars/all/shows/new/2026-12-18/30", []);
+    trakt.reply("/calendars/all/shows/premieres/2026-12-18/30", [show]);
+    trakt.fail("/calendars/all/shows/premieres/2026-12-18/15", 503);
+    const results = await onFakeClock(() => runCanaries(["trakt"]));
+    for (const kind of ["dvd", "movies", "shows/new", "shows/premieres"])
+      expect(resultOf(results, `trakt:calendars/${kind}`)).toMatchObject({
+        status: "failed",
+        transient: true,
+      });
+  });
+
+  it("uses a single request for a calendar at its threshold", async () => {
+    useTraktApp();
+    vi.setSystemTime(new Date("2026-12-18T12:00:00Z"));
+    const path = "/calendars/all/dvd/2026-12-18/30";
+    trakt.serve(path, titles(15));
+    const results = await onFakeClock(() => runCanaries(["trakt"]));
+    expect(resultOf(results, "trakt:calendars/dvd")).toMatchObject({
+      status: "ok",
+      entries: 15,
+    });
+    expect(
+      trakt.requests.filter((r) => r.path.startsWith("/calendars/all/dvd/")),
+    ).toHaveLength(1);
+  });
+
   it("reads a public Trakt list that Trakt cuts for visitors again through the monitor Account's Connection", async () => {
     useTraktApp();
     vi.stubEnv("MONITOR_CANARY_REFS", "trakt:users/justin/watchlist=30");
