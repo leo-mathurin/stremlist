@@ -707,6 +707,7 @@ export default function Configure() {
                               justAdded={list.localId === lastAdded?.localId}
                               accountKey={accountId ?? accountKey}
                               rpdbApiKey={config.rpdbApiKey}
+                              metadataLanguage={config.metadataLanguage}
                               posterSource={config.posterSource}
                               onFieldChange={config.setListField}
                               onRemove={config.removeList}

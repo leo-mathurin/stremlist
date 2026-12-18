@@ -138,7 +138,7 @@ test(
     expect(await getPosterSource(accountId)).toBe("tmdb");
 
     expect(await stremioPosters(backend.api, accountId, listId)).toEqual({
-      [MOVIE]: TMDB_POSTER,
+      [MOVIE]: TMDB_PREVIEW,
       [SERIES]: imdbPoster(SERIES),
     });
     expect(
@@ -183,7 +183,7 @@ test(
     });
     expect(saved.lists.map((list) => list.id)).toEqual([listId]);
     expect((await stremioPosters(backend.api, accountId, listId))[MOVIE]).toBe(
-      TMDB_POSTER,
+      TMDB_PREVIEW,
     );
   },
 );
@@ -264,7 +264,7 @@ test(
       const served = await stremioPosters(live.api, accountId, listId);
       expect(served[MOVIE]).toMatch(TVDB_ARTWORK);
       expect(served[SERIES]).toMatch(TVDB_ARTWORK);
-      expect(served[MOVIE]).not.toMatch(/_t\.jpe?g$/u);
+      expect(served[MOVIE]).toMatch(/_t\.jpe?g$/u);
       expect(
         (await getTitlePosterRows("tvdb", TITLES)).map((row) => row.imdb_id),
       ).toEqual([MOVIE, SERIES]);

@@ -5,6 +5,7 @@ export const letterboxdFilmPathSegment = z
   .string()
   .regex(/^(?:[a-z0-9]+(?:[-_][a-z0-9]+)*|film:\d+)$/);
 
+const posterIdentifier = z.object({ uid: z.string() });
 const letterboxdFilmSchema = z
   .object({
     uid: z.string().regex(/^film:\d+$/),
@@ -86,7 +87,7 @@ export function parseLetterboxdPage(html: string, { diary = false } = {}) {
       invalid.push("poster");
       return;
     }
-    const uid = z.object({ uid: z.string() }).safeParse(identifier);
+    const uid = posterIdentifier.safeParse(identifier);
     if (!uid.success || !uid.data.uid.startsWith("film:")) {
       invalid.push("identifier");
       return;

@@ -20,9 +20,52 @@ The link check reads links of at most 500 characters (`SOURCE_LINK_MAX_LENGTH`) 
 
 The adapter reads anonymous HTML, with the Stremlist User-Agent and manual redirects. When a member or a list is renamed, Letterboxd answers the old address with HTTP 301 to the new one. The first page of a read follows that redirect once when it leads to the same kind of Source list on letterboxd.com. A link check then stores the new address. A saved List keeps its reference and reads the new address on each refresh. Other redirects are not followed and count as a temporary failure. It requires explicit document closing tags and a positively closed empty grid, or the closed "No films yet" block of an empty watchlist or list, before accepting an empty page. It validates every page and its pagination before recording HTTP success or caching it, follows only the next numbered page of the same collection, deduplicates stable `film:…` IDs and stops at 100 pages. A capped read is incomplete and does not advance detection history. Watchlists use oldest-added order; ranked lists keep their page order.
 
-IMDb resolution first uses exact [Wikidata Letterboxd IDs](https://www.wikidata.org/wiki/Property:P6127), by stable ID and then slug. Missing mappings use the film page's exact IMDb link. No title similarity match is used. Wikidata reads stay grouped in batches of 50; paced film pages are read one at a time. The resolver checks its soft budget between strategy batches. Failed and unattempted lookups stay deferred without a negative cache row. The existing shared `title_id_map` stores the result, so films in several lists do not need another lookup. Entries without an IMDb ID remain unresolved and are retried by the common resolver.
+IMDb resolution first uses exact [Wikidata Letterboxd IDs](https://www.wikidata.org/wiki/Property:P6127), by stable ID and then slug. Missing mappings use the film page's exact IMDb link. No title similarity match is used. Wikidata reads stay grouped in batches of 50; paced film pages are read one at a time. The resolver checks its soft budget between strategy batches. Failed and unattempted lookups stay deferred without a negative cache row. The shared `title_id_map` stores the result. Each backend instance also keeps up to 100,000 resolved IDs across Providers for six hours. A correction in the database can take up to six hours to reach a running instance. The instance reads unresolved IDs from the database on each refresh. Entries without an IMDb ID remain unresolved and are retried by the common resolver.
+
+## Stremio catalog pages
+
+Stremio asks for 100 titles at a time. On a cache miss, a public list in
+source order can stop after it has enough distinct movies or series for
+the requested offset. A watchlist or diary must read its source pages
+before it knows the order. The resolver can still stop early.
+
+Search, filters, merged lists, reverse order and global sorts use the
+full catalog. A manual refresh or a save also builds the full catalog.
+A page alone never replaces the saved catalog or advances detection
+history. A backend instance can keep its public titles for detail
+requests for up to one minute.
+
+When a public list returns a complete first page, R2 can serve that page
+again until it expires. Stremio requests subsequent pages on demand.
 
 ## Shared cache and request coordination
+
+Each backend instance spaces new List refresh reservations by at least
+`1000 / LETTERBOXD_MAX_RPS` milliseconds. First pages take the next local
+slot before later pages. A background refresh only uses a free slot.
+Cancelled and expired waits leave the local queue. Link checks, previews
+and reads with an existing ticket go straight to the shared gate. Every
+outbound request still needs a grant from PostgreSQL.
+
+Concurrent reads of the same title ID share a lookup. The resolver sorts
+large sets of IDs before splitting them into batches of up to 500 over
+SQL or 200 over PostgREST. This keeps nearby index entries in the same
+batch. The catalog retains the original list order. Each instance runs
+one large SQL lookup at a time. A separate slot handles queries of up to
+200 IDs so a short list can finish during a large import. A page from a
+large list stays in the large lookup queue. If PostgREST
+rejects a URL as too long, the resolver halves the batch and retries
+from the same ID. A partial index on Letterboxd IDs includes both the
+IMDb ID and the retry time. Only confirmed matches stay in memory after
+the lookup.
+
+The backend reads previous metadata while resolving IDs. As soon as it
+has 250 missing titles, it can send a batch to IMDb. Each process runs
+up to five bulk requests and eight single-batch requests in separate
+queues. Shorter remaining jobs get priority between batches. The process
+keeps up to 50,000 metadata entries for six hours, with an estimated
+weight limit of 32 MiB. Concurrent reads can share the same R2 object.
+Each caller still checks its own access before serving the catalog.
 
 Parsed public pages live in R2 under `providers/letterboxd/pages-v2/`. They are shared between Accounts and remain fresh for six hours. Ordinary reads can use fresh `pages-v1/` snapshots until a refresh saves a new snapshot or confirms that the list is private or missing. Conditional writes give one worker the page lease. A manual Refresh now waits for an older in-process refresh to settle, then revalidates the pages. It does not join an ordinary cached read or wait for the six-hour expiry. Catalog metadata, stale fallback, sync status and detection history use the existing List pipeline.
 
@@ -70,7 +113,11 @@ Demand above the rate now waits on the later pages of big lists, not on the firs
 
 ### Request log
 
-Each Letterboxd request is logged after its read returns, so the log never slows a read (`supabase/migrations/20261108130000_letterboxd_request_log.sql`):
+For a live page, `letterboxd_take_turn` checks the halt and reserves a slot. A cached first page needs only `letterboxd_gate_status` and consumes no slot.
+
+After the read, the backend calls `letterboxd_report_and_record` in the background. The gate update survives a rejected log entry. When a refusal body is still arriving, the backend calls `letterboxd_report` immediately and `letterboxd_record` separately after waiting up to three seconds for the excerpt.
+
+The log has two tables (`supabase/migrations/20261108130000_letterboxd_request_log.sql`).
 
 - `letterboxd_requests` keeps every failed request in full and 1% of successful ones, with the same fields: outcome, page kind, URL, status, duration, size, `cf-ray`, `cf-mitigated`, `cf-cache-status`, `Retry-After`, `Server`, the gate's rate, the time the request queued, its priority, whether it was a probe, the Vercel region, and the error. A failed request also keeps the first 2 KB of its body. Comparing failures with the sample shows what differs.
 - `letterboxd_request_minutes` counts every request per minute and outcome, with duration buckets.

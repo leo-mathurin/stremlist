@@ -10,8 +10,15 @@ import {
 } from "vite-plus/test";
 import app from "../../index.js";
 import { supabase } from "../../lib/supabase.js";
-import { localizeDescription } from "../../services/metadata";
-import { resetTranslationMemory } from "../title-translations";
+import {
+  localizeDescription,
+  localizedTitlesForAccount,
+} from "../../services/metadata";
+import { onFakeClock } from "../../test/helpers/clock.test-utils";
+import {
+  findTranslations,
+  resetTranslationMemory,
+} from "../title-translations";
 import {
   movie,
   seedAccount,
@@ -322,6 +329,166 @@ describe("metadata language in Stremio responses", () => {
       { id: DUNE.id, name: "Dune - Parte due" },
     ]);
     expect(tmdbCalls).toHaveLength(callsAfterIndex);
+  });
+});
+
+it("reads four cached translation batches at a time and includes the last title in search", async () => {
+  const titles = Array.from({ length: 1_001 }, (_, i) =>
+    movie(`tt${1_000_000 + i}`),
+  );
+  let active = 0;
+  let peak = 0;
+  const sizes: number[] = [];
+  server.use(
+    http.get(
+      "http://supabase.test/rest/v1/title_translations",
+      async ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        const ids = params.get("imdb_id")?.match(/tt\d+/gu) ?? [];
+        sizes.push(ids.length);
+        peak = Math.max(peak, ++active);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        active--;
+        return HttpResponse.json(
+          ids.map((id) => ({
+            imdb_id: id,
+            title: `Titolo ${id}`,
+            description: null,
+            checked_at: new Date().toISOString(),
+          })),
+        );
+      },
+    ),
+  );
+  const names = await localizedTitlesForAccount([...titles, DUNE, DUNE], {
+    metadataLanguage: "it-IT",
+  });
+  expect(peak).toBe(4);
+  expect(sizes).toEqual([200, 200, 200, 200, 200, 2]);
+  expect(names.size).toBe(1_002);
+  expect(names.get(DUNE.id)).toBe(`Titolo ${DUNE.id}`);
+});
+
+it("keeps finished search batches on timeout and hydrates only the chosen result", async () => {
+  const titles = Array.from({ length: 401 }, (_, i) =>
+    movie(`tt${2_000_000 + i}`),
+  );
+  const release = Promise.withResolvers<void>();
+  const full: string[] = [];
+  server.use(
+    http.get(
+      "http://supabase.test/rest/v1/title_translations",
+      async ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        const ids: string[] = params.get("imdb_id")?.match(/tt\d+/gu) ?? [];
+        const details = params.get("select")?.includes("description");
+        if (details) full.push(...ids);
+        if (ids.includes(titles[400].id)) await release.promise;
+        return HttpResponse.json(
+          ids.map((id) => ({
+            imdb_id: id,
+            title: `Étoile ${id}`,
+            checked_at: new Date().toISOString(),
+            ...(details
+              ? { description: "Texte complet", poster_path: "/film.jpg" }
+              : {}),
+          })),
+        );
+      },
+    ),
+  );
+  try {
+    const first = await findTranslations("fr-FR", titles, {
+      budgetMs: 200,
+      search: true,
+    });
+    expect(first.size).toBe(400);
+    expect(first.get(titles[399].id)?.title).toBe(`Étoile ${titles[399].id}`);
+    expect(full).toEqual([]);
+    const display = await findTranslations("fr-FR", [titles[399]], {
+      budgetMs: Infinity,
+    });
+    expect(full).toEqual([titles[399].id]);
+    expect(display.get(titles[399].id)).toMatchObject({
+      description: "Texte complet",
+      posterPath: "/film.jpg",
+    });
+  } finally {
+    release.resolve();
+  }
+  await background.settle();
+  const next = await findTranslations("fr-FR", titles, {
+    budgetMs: Infinity,
+    search: true,
+  });
+  expect(next.size).toBe(401);
+  expect(tmdbCalls).toHaveLength(0);
+});
+
+it("keeps the matched name on page two when full metadata is unavailable", async () => {
+  const titles = Array.from({ length: 201 }, (_, i) =>
+    movie(`tt${4_000_000 + i}`),
+  );
+  const accountId = seedWithList(
+    { metadata_language: "fr-FR" },
+    LIST_ID,
+    titles,
+  );
+  const full: string[] = [];
+  server.use(
+    http.get(
+      "http://supabase.test/rest/v1/title_translations",
+      ({ request }) => {
+        const params = new URL(request.url).searchParams;
+        const ids = params.get("imdb_id")?.match(/tt\d+/gu) ?? [];
+        if (params.get("select")?.includes("description")) {
+          full.push(...ids);
+          return new HttpResponse(null, { status: 400 });
+        }
+        return HttpResponse.json(
+          ids.map((id) => ({
+            imdb_id: id,
+            title: `Étoile ${id}`,
+            checked_at: new Date().toISOString(),
+          })),
+        );
+      },
+    ),
+    http.get(
+      "https://api.themoviedb.org/3/find/:id",
+      () => new HttpResponse(null, { status: 400 }),
+    ),
+  );
+  const res = await app.request(
+    `/${accountId}/catalog/movie/wl-${LIST_ID}-movie/search=%C3%89toile&skip=100.json`,
+  );
+  expect(res.status).toBe(200);
+  const { metas } = await readJson(res, catalogMetasBody);
+  expect(metas).toHaveLength(100);
+  expect(full).toEqual(metas.map((m) => m.id));
+  expect(metas.every((m) => m.name === `Étoile ${m.id}`)).toBe(true);
+});
+
+it("searches all stored titles but only requests two batches of missing translations", async () => {
+  tmdbFind();
+  const filler = Array.from({ length: 350 }, (_, i) =>
+    movie(`tt${1_000_000 + i}`),
+  );
+  await supabase.from("title_translations").insert({
+    language: "it-IT",
+    imdb_id: DUNE.id,
+    title: "Parte due",
+    description: null,
+    checked_at: new Date().toISOString(),
+  });
+  await onFakeClock(async () => {
+    const names = await localizedTitlesForAccount([...filler, DUNE], {
+      metadataLanguage: "it-IT",
+    });
+    expect(names.get(DUNE.id)).toBe("Parte due");
+    await background.settle();
+    expect(tmdbCalls).toHaveLength(200);
+    expect(new Set(tmdbCalls.map(({ id }) => id)).size).toBe(200);
   });
 });
 

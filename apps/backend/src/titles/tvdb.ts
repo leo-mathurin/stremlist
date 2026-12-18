@@ -84,7 +84,7 @@ export async function findTvdbPosterUrl(title: {
 
 /** The small version of a TheTVDB artwork (the preview's size). */
 export function tvdbThumbnailUrl(url: string) {
-  return url.replace(/(\.[a-z]+)$/u, "_t$1");
+  return url.replace(/(?:_t)?(\.[a-z]+)$/u, "_t$1");
 }
 
 /** For tests: forget the login token. */

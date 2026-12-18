@@ -42,6 +42,18 @@ BEGIN
   ASSERT public.record_list_refresh(target, 'imdb', 'imdb:top-rated-movies', 'unavailable', NULL);
   ASSERT (SELECT count(*) FROM public.list_sync_status WHERE list_id = target) = 2;
 
+  ASSERT NOT has_function_privilege('anon', 'public.record_catalog_refresh(text,uuid,text,text,integer,timestamptz)', 'execute');
+  ASSERT NOT has_function_privilege('authenticated', 'public.record_catalog_refresh(text,uuid,text,text,integer,timestamptz)', 'execute');
+  ASSERT has_function_privilege('service_role', 'public.record_catalog_refresh(text,uuid,text,text,integer,timestamptz)', 'execute');
+  ASSERT NOT public.record_catalog_refresh('other', target, 'imdb', 'ur5', 8, now());
+  ASSERT NOT public.record_catalog_refresh('sl_syncstatustest000000000', target, 'imdb', 'ur6', 8, now());
+  ASSERT public.record_catalog_refresh('sl_syncstatustest000000000', target, 'imdb', 'ur5', 8, now() + interval '1 second');
+  ASSERT public.record_catalog_refresh('sl_syncstatustest000000000', target, 'imdb', 'ur5', 9, now() + interval '30 seconds');
+  ASSERT (SELECT last_fetched_at = now() + interval '1 second' FROM public.accounts WHERE id = 'sl_syncstatustest000000000');
+  ASSERT (SELECT title_count = 9 FROM public.list_sync_status WHERE list_id = target AND source_ref = 'ur5');
+  ASSERT public.record_catalog_refresh('sl_syncstatustest000000000', target, 'imdb', 'ur5', 10, now() + interval '31 seconds');
+  ASSERT (SELECT last_fetched_at = now() + interval '31 seconds' FROM public.accounts WHERE id = 'sl_syncstatustest000000000');
+
   -- A removed List records nothing, and its rows go with it.
   ASSERT NOT public.record_list_refresh('66666666-6666-4666-8666-666666666666', 'imdb', 'ur6', NULL, 1);
   DELETE FROM public.lists WHERE id = target;

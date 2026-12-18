@@ -1,4 +1,8 @@
+import { catalogTiming, measureCatalog } from "../lib/catalog-timing";
 import { watchVisibility } from "../services/watch/visibility";
+import { isLocalizedLanguage } from "@stremlist/shared/metadata-language";
+import { lookupSourceOf } from "../services/posters";
+import { countCatalogFilters } from "@stremlist/shared/catalog-settings";
 import type { TitleType } from "@stremlist/shared/constants";
 import { defaultNewTitlesSettings } from "@stremlist/shared/manifest-catalogs";
 import { queuedCatalogCopy } from "@stremlist/shared/provider-queue";
@@ -8,6 +12,7 @@ import {
 } from "@stremlist/shared/source-problems";
 import { Hono } from "hono";
 import type { Context } from "hono";
+import { scheduleBackgroundTask } from "../lib/background";
 import { getAccountContext } from "../services/account-context";
 import { visibleLists } from "../services/accounts";
 import {
@@ -19,16 +24,16 @@ import {
   getDetectedMetas,
   selectNewTitlesCatalog,
 } from "../services/detections";
+import { CATALOG_PAGE_SIZE } from "../services/catalog-pages";
+import { warmNewTitles } from "../services/list-prewarm";
 import { getListCatalog, ListUnavailableError } from "../services/lists";
 import { toStremioMeta } from "../services/merged-lists";
 import {
   localizedTitlesForAccount,
-  withAccountMetadata,
+  withAccountDisplay,
 } from "../services/metadata";
-import { withAccountPosters } from "../services/posters";
 
 const catalog = new Hono();
-const CATALOG_PAGE_SIZE = 100;
 
 function buildUnavailableMeta(error: ListUnavailableError, type: TitleType) {
   const { title, fix } = sourceProblemCopy(
@@ -87,15 +92,12 @@ function routeParam(c: Context, name: string) {
 
 async function serveCatalog(c: Context) {
   c.header("Cache-Control", "no-store");
+  const timing = catalogTiming();
   const accountKey = c.req.param("accountKey");
   const requestedType = c.req.param("type");
   const catalogId = (routeParam(c, "id") ?? "").replace(/\.json$/u, "");
   try {
     if (!accountKey || !requestedType || !catalogId) {
-      console.warn(
-        `Missing route params`,
-        JSON.stringify({ accountKey, requestedType, catalogId }),
-      );
       return c.json({ metas: [] });
     }
 
@@ -116,12 +118,20 @@ async function serveCatalog(c: Context) {
 
     const parsedCatalog = parseCatalogId(catalogId);
     if (parsedCatalog?.type !== requestedType) {
-      console.warn(
-        `Unknown catalog id for user ${accountKey}: ${requestedType}/${catalogId}`,
-      );
       return c.json({ metas: [] });
     }
 
+    if (timing)
+      timing.mode =
+        parsedCatalog.kind === "new-titles"
+          ? "new"
+          : extra.has("search")
+            ? "search"
+            : skip
+              ? "page"
+              : filter
+                ? "filtered"
+                : "first";
     const context = await getAccountContext(accountKey);
     if (!context) {
       return c.json({ metas: [] });
@@ -158,15 +168,15 @@ async function serveCatalog(c: Context) {
         settings.catalogSettings?.hideWatched,
         metas,
       );
-      const withPosters = await withAccountPosters(
-        metas
-          .filter((t) => !hidden.has(t.id))
-          .slice(skip, skip + CATALOG_PAGE_SIZE)
-          .map(toStremioMeta),
-        access.account,
-      );
+      if (timing) timing.result = "ok";
       return c.json({
-        metas: await withAccountMetadata(withPosters, access.account),
+        metas: await withAccountDisplay(
+          metas
+            .filter((meta) => !hidden.has(meta.id))
+            .slice(skip, skip + CATALOG_PAGE_SIZE)
+            .map(toStremioMeta),
+          access.account,
+        ),
       });
     }
 
@@ -175,7 +185,6 @@ async function serveCatalog(c: Context) {
         (candidate) => candidate.id === parsedCatalog.listId,
       ) ?? null;
     if (!list || (requestedType === "mixed" && list.displayMode !== "mixed")) {
-      console.warn(`List not found for ${accountKey}: ${parsedCatalog.listId}`);
       return c.json({ metas: [] });
     }
 
@@ -190,15 +199,49 @@ async function serveCatalog(c: Context) {
       preset,
     );
 
+    const search = extra.get("search");
+    const plain =
+      requestedType !== "mixed" &&
+      !list.catalogSettings?.hideWatched &&
+      search === null &&
+      selection.filters.every(
+        (settings) => countCatalogFilters(settings) === 0,
+      );
+    const early =
+      plain &&
+      !skip &&
+      !access.account.newTitlesCatalog &&
+      selection.sort.by === "added_at" &&
+      !("tieBreak" in selection.sort);
+    const personalize =
+      isLocalizedLanguage(access.account.metadataLanguage) ||
+      !!lookupSourceOf(access.account);
+    let published: Promise<void> | undefined;
     const listData = await getListCatalog(list, {
+      earlyPage: early,
+      ensureHistory: !!access.account.newTitlesCatalog,
+      onPublishing:
+        early || personalize
+          ? (done) => {
+              scheduleBackgroundTask(() => done);
+              if (!early) published = done;
+            }
+          : undefined,
+      prefix: plain
+        ? {
+            type: requestedType,
+            limit: skip + CATALOG_PAGE_SIZE,
+            transient: list.sortOption !== `added_at-${selection.sort.order}`,
+          }
+        : undefined,
       accountId: access.account.id,
       sort: selection.sort,
       allowConnection: access.via === "private",
       policy: "catalog",
+      onNewTitles: warmNewTitles(list, access.account, viewer),
       authorizations: context.authorizations,
     });
 
-    const search = extra.get("search");
     const filteredMetas = filterCatalog(
       requestedType === "mixed"
         ? listData.metas
@@ -218,22 +261,22 @@ async function serveCatalog(c: Context) {
       search === null
         ? unwatched
         : filterCatalog(unwatched, [], search, localizedNames);
-    const withPosters = await withAccountPosters(
-      matchingMetas.slice(skip, skip + CATALOG_PAGE_SIZE).map(toStremioMeta),
+    const display = withAccountDisplay(
+      matchingMetas.slice(skip, skip + CATALOG_PAGE_SIZE).map((meta) => {
+        const item = toStremioMeta(meta);
+        const name = localizedNames?.get(item.id);
+        return name ? { ...item, name } : item;
+      }),
       access.account,
     );
-    const metas = await withAccountMetadata(withPosters, access.account);
 
-    console.log(
-      `Serving catalog for user ${accountKey}, type: ${requestedType}, list: ${list.id}, skip: ${skip}, page items: ${metas.length}, total items: ${matchingMetas.length}`,
-    );
+    const [metas] = await Promise.all([display, published]);
 
+    if (timing) timing.result = "ok";
     return c.json({ metas });
   } catch (err) {
     if (err instanceof ListUnavailableError && err.hasInformationCard) {
-      console.warn(
-        `Catalog unavailable for ${accountKey} (${err.queued ? "queued" : err.reason}): ${requestedType}/${catalogId}`,
-      );
+      if (timing) timing.result = err.queued ? "queued" : "unavailable";
       if (catalogExtra(c).has("search")) {
         return c.json({ metas: [] });
       }
@@ -248,14 +291,22 @@ async function serveCatalog(c: Context) {
     }
 
     console.error(
-      `Error serving catalog for ${accountKey}:`,
+      "Error serving catalog",
       err instanceof Error ? err.message : err,
     );
     return c.json({ metas: [] }, 500);
   }
 }
 
-catalog.get("/:accountKey/catalog/:type/:id/:extra.json", serveCatalog);
-catalog.get("/:accountKey/catalog/:type/:id.json", serveCatalog);
+catalog.get(
+  "/:accountKey/catalog/:type/:id/:extra.json",
+  measureCatalog,
+  serveCatalog,
+);
+catalog.get(
+  "/:accountKey/catalog/:type/:id.json",
+  measureCatalog,
+  serveCatalog,
+);
 
 export default catalog;

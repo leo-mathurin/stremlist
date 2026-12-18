@@ -1,11 +1,12 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { randomUUID } from "node:crypto";
 import { expect } from "../integration-expect.js";
 import { type Page, test } from "../integration-browser.js";
 import { WATCH_SOURCES } from "@stremlist/shared/catalog-settings";
 import type { ProviderId } from "@stremlist/shared/providers";
-import { FRONTEND_URL } from "../env.js";
+import { FRONTEND_URL, SUPABASE_URL } from "../env.js";
 import type { Api } from "../helpers/api.js";
 import { asInput, hasAccountId, listInput, ok } from "../helpers/api.js";
 import {
@@ -18,8 +19,10 @@ import {
 import {
   clearResolverCache,
   getWatchRows,
+  getSyncStatusRows,
   resetDb,
   seedAccount,
+  seedAccountWithLists,
   seedConnection,
   seedDetectionHistory,
   seedStremioLink,
@@ -36,6 +39,7 @@ import type { FixtureBackend } from "../helpers/fixture-backend.js";
 import { startFixtureBackend } from "../helpers/fixture-backend.js";
 import { parsed } from "../helpers/json.js";
 import { routePageTo } from "../helpers/page-backend.js";
+import { ageFirstMoviePage, getCacheObjectKeys } from "../helpers/r2.js";
 import {
   discoverItemTitles,
   discoverUrl,
@@ -58,6 +62,7 @@ test.beforeAll(async () => {
   stremioFile = join(dir, "stremio.json");
   backend = await startFixtureBackend("./provider.fixture.ts", {
     E2E_WATCH_STREMIO: stremioFile,
+    LETTERBOXD_MAX_RPS: "40",
   });
 });
 test.afterAll(async () => {
@@ -195,6 +200,33 @@ test(
           .map(({ id, type, name }) => ({ id, type, name }))
           .sort((a, b) => byCodeUnits(a.type, b.type)),
       ).toEqual([MOVIE, SERIES]);
+    }
+  },
+);
+
+test(
+  "a Letterboxd catalog loads through the local PostgreSQL connection",
+  { tags: ["local"] },
+  async () => {
+    test.skip(
+      SUPABASE_URL !== "http://127.0.0.1:54321",
+      "Requires the disposable Supabase CLI stack",
+    );
+    const sql = await startFixtureBackend("./provider.fixture.ts", {
+      SUPABASE_SQL_URL:
+        "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
+    });
+    try {
+      const account = await seedAccount();
+      const list = listInput("letterboxd", "users/fixture_user/watchlist", {
+        displayMode: "split",
+      });
+      ok(await sql.api.postConfig(account, [list]));
+      const { lists } = ok(await sql.api.getConfig(account));
+      await expectListInStremio(sql.api, account, lists[0].id);
+      await expectMetaAndStreams(sql.api, account);
+    } finally {
+      await sql.stop();
     }
   },
 );
@@ -713,6 +745,102 @@ test(
   },
 );
 
+async function pagedCatalog() {
+  const username = `fixture_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+  const {
+    accountId,
+    listIds: [id],
+  } = await seedAccountWithLists([
+    {
+      provider: "letterboxd",
+      sourceRef: `users/${username}/lists/paged`,
+      catalogTitle: "Pagination",
+      displayMode: "movie",
+    },
+  ]);
+  return {
+    accountId,
+    listId: id,
+    catalogId: `wl-${id}-movie`,
+    manifestUrl: `${backend.url}/${accountId}/manifest.json`,
+  };
+}
+
+const filmNames = Array.from(
+  { length: 215 },
+  (_, i) => `Film ${String(i + 1).padStart(3, "0")}`,
+);
+
+test(
+  "Stremio reads Letterboxd pages only as requested and preserves offsets",
+  { tags: ["local"] },
+  async () => {
+    const { accountId, catalogId } = await pagedCatalog();
+    for (const [index, skip] of [0, 100, 200, 215, 100, 0].entries()) {
+      const result = await backend.api.getCatalog(
+        accountId,
+        "movie",
+        catalogId,
+        { skip },
+      );
+      expect(result.status).toBe(200);
+      expect(result.metas.map((meta) => meta.name)).toEqual(
+        filmNames.slice(skip, skip + 100),
+      );
+      if (index === 0) {
+        expect(
+          (await backend.api.getMeta(accountId, "movie", result.metas[0].id))
+            .meta,
+        ).toMatchObject({ name: filmNames[0] });
+      }
+      if (index < 3) {
+        expect(
+          backend.requests((url) => url.hostname === "letterboxd.com"),
+        ).toHaveLength(index + 1);
+        expect(
+          backend.requests((url) => url.hostname === "api.graphql.imdb.com"),
+        ).toHaveLength(index + 1);
+      }
+    }
+  },
+);
+
+test(
+  "reuses a saved first page without changing sync state or later pages",
+  { tags: ["local"] },
+  async () => {
+    const { accountId, catalogId, listId } = await pagedCatalog();
+    const first = await backend.api.getCatalog(accountId, "movie", catalogId);
+    expect(first.metas.map((meta) => meta.name)).toEqual(
+      filmNames.slice(0, 100),
+    );
+    await expect
+      .poll(() => getCacheObjectKeys(listId))
+      .toContain(`watchlists/${listId}/first-movie.json`);
+    await ageFirstMoviePage(listId, 65_000);
+    const repeated = await backend.api.getCatalog(
+      accountId,
+      "movie",
+      catalogId,
+    );
+    expect(repeated.metas).toEqual(first.metas);
+    expect(await getSyncStatusRows(listId)).toEqual([]);
+    backend.clearRequests();
+    expect(
+      (await backend.api.getCatalog(accountId, "movie", catalogId)).metas,
+    ).toEqual(first.metas);
+    expect(
+      backend.requests((u) => u.hostname === "letterboxd.com"),
+    ).toHaveLength(0);
+    const second = await backend.api.getCatalog(accountId, "movie", catalogId, {
+      skip: 100,
+    });
+    expect(second.metas.map((meta) => meta.name)).toEqual(
+      filmNames.slice(100, 200),
+    );
+  },
+);
+
 test(
   "New titles hides watched detections without filtering the source catalog",
   { tags: ["local"] },
@@ -753,5 +881,38 @@ test(
         .sort();
     expect(await ids("new-titles-movie")).toEqual([unseen.id]);
     expect(await ids(catalogId)).toEqual([seen.id, unseen.id]);
+  },
+);
+
+test(
+  "Stremio Web loads the next Letterboxd page on scroll",
+  { tags: ["live-regression"] },
+  async ({ page }) => {
+    const { manifestUrl, catalogId } = await pagedCatalog();
+    await installAddon(page, manifestUrl);
+    await page.goto(discoverUrl(manifestUrl, "movie", catalogId));
+    const links = page.locator('a[href^="#/detail/"][title^="Film "]');
+    for (const count of [100, 200, 215]) {
+      await expect(links).toHaveCount(count);
+      expect(
+        await links.evaluateAll((items) =>
+          items.map((item) => item.getAttribute("title")),
+        ),
+      ).toEqual(filmNames.slice(0, count));
+      if (count < filmNames.length) {
+        const response = page.waitForResponse(
+          (res) =>
+            res.url().includes(`/catalog/movie/${catalogId}/`) &&
+            res.url().includes(`skip=${count}`),
+        );
+        await links.nth(count - 45).scrollIntoViewIfNeeded();
+        await links.nth(count - 20).scrollIntoViewIfNeeded();
+        await links.last().hover();
+        await page.mouse.wheel(0, 800);
+        expect((await response).status()).toBe(200);
+      }
+    }
+    await links.last().scrollIntoViewIfNeeded();
+    await expect(links.last()).toBeInViewport();
   },
 );

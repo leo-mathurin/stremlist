@@ -1,3 +1,4 @@
+import { timeCatalogCall } from "./catalog-timing";
 import { S3Client } from "@aws-sdk/client-s3";
 
 let client: S3Client | null = null;
@@ -25,6 +26,14 @@ export function getR2Client() {
     },
   });
 
+  client.middlewareStack.add(
+    (next, context) => (args) =>
+      timeCatalogCall(
+        context.commandName === "GetObjectCommand" ? "r2Read" : "r2Write",
+        () => next(args),
+      ),
+    { step: "initialize", name: "catalogStorageTiming" },
+  );
   return client;
 }
 

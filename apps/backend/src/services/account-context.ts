@@ -7,7 +7,7 @@ import { isProviderId } from "@stremlist/shared/providers";
 import type { AddonAccess, ConfigList } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
 import { LruCache } from "../lib/lru";
-import { supabase } from "../lib/supabase";
+import { readStremioContext } from "../lib/postgres";
 import type { AccountAccess } from "./accounts";
 import { mapAccount } from "./accounts";
 import type { KnownAuthorizations } from "./connection-identity";
@@ -104,10 +104,7 @@ async function fetchAccountContext(
 ) {
   let candidate = cached;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const { data, error } = await supabase.rpc("stremio_account_context", {
-      p_key: key,
-      ...(candidate ? { p_etag: candidate.etag } : {}),
-    });
+    const { data, error } = await readStremioContext(key, candidate?.etag);
     if (error) throw error;
     if (data === null) {
       cache.delete(key);

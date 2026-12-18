@@ -14,6 +14,12 @@ import {
   PREVIEW_PUBLIC_LIST,
 } from "./preview.fixture.js";
 
+const PAGED_MOVIES = Array.from({ length: 215 }, (_, i) => ({
+  uid: 700001 + i,
+  imdb: `tt${8700001 + i}`,
+  name: `Film ${String(i + 1).padStart(3, "0")}`,
+}));
+
 const VALID_TOKENS = new Set([
   "fixture-access-token",
   "fresh-access",
@@ -36,6 +42,10 @@ const IMDB_TITLES = new Map<string, ImdbTitle>([
     "tt0903747",
     { text: BREAKING_BAD.title, type: "TV Series", year: BREAKING_BAD.year },
   ],
+  ...PAGED_MOVIES.map<[string, ImdbTitle]>(({ imdb, name }) => [
+    imdb,
+    { text: name, type: "Movie", year: 2005 },
+  ]),
   ...PREVIEW_PRODUCTS.flatMap<[string, ImdbTitle]>(({ imdb, year }) =>
     imdb
       ? [
@@ -719,6 +729,21 @@ function letterboxd({ request, url }: FixtureRequest) {
   ) {
     unsupported(request, "Letterboxd reads must be anonymous GETs");
   }
+  const paged =
+    /^\/fixture_[a-f0-9]{12}\/list\/paged\/(?:page\/([23])\/)?$/u.exec(
+      url.pathname,
+    );
+  if (paged) {
+    const page = Number(paged[1] ?? 1);
+    const films = PAGED_MOVIES.slice((page - 1) * 100, page * 100);
+    const next =
+      page < 3
+        ? `<a class="next" href="${url.pathname.split("page/")[0]}page/${page + 1}/">Next</a>`
+        : "";
+    return new Response(
+      `<html><head><title>Paged • Letterboxd</title></head><body><h1>Paged</h1><ul class="poster-list -grid">${films.map(({ uid, name }) => `<li data-postered-identifier='{"uid":"film:${uid}"}' data-item-slug="fixture-${uid}" data-item-name="${name} (2005)"></li>`).join("")}</ul>${next}</body></html>`,
+    );
+  }
   if (
     url.pathname !== "/fixture_user/watchlist/" &&
     !/^\/fixture_[a-f0-9]{12}\/watchlist\/$/u.test(url.pathname) &&
@@ -745,6 +770,9 @@ function wikidata({ request, url, body }: FixtureRequest) {
     "202": "tt0903747",
     "film:101": "tt0111161",
     "film:202": "tt0903747",
+    ...Object.fromEntries(
+      PAGED_MOVIES.map(({ uid, imdb }) => [`film:${uid}`, imdb]),
+    ),
     ...Object.fromEntries(
       PREVIEW_PRODUCTS.flatMap(({ id, imdb }) =>
         imdb ? [[String(id), imdb.id]] : [],

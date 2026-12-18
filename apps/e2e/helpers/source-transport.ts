@@ -7,8 +7,8 @@ import { isRecord, isString, optional, parseJson } from "./json.js";
 export interface SourceFixture {
   /**
    * IMDb watchlists by `ur…` ID: the IMDb IDs, oldest added first. `capped`
-   * makes the watchlist longer than the page cap: the first page has the
-   * IDs and every page says that more follow, so the read is cut short.
+   * repeats these IDs on successive pages to reach the page cap without
+   * creating thousands of fixture titles.
    */
   imdb: Record<string, { ids: string[]; fail?: boolean; capped?: boolean }>;
   /** Public Trakt watchlists by user. An item without `imdb` stays unresolved. */
@@ -52,6 +52,7 @@ function fixture() {
 
 function isImdbVariables(value: unknown): value is {
   urConst?: string;
+  sort?: unknown;
   after?: string | null;
   ids?: string[];
 } {
@@ -86,11 +87,19 @@ function imdb({ request, url, body }: FixtureRequest) {
   }
   const { operation, variables } = graphql(body, isImdbVariables);
   const state = fixture();
-  if (operation === "WatchListPage") {
+  if (
+    operation === "WatchListPage" ||
+    operation === "WatchListSortIndex" ||
+    operation === "ValidateWatchlist"
+  ) {
     const list = state.imdb[String(variables.urConst)];
     if (!list) return Response.json({ data: { predefinedList: null } });
     if (list.fail) return new Response("Fixture outage", { status: 503 });
-    const firstPage = variables.after == null;
+    const offset = Number(variables.after ?? 0);
+    const ids =
+      isRecord(variables.sort) && variables.sort.order === "DESC"
+        ? list.ids.toReversed()
+        : list.ids;
     return Response.json({
       data: {
         predefinedList: {
@@ -98,11 +107,9 @@ function imdb({ request, url, body }: FixtureRequest) {
           visibility: { id: "PUBLIC" },
           titleListItemSearch: {
             total: list.capped ? 20_000 : list.ids.length,
-            edges: firstPage
-              ? list.ids.map((id) => ({ listItem: titleNode(id, state) }))
-              : [],
+            edges: ids.map((id) => ({ listItem: titleNode(id, state) })),
             pageInfo: list.capped
-              ? { hasNextPage: true, endCursor: "fixture-next-page" }
+              ? { hasNextPage: true, endCursor: String(offset + ids.length) }
               : { hasNextPage: false, endCursor: null },
           },
         },

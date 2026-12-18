@@ -6,6 +6,134 @@ the database migrations and `supabase/config.toml`, then publishes the backend a
 from the same commit. Nobody deploys from a laptop, and nobody runs SQL by hand
 in the production dashboard.
 
+## Catalog timings
+
+The backend logs one `catalog_timing` event per request. Group `ms` by
+`mode`, `result`, `cache` and `large`. An unknown cache state or missing
+size means the backend could not classify that path. The threshold for
+a large list is 1,000 titles. Count queued and unavailable responses
+separately, even when the HTTP status is 200.
+
+The `imdb`, `tmdb`, `r2Read`, `r2Write` and `supabase` fields measure
+milliseconds spent in calls started by this request, up to the response.
+Concurrent calls to one service count once. Services can overlap and
+shared requests can run under a different caller. TMDB includes rate
+limiter waits. The separate `catalog_publish` event times the complete
+catalog write, including compression. A deferred write can outlive
+the request. These events contain no list names, access keys or search text.
+
+## Refreshing public catalogs
+
+A first request can save 100 titles to R2 in the source order. A later
+request can reuse that page. If the full catalog is missing, a repeat visit
+starts a full sync in the background. With New titles enabled, even the
+first partial IMDb read requests this sync. A background creation cannot
+overwrite a newer catalog or a deletion marker. Saving or refreshing a list
+still requests the complete catalog.
+
+For a public IMDb list or watchlist, the backend checks visibility on
+each visit when the cached catalog has expired and the last synchronization
+was at most 24 hours ago. If the check succeeds, the backend serves
+the saved order and refreshes the catalog in the background. Each instance
+handles up to two concurrent refreshes and 16 waiting sources. When the
+queue is full, the next visit can try again. A confirmed removal or privacy
+change invalidates the cache. A temporary outage preserves the last copy.
+
+When a background refresh changes a paginated catalog, readers can see the
+previous version for two more minutes. Stremio sends an offset without a
+version token. The shared R2 manifest keeps the same order across instances
+during this interval. A manual refresh bypasses the interval.
+
+## First pages for sorted catalogs
+
+When a full synchronization stores a generation of at least 1,000 titles,
+the backend also prepares a compressed object under
+`watchlists/<listId>/sorted-pages/`. It holds the first 100 films and
+series for each supported order, with shared metadata. The generation
+determines the shuffle order. The extra object follows the same rotation
+as the catalog. No backfill is required.
+
+A first page for a single source can use this object after the access
+checks. If it is unavailable, the backend reads the full catalog. Searches,
+filters, merged lists, unsupported tie breaks and later pages still use
+the normal read path. If the object is missing from R2, the backend can
+rebuild it from the full catalog. It limits repairs to one attempt per
+generation on each instance while the attempt remains in memory.
+
+On the first global sort of a public IMDb list without a saved catalog,
+the backend checks whether the list fits in one or two batches. It saves
+the complete result for later sorts. Longer lists need a ranking across
+the entire source before the backend can return the first page.
+
+## Scrolling through IMDb lists
+
+After a visitor requests a page with a positive `skip`, the backend can
+read one more IMDb batch in the background. This applies to public lists
+and watchlists in either direction of list order. It only starts when the
+loaded items of the requested type cannot fill the following Stremio page.
+The first page, searches, filtered views and manual refreshes do not trigger it.
+
+Each instance allows two active reads and four waiting reads. A subsequent
+request on the same instance can reuse a pending read. If the visitor stops
+scrolling, the instance may have fetched one unused batch. When the queue
+fills or the source cache reaches 75% of either limit, the next request
+can still fetch its own data. No cron job or credentials are required.
+
+## TMDB posters and translations
+
+The [poster migration](../supabase/migrations/20261217233000_title_translations_poster_path.sql)
+adds a nullable `poster_path` to `title_translations`. It must run before
+the new backend starts. An account with TMDB posters and a translated
+language gets the poster and text from one response per title. The poster
+can change with the language. For older translations, the backend tries
+the existing TMDB poster cache. For a known translation with no poster,
+the backend can request the neutral poster within the fallback budget.
+IMDb supplies the fallback. No backfill is required.
+
+After a save, the backend prepares the first 12 visible titles of each
+available catalog and type before the rest of the first page. It then
+prepares translations for the remaining titles in batches of up to 100.
+Separate poster requests cover only the first page. A successful refresh
+also prepares up to 100 newly detected titles per source and visible type.
+The first synchronization sets the baseline and does not trigger this extra work.
+
+Each instance limits TMDB requests to 30 per rolling second. Background work
+can use at most 20 of those slots. Opening a catalog gives priority to any
+shared title that it needs. Once the last caller’s time budget runs out,
+pending requests use background capacity. An HTTP 429 pauses requests on
+that instance for the retry interval. Instances do not share this limit.
+Searches over 200 unique titles read names and timestamps first, then
+load descriptions and posters for the result page. A search can request
+up to 200 missing translations. The backend reads batches of 200, with at most
+four reads per search and 16 concurrent multi-batch reads per instance.
+Single-batch lookups bypass this queue.
+The backend can serve valid TMDB data between 30 and 60 days old while
+it requests a fresh copy. This extension excludes cached misses.
+
+## Optional PostgreSQL connection for frequent calls
+
+The Bun backend uses PostgREST by default. To enable SQL, set
+`SUPABASE_SQL_URL` as a sensitive variable on the backend only. Use the
+[Supavisor transaction connection](https://supabase.com/docs/guides/database/connecting-to-postgres)
+for the same project as `SUPABASE_URL`, with TLS and a server login that can
+run the service role functions and access their tables. Keep this value out
+of frontend builds and test environments. Before enabling this path, apply
+the migration for `letterboxd_report_and_record`.
+
+Each warm instance opens up to five connections. For title IDs it runs
+one SQL query of up to 200 IDs and one larger query at a time. It runs
+at most two Letterboxd calls for reservations, reports and status. This
+leaves room for Stremio access checks in the local pool.
+All instances share the database pool. The client disables named prepared
+statements. Other operations use
+PostgREST. A failed context, gate status or ID lookup retries through
+PostgREST. For ten seconds the instance sends only the affected type of read
+directly to PostgREST. The SQL timeout is 250 ms for context and gate status,
+350 ms for small ID lookups, 5 s for bulk ID lookups and 2 s for gate
+reservations and reports. A failed reservation or report
+may already have committed, so the backend never replays it. Remove the
+variable to use PostgREST for all calls on the next deployment.
+
 ## Connection encryption key
 
 Vercel stores `CONNECTION_ENCRYPTION_KEY` as a Sensitive variable, so nobody

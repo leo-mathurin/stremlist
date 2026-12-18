@@ -102,6 +102,7 @@ export async function recordSynchronization(
     startedAt: Date;
     /** The Connection user the read went through, if any. */
     connectionUser: string | null;
+    onAdded?: (ids: ReadonlySet<string>) => void;
   },
 ) {
   const keyed = entries.flatMap((entry) => {
@@ -123,6 +124,7 @@ export async function recordSynchronization(
       keyed,
       read.startedAt,
       connection,
+      read.onAdded,
     );
     if (added) {
       console.log(`List ${source.listId}: ${added} new entries`);

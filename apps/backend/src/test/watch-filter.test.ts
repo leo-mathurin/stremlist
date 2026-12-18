@@ -117,6 +117,49 @@ it("ignores specials and keeps shows visible if an air date or the episode list 
   expect(result.hidden.size).toBe(0);
 });
 
+it("fills the first film page from a cold list even when the first 100 movies are watched", async () => {
+  const { id } = seedAccount();
+  const owner = "ur221920409";
+  seedList(id, {
+    id: LIST_IDS[0],
+    source_ref: owner,
+    display_mode: "movie",
+    sort_option: "added_at-asc",
+    catalog_settings: { hideWatched: true },
+  });
+  db.insert("stremio_connections", {
+    account_id: id,
+    auth_key: encryptSecret("local-fixture"),
+  });
+  const films = Array.from({ length: 450 }, (_, i) =>
+    movie(`tt${3100000 + i}`),
+  );
+  const seen = films.slice(0, 100);
+  const imdb = new FakeImdb();
+  imdb.watchlists.set(owner, films);
+  server.use(
+    imdb.handler,
+    http.post("https://api.strem.io/api/datastoreMeta", () =>
+      HttpResponse.json({ result: seen.map((item) => [item.id, 1]) }),
+    ),
+    http.post("https://api.strem.io/api/datastoreGet", () =>
+      HttpResponse.json({
+        result: seen.map((item) => ({
+          _id: item.id,
+          type: "movie",
+          state: { timesWatched: 1 },
+        })),
+      }),
+    ),
+  );
+  const response = await app.request(
+    `/${id}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,
+  );
+  expect(
+    (await readJson(response, metasBody)).metas.map((item) => item.id),
+  ).toEqual(films.slice(100, 200).map((item) => item.id));
+});
+
 it("filters private results before pagination and search without exposing activity to the legacy alias", async () => {
   const owner = "ur216216210";
   const { id } = seedLegacyAccount(owner);

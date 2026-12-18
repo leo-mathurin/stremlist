@@ -1,6 +1,17 @@
-import { createContext, use, useEffect, useRef, useState } from "react";
+import {
+  createContext,
+  use,
+  useEffect,
+  useEffectEvent,
+  useRef,
+  useState,
+} from "react";
 import type { InferRequestType } from "hono/client";
 import type { CatalogPreview } from "@stremlist/shared/catalog-preview";
+import {
+  isLocalizedLanguage,
+  type MetadataLanguage,
+} from "@stremlist/shared/metadata-language";
 import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import { listSourcesKey } from "@stremlist/shared/list-merge";
 import type { SourceId } from "@stremlist/shared/providers";
@@ -29,7 +40,7 @@ type PreviewBody = InferRequestType<typeof api.lists.preview.$post>["json"];
  * catalog, which reads the Titles detected in the other Lists.
  */
 export type PreviewSubject =
-  | { kind: "list"; list: ListFormRow }
+  | { kind: "list"; list: ListFormRow; metadataLanguage?: MetadataLanguage }
   | { kind: "new-titles"; settings: NewTitlesSettings; sources: SourceId[] };
 
 type CatalogPreviewState =
@@ -68,6 +79,10 @@ export function previewBody(
   const { list } = subject;
   return {
     accountKey: accountKey ?? undefined,
+    metadataLanguage:
+      subject.metadataLanguage && isLocalizedLanguage(subject.metadataLanguage)
+        ? subject.metadataLanguage
+        : undefined,
     provider: list.provider,
     sourceRef: list.sourceRef,
     mergedSources:
@@ -124,10 +139,10 @@ export function useCatalogPreview({
         connections.filter((c) => histories.some((id) => id === c.provider)),
       ])
     : listConnectionKey;
-  const bodyKey = JSON.stringify(nextBody);
-  const [shown, setShown] = useState({ key: bodyKey, body: nextBody });
-  if (shown.key !== bodyKey) setShown({ key: bodyKey, body: nextBody });
-  const body = shown.body;
+  const bodyKey = JSON.stringify({ ...nextBody, metadataLanguage: undefined });
+  const requestPreview = useEffectEvent((ticket?: string) =>
+    api.lists.preview.$post({ json: { ...nextBody, ticket } }),
+  );
 
   useEffect(() => {
     if (!enabled) return;
@@ -140,8 +155,7 @@ export function useCatalogPreview({
     );
     let wait: QueueWait | null = null;
     const ask = (ticket?: string) => {
-      api.lists.preview
-        .$post({ json: { ...body, ticket } })
+      requestPreview(ticket)
         .then(async (res) => {
           if (!res.ok) throw new Error("preview failed");
           const preview = await res.json();
@@ -175,7 +189,7 @@ export function useCatalogPreview({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [enabled, body, source, connectionKey, attempt, stremioLinked]);
+  }, [enabled, bodyKey, source, connectionKey, attempt, stremioLinked]);
 
   const retry = () => {
     shownSource.current = null;

@@ -1,5 +1,5 @@
 import { isConnectionReset } from "../../lib/connection-reset";
-import { mayReadProvider } from "../../providers/availability";
+import { isProviderAvailable } from "../../providers/availability";
 import {
   isProviderId,
   PROVIDER_IDS,
@@ -19,7 +19,7 @@ async function check(
   const base = { type, provider, ref: "reference", min: 1 };
   try {
     const [upstream] = type.split(":");
-    if (isProviderId(upstream) && !(await mayReadProvider(upstream)))
+    if (isProviderId(upstream) && !(await isProviderAvailable(upstream)))
       return {
         ...base,
         status: "skipped",

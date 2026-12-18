@@ -325,6 +325,7 @@ export async function recordHistory(
   entries: KeyedEntry[],
   syncedAt: Date,
   connection: HistoryConnection | null,
+  onAdded?: (ids: ReadonlySet<string>) => void,
 ) {
   const key = historyKey(accountId, source);
   for (let attempt = 1; ; attempt++) {
@@ -362,12 +363,20 @@ export async function recordHistory(
     }
     try {
       await writeJson(key, result.history, { etag: stored.etag });
-      rememberSync(key, result.history.baselineAt, syncedAt.getTime());
-      return result.added;
     } catch (error) {
       if (!isPreconditionFailed(error) || attempt >= MAX_WRITE_ATTEMPTS) {
         throw error;
       }
+      continue;
     }
+    rememberSync(key, result.history.baselineAt, syncedAt.getTime());
+    if (onAdded && result.added) {
+      const ids = new Set<string>();
+      for (const [id, detectedAt] of Object.values(result.history.entries)) {
+        if (id && detectedAt === result.history.lastSyncAt) ids.add(id);
+      }
+      if (ids.size) onAdded(ids);
+    }
+    return result.added;
   }
 }

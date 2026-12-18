@@ -11,6 +11,7 @@ import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
 import { untilSettled } from "../../test/helpers/clock.test-utils";
 import { db, resetRpc } from "../../test/helpers/mock-supabase";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
+import { withReadPriority } from "../../providers/read-priority";
 import { findPosters, resetPosterMemory } from "../title-posters";
 import { resetTvdbToken } from "../tvdb";
 
@@ -127,6 +128,50 @@ describe("findPosters on TMDB", () => {
       expect(second.get(title.id)).toBe(first.get(title.id));
     } finally {
       secondDecided.resolve();
+    }
+  });
+
+  it("lets a shared poster finish independently of the rest of the prewarm", async () => {
+    const wanted = { id: "tt0000080", type: "movie" as const };
+    const slow = { id: "tt0000081", type: "movie" as const };
+    const extra = { id: "tt0000082", type: "movie" as const };
+    const requested = Promise.withResolvers<void>();
+    const joined = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    answer(BOTH, async (id) => {
+      if (id === slow.id) return release.promise;
+      if (id === extra.id) joined.resolve();
+      if (id === wanted.id) {
+        requested.resolve();
+        await joined.promise;
+      }
+    });
+    const batch = withReadPriority("background", () =>
+      findPosters("tmdb", [wanted, slow], {
+        budgetMs: Infinity,
+        size: "stremio",
+      }),
+    );
+    try {
+      await requested.promise;
+      const visible = await Promise.race([
+        findPosters("tmdb", [wanted, extra], {
+          budgetMs: Infinity,
+          size: "stremio",
+        }),
+        new Promise<never>((_, reject) => {
+          setTimeout(
+            () => reject(new Error("Blocked by unrelated poster")),
+            1000,
+          );
+        }),
+      ]);
+      expect(visible.size).toBe(2);
+      expect(tmdbFinds.filter((id) => id === wanted.id)).toHaveLength(1);
+    } finally {
+      joined.resolve();
+      release.resolve();
+      expect((await batch).size).toBe(2);
     }
   });
 

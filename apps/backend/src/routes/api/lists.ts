@@ -4,6 +4,7 @@ import {
   SOURCE_LINK_MAX_LENGTH,
 } from "@stremlist/shared/constants";
 import { CATALOG_PRESETS } from "@stremlist/shared/catalog-settings";
+import { METADATA_LANGUAGES } from "@stremlist/shared/metadata-language";
 import { MAX_SOURCES_PER_ACCOUNT } from "@stremlist/shared/list-merge";
 import { Hono } from "hono";
 import { z } from "zod";
@@ -44,7 +45,12 @@ const newTitlesPreviewBody = newTitlesSettingsSchema
       .optional(),
   });
 
-const previewBody = z.union([sourcePreviewBody, newTitlesPreviewBody]);
+const previewBody = z.union([
+  sourcePreviewBody.extend({
+    metadataLanguage: z.enum(METADATA_LANGUAGES).optional(),
+  }),
+  newTitlesPreviewBody,
+]);
 const pageFields = {
   catalog: z.object({
     type: z.enum(["movie", "series", "mixed"]),

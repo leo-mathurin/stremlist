@@ -12,13 +12,21 @@ import {
 } from "@stremlist/shared/poster";
 import type { ConfigList } from "@stremlist/shared/stremio.types";
 import { randomUUID } from "node:crypto";
+import { scheduleBackgroundTask } from "../lib/background";
+import { limitConcurrency } from "../lib/concurrency";
+import type { SourceMeta } from "./list-cache";
 import { supabase } from "../lib/supabase";
+import { withReadPriority } from "../providers/read-priority";
 import { findPosters } from "../titles/title-posters";
 import { findTranslations } from "../titles/title-translations";
 import { getAccountLists } from "./accounts";
+import { filterCatalog } from "./catalog-filters";
+import { CATALOG_PAGE_SIZE } from "./catalog-pages";
+import { ensureSortedPagesPrepared } from "./list-cache";
 import { getListCatalog } from "./lists";
 import type { PosterSettings } from "./posters";
 import { lookupSourceOf } from "./posters";
+import { watchVisibility } from "./watch/visibility";
 
 type PrewarmSettings = PosterSettings & {
   metadataLanguage?: MetadataLanguage;
@@ -26,7 +34,6 @@ type PrewarmSettings = PosterSettings & {
 
 const PREWARM_SOURCES = 10;
 const PREWARM_QUEUE_MS = 200_000;
-const PREWARM_POSTERS_PER_CATALOG = 100;
 const leaseSeconds = Number(process.env.PREWARM_LEASE_SECONDS);
 const PREWARM_LEASE_SECONDS =
   Number.isFinite(leaseSeconds) && leaseSeconds > 0 ? leaseSeconds : 600;
@@ -62,6 +69,81 @@ async function finishPrewarm(
   return data;
 }
 
+const FIRST_ROW = 12;
+
+function metadataWarmer(settings: PrewarmSettings | null) {
+  const language =
+    settings?.metadataLanguage && isLocalizedLanguage(settings.metadataLanguage)
+      ? settings.metadataLanguage
+      : null;
+  const source = settings && lookupSourceOf(settings);
+  const posters = source === "tmdb" && language ? null : source;
+  if (!posters && !language) return null;
+  return async (
+    titles: Parameters<typeof findTranslations>[1],
+    firstPage: boolean,
+  ) => {
+    await Promise.all([
+      language && findTranslations(language, titles, { budgetMs: Infinity }),
+      firstPage &&
+        posters &&
+        findPosters(posters, titles.slice(0, CATALOG_PAGE_SIZE), {
+          budgetMs: Infinity,
+          size: "stremio",
+        }),
+    ]);
+  };
+}
+
+function catalogTypes(mode: ConfigList["displayMode"]) {
+  return mode === "split" ? (["movie", "series"] as const) : [mode];
+}
+
+type WarmList = Pick<ConfigList, "catalogSettings" | "displayMode">;
+
+async function visibleTitles(
+  { displayMode, catalogSettings }: WarmList,
+  metas: SourceMeta[],
+  viewer: string | null,
+) {
+  const filtered = filterCatalog(
+    displayMode === "movie" || displayMode === "series"
+      ? metas.filter((meta) => meta.type === displayMode)
+      : metas,
+    catalogSettings ? [catalogSettings] : [],
+  );
+  if (!viewer || !catalogSettings?.hideWatched) return filtered;
+  const { hidden } = await watchVisibility(
+    viewer,
+    catalogSettings.hideWatched,
+    filtered,
+  );
+  return filtered.filter((meta) => !hidden.has(meta.id));
+}
+
+/** Only a committed synchronization can identify new titles. Never rewarm the baseline. */
+export function warmNewTitles(
+  list: WarmList,
+  settings: PrewarmSettings,
+  viewer: string | null,
+) {
+  const warm = metadataWarmer(settings);
+  if (!warm) return undefined;
+  return (added: SourceMeta[]) => {
+    scheduleBackgroundTask(() =>
+      withReadPriority("background", async () => {
+        const visible = await visibleTitles(list, added, viewer);
+        for (const type of catalogTypes(list.displayMode)) {
+          const page = visible
+            .filter((meta) => type === "mixed" || meta.type === type)
+            .slice(0, CATALOG_PAGE_SIZE);
+          if (page.length) await warm(page, true);
+        }
+      }),
+    );
+  };
+}
+
 async function runPrewarmBatch(
   accountId: string,
   lists: ConfigList[],
@@ -73,21 +155,27 @@ async function runPrewarmBatch(
   let prewarmed = 0;
   let free = PREWARM_SOURCES;
   let waiting: (() => void)[] = [];
-  let translationQueue = Promise.resolve();
-
-  const enqueueTranslations = (
-    language: Parameters<typeof findTranslations>[0],
-    titles: Parameters<typeof findTranslations>[1],
-  ) => {
-    const queued = translationQueue.then(() =>
-      findTranslations(language, titles, { budgetMs: Infinity }).then(
-        () => undefined,
-      ),
-    );
-    translationQueue = queued.catch(() => undefined);
-    return queued;
+  const warm = metadataWarmer(settings);
+  const next = limitConcurrency(1);
+  const single = lists.length === 1 && lists[0].displayMode !== "split";
+  const translate =
+    !!settings?.metadataLanguage &&
+    isLocalizedLanguage(settings.metadataLanguage);
+  const warmCatalog = async (visible: SourceMeta[]) => {
+    if (!warm || !visible.length) return;
+    if (single) return warm(visible, true);
+    await next(() => warm(visible.slice(0, FIRST_ROW), true), 0);
+    if (visible.length > FIRST_ROW) {
+      await next(
+        () => warm(visible.slice(FIRST_ROW, CATALOG_PAGE_SIZE), true),
+        1,
+      );
+    }
+    if (!translate) return;
+    for (let i = CATALOG_PAGE_SIZE; i < visible.length; i += 200) {
+      await next(() => warm(visible.slice(i, i + 200), false), 2);
+    }
   };
-
   const prewarmList = async (list: ConfigList) => {
     const sources = Math.min(listSources(list).length, PREWARM_SOURCES);
     while (free < sources) {
@@ -113,43 +201,40 @@ async function runPrewarmBatch(
       waiting = [];
       for (const wake of woken) wake();
     }
-    try {
-      const source = settings && lookupSourceOf(settings);
-      const language =
-        settings?.metadataLanguage &&
-        isLocalizedLanguage(settings.metadataLanguage)
-          ? settings.metadataLanguage
-          : null;
-      if (source || language) {
-        const types =
-          list.displayMode === "split"
-            ? (["movie", "series"] as const)
-            : [list.displayMode];
-        for (const type of types) {
-          const typed = metas.filter(
-            (meta) => type === "mixed" || meta.type === type,
-          );
-          if (source) {
-            await findPosters(
-              source,
-              typed.slice(0, PREWARM_POSTERS_PER_CATALOG),
-              {
-                budgetMs: Infinity,
-                size: "stremio",
-              },
-            );
-          }
-          if (language) {
-            await enqueueTranslations(language, typed);
-          }
-        }
+    const listSourceList = listSources(list);
+    if (listSourceList.length === 1) {
+      try {
+        await ensureSortedPagesPrepared(list.id, listSourceList[0]);
+      } catch (error) {
+        console.error(
+          `Failed to prepare sorted pages for list ${list.id}:`,
+          error,
+        );
       }
+    }
+    try {
+      if (!warm) return;
+      const tasks: Promise<void>[] = [];
+      const visible = await visibleTitles(
+        list,
+        metas,
+        allowConnection ? accountId : null,
+      );
+      for (const type of catalogTypes(list.displayMode)) {
+        tasks.push(
+          warmCatalog(
+            type === "mixed"
+              ? visible
+              : visible.filter((meta) => meta.type === type),
+          ),
+        );
+      }
+      await Promise.all(tasks);
     } catch (error) {
       console.error(`Failed to warm metadata for list ${list.id}:`, error);
     }
   };
   await Promise.all(lists.map(prewarmList));
-  await translationQueue;
 
   console.log(
     `Prewarmed ${prewarmed}/${lists.length} lists in ${Math.round(performance.now() - startedAt)}ms`,
@@ -190,7 +275,9 @@ export async function prewarmLists(
   if (generation === null) return;
 
   for (;;) {
-    await runPrewarmBatch(accountId, lists, allowConnection, settings);
+    await withReadPriority("background", () =>
+      runPrewarmBatch(accountId, lists, allowConnection, settings),
+    );
     const nextGeneration = await finishPrewarm(
       accountId,
       leaseToken,

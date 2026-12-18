@@ -47,7 +47,7 @@ const MEMBER_PAGE =
 const MAX_PAGES = 100;
 const PAGE_ESTIMATE_MS = 400;
 type PageRead =
-  | { ok: true; html: string }
+  | { ok: true; html: string; parsed: ReturnType<typeof parseLetterboxdPage> }
   | {
       ok: false;
       reason: SourceProblemReason;
@@ -315,6 +315,7 @@ async function readHtml(
       if (!reader) throw new Error("EmptyLetterboxdResponse");
       const chunks: Uint8Array[] = [];
       let bytes = 0;
+      let html: string;
       try {
         for (;;) {
           const part = await reader.read();
@@ -325,10 +326,10 @@ async function readHtml(
         }
       } finally {
         details.bytes = bytes;
-        details.bodyExcerpt = excerpt(Buffer.concat(chunks).toString("utf8"));
+        html = Buffer.concat(chunks).toString("utf8");
+        details.bodyExcerpt = excerpt(html);
         await reader.cancel();
       }
-      const html = Buffer.concat(chunks).toString("utf8");
       const parsed = parseLetterboxdPage(html, page);
       blocked = parsed.blocked;
       const paginationValid =
@@ -348,7 +349,7 @@ async function readHtml(
       return {
         value: blocked
           ? { ok: false, reason: "unavailable", cause: serverError }
-          : { ok: true, html },
+          : { ok: true, html, parsed },
         result: blocked ? "blocked" : "ok",
         details,
       };
@@ -376,7 +377,7 @@ async function readHtml(
       { cause: read.cause },
     );
   }
-  return read.html;
+  return read;
 }
 
 function pagePath(base: string, page: number) {
@@ -386,26 +387,32 @@ function pagePath(base: string, page: number) {
 async function readPage(
   base: string,
   page: number,
-  forceRefresh = false,
-  restMs = 0,
+  {
+    forceRefresh,
+    restMs = 0,
+    firstRequest = false,
+  }: {
+    forceRefresh?: boolean;
+    restMs?: number;
+    firstRequest?: boolean;
+  },
 ) {
   const path = pagePath(base, page);
   const pageKey = `${createHash("sha256").update(path).digest("hex")}.json`;
   const options = { diary: isDiaryPath(base) };
   const url = `https://letterboxd.com${path}`;
-  return letterboxdSnapshot(
+  let tookTurn = false;
+  const snapshot = await letterboxdSnapshot(
     `providers/letterboxd/pages-v2/${pageKey}`,
     async () => {
-      const parsed = parseLetterboxdPage(
-        await readHtml(
-          url,
-          "collection",
-          `https://letterboxd.com${pagePath(base, page + 1)}`,
-          options,
-          { first: page === 1, restMs },
-        ),
+      const { parsed } = await readHtml(
+        url,
+        "collection",
+        `https://letterboxd.com${pagePath(base, page + 1)}`,
         options,
+        { first: page === 1, restMs },
       );
+      tookTurn = true;
       return {
         films: parsed.films,
         complete: parsed.next === null,
@@ -415,25 +422,42 @@ async function readPage(
     },
     { forceRefresh, legacyKey: `providers/letterboxd/pages-v1/${pageKey}` },
   );
+  if (firstRequest && !tookTurn) await assertLetterboxdNotHalted();
+  return snapshot;
 }
 
 async function readFirstPage(ref: string, forceRefresh = false) {
+  const resolved = await resolveRef(ref);
   try {
-    return { ref, page: await readPage(sourcePath(ref), 1, forceRefresh) };
+    const page = await readPage(sourcePath(resolved), 1, {
+      forceRefresh,
+      firstRequest: !ref.startsWith(SHORT_PREFIX),
+    });
+    return { ref: resolved, page };
   } catch (error) {
     if (!(error instanceof LetterboxdMovedError)) throw error;
     const moved = await resolveRef(error.ref);
     return {
       ref: moved,
-      page: await readPage(sourcePath(moved), 1, forceRefresh),
+      page: await readPage(sourcePath(moved), 1, { forceRefresh }),
     };
   }
 }
 
+function toEntry(film: LetterboxdFilm) {
+  return {
+    title: film.title,
+    year: film.year,
+    sourceUrl: `https://letterboxd.com/film/${film.slug}/`,
+    externalIds: { letterboxd: { uid: film.uid, slug: film.slug } },
+    ...(film.watchedAt ? { addedAt: `${film.watchedAt}T00:00:00.000Z` } : {}),
+  };
+}
+
 async function fetchSource(ref: string, ctx: ProviderContext) {
-  await assertLetterboxdNotHalted();
   let base = sourcePath(ref);
   const diary = isDiaryPath(base);
+  const prefix = diary || ref.endsWith("/watchlist") ? undefined : ctx.prefix;
   const films = new Map<string, LetterboxdFilm>();
   const signatures = new Set<string>();
   let complete = false;
@@ -449,12 +473,10 @@ async function fetchSource(ref: string, ctx: ProviderContext) {
         base = sourcePath(first.ref);
         result = first.page;
       } else
-        result = await readPage(
-          base,
-          page,
-          ctx.forceRefresh,
-          rest * PAGE_ESTIMATE_MS,
-        );
+        result = await readPage(base, page, {
+          forceRefresh: ctx.forceRefresh,
+          restMs: rest * PAGE_ESTIMATE_MS,
+        });
     } catch (error) {
       if (
         page > 1 &&
@@ -490,6 +512,10 @@ async function fetchSource(ref: string, ctx: ProviderContext) {
       complete = true;
       break;
     }
+    if (prefix && films.size >= prefix.minimum) {
+      const entries = Array.from(films.values(), toEntry);
+      if (await prefix.accept(entries)) return { entries, complete: false };
+    }
   }
   const ordered = [...films.values()];
   if (diary)
@@ -500,13 +526,7 @@ async function fetchSource(ref: string, ctx: ProviderContext) {
   return {
     complete,
     ...(interrupted ? { interrupted } : {}),
-    entries: ordered.map((film) => ({
-      title: film.title,
-      year: film.year,
-      sourceUrl: `https://letterboxd.com/film/${film.slug}/`,
-      externalIds: { letterboxd: { uid: film.uid, slug: film.slug } },
-      ...(film.watchedAt ? { addedAt: `${film.watchedAt}T00:00:00.000Z` } : {}),
-    })),
+    entries: ordered.map(toEntry),
   };
 }
 
@@ -521,9 +541,11 @@ const filmLinksStrategy: ResolverStrategy = {
         entry.externalIds?.letterboxd?.slug,
       );
       if (!slug.success) continue;
-      const $ = load(
-        await readHtml(`https://letterboxd.com/film/${slug.data}/`, "film"),
+      const { html } = await readHtml(
+        `https://letterboxd.com/film/${slug.data}/`,
+        "film",
       );
+      const $ = load(html);
       const ids = new Set<string>();
       $('a[data-track-action="IMDb"][href]').each((_, node) => {
         const href = $(node).attr("href");
@@ -551,8 +573,7 @@ export const letterboxdProvider: ProviderAdapter = {
   freshnessMs: LETTERBOXD_FRESHNESS_MS,
   queuedReads: true,
   async validateSource(ref) {
-    await assertLetterboxdNotHalted();
-    const { ref: resolved, page } = await readFirstPage(await resolveRef(ref));
+    const { ref: resolved, page } = await readFirstPage(ref);
     return {
       ok: true,
       ref: resolved,

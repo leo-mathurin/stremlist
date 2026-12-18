@@ -377,6 +377,11 @@ function record(args: RpcArgs) {
 export const letterboxdGateRpcs = {
   letterboxd_take_turn: takeTurn,
   letterboxd_report: report,
+  letterboxd_report_and_record(args) {
+    const result = report(args);
+    record(args);
+    return result;
+  },
   letterboxd_gate_status: status,
   letterboxd_record: record,
 } satisfies Record<string, RpcHandler>;

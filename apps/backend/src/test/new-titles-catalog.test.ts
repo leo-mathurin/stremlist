@@ -45,7 +45,7 @@ import {
 import { metasBody, readJson, stremioManifest } from "./helpers/json.js";
 
 const server = useMswServer();
-useBackgroundTasks();
+const background = useBackgroundTasks();
 
 beforeEach(() => {
   resetNewTitlesTest();
@@ -170,6 +170,7 @@ describe("New titles catalog", () => {
     seedImdbList(false);
     const source = sourceList("imdb", [movie("tt0000001")]);
     await sync(LIST_IDS[0]);
+    await background.settle();
     source.metas = [movie("tt0000001"), movie("tt0000002")];
     await sync(LIST_IDS[0]);
 

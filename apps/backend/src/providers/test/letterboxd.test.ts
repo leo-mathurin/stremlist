@@ -21,6 +21,7 @@ import {
   callRpc,
   db,
   resetRpc,
+  rpcCalls,
   rpcHandlers,
 } from "../../test/helpers/mock-supabase";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
@@ -527,6 +528,10 @@ describe("Letterboxd public reads", () => {
     await background.settle();
     expect(gate()).toMatchObject({ rate: 5, haltedAt: null });
     expect(gate().pausedUntil).toBe(Date.now() + 120_000);
+    expect(rpcCalls.map(({ name }) => name)).toContain("letterboxd_report");
+    expect(rpcCalls.map(({ name }) => name)).not.toContain(
+      "letterboxd_report_and_record",
+    );
     const busy = letterboxdProvider.fetchSource("users/bob/watchlist", context);
     await expect(busy).rejects.toBeInstanceOf(LetterboxdBusyError);
     await expect(busy).rejects.toMatchObject({ waitMs: 120_000 });
@@ -617,6 +622,64 @@ function countedRead() {
 
 describe("shared Letterboxd coordination", () => {
   const ok = () => Promise.resolve({ value: true, result: "ok" as const });
+
+  it("spaces refresh reservations before Postgres, with first pages first", async () => {
+    const sent: string[] = [];
+    const refresh = (name: string, first: boolean) =>
+      withReadPriority(
+        "interactive",
+        () =>
+          withLetterboxdPermit(
+            () => {
+              sent.push(name);
+              return ok();
+            },
+            { first },
+          ),
+        readQueue({ maxWaitMs: 2000 }, new AbortController().signal),
+      );
+    const calls = () =>
+      rpcCalls.filter(({ name }) => name === "letterboxd_take_turn");
+    const pending = Promise.all([
+      refresh("active", true),
+      refresh("later", false),
+      refresh("first", true),
+    ]);
+    await vi.advanceTimersByTimeAsync(99);
+    expect(calls()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(calls()).toHaveLength(2);
+    await untilSettled(pending);
+    expect(sent).toEqual(["active", "first", "later"]);
+    expect(calls()).toHaveLength(3);
+  });
+
+  it("drops cancelled, background and expired refreshes before taking a slot", async () => {
+    const read = countedRead();
+    const controller = new AbortController();
+    const refresh = (
+      ms: number,
+      priority: "interactive" | "background" = "interactive",
+    ) =>
+      withReadPriority(
+        priority,
+        () => withLetterboxdPermit(read),
+        readQueue({ maxWaitMs: ms }, controller.signal),
+      );
+    await refresh(2000);
+    await expect(refresh(2000, "background")).rejects.toBeInstanceOf(
+      LetterboxdBusyError,
+    );
+    await expect(refresh(50)).rejects.toBeInstanceOf(LetterboxdBusyError);
+    const cancelled = refresh(2000);
+    controller.abort();
+    await expect(cancelled).rejects.toMatchObject({ name: "AbortError" });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(read.calls).toBe(1);
+    expect(
+      rpcCalls.filter(({ name }) => name === "letterboxd_take_turn"),
+    ).toHaveLength(1);
+  });
 
   it("lets a burst of 10 through, then paces concurrent callers at 10 requests/s", async () => {
     const sent: number[] = [];
@@ -1065,6 +1128,25 @@ describe("Letterboxd share links", () => {
     );
   });
 
+  it("uses the short link's grant when the target page is already cached", async () => {
+    letterboxd.serve("https://letterboxd.com/alice/watchlist/", page([1]));
+    await letterboxdProvider.fetchSource(ref, context);
+    await background.settle();
+    resetRpc();
+    letterboxd.redirect(
+      "https://boxd.it/cached",
+      "https://letterboxd.com/alice/watchlist/",
+    );
+    expect(
+      await letterboxdProvider.validateSource("lbxshort/cached", context),
+    ).toMatchObject({ ok: true, ref });
+    await background.settle();
+    expect(rpcCalls.map(({ name }) => name)).toEqual([
+      "letterboxd_take_turn",
+      "letterboxd_report_and_record",
+    ]);
+  });
+
   it("rejects a boxd.it link that is not a list", async () => {
     letterboxd.serveAll(
       () =>
@@ -1305,6 +1387,34 @@ describe("Letterboxd request log", () => {
   const kept = () => db.getTable("letterboxd_requests");
   const counted = () => db.getTable("letterboxd_request_counts");
 
+  it("takes a turn and reports once per live page, then only checks the halt on a cache hit", async () => {
+    letterboxd.serve(
+      "https://letterboxd.com/alice/watchlist/",
+      page([1], "/alice/watchlist/page/2/"),
+    );
+    letterboxd.serve(
+      "https://letterboxd.com/alice/watchlist/page/2/",
+      page([2]),
+    );
+    const first = await letterboxdProvider.fetchSource(ref, context);
+    await background.settle();
+    expect(rpcCalls.map(({ name }) => name).sort()).toEqual([
+      "letterboxd_report_and_record",
+      "letterboxd_report_and_record",
+      "letterboxd_take_turn",
+      "letterboxd_take_turn",
+    ]);
+    expect(gate().windowRequests).toBe(2);
+    expect(counted()).toHaveLength(2);
+
+    resetRpc();
+    expect(await letterboxdProvider.fetchSource(ref, context)).toEqual(first);
+    expect(rpcCalls.map(({ name }) => name)).toEqual([
+      "letterboxd_gate_status",
+    ]);
+    expect(letterboxd.requests).toHaveLength(2);
+  });
+
   it("keeps a refused request in full, with its Cloudflare headers and body", async () => {
     letterboxd.serveAll(
       respond(403, "<html>Sorry, you have been blocked</html>", {
@@ -1392,6 +1502,11 @@ describe("Letterboxd request log", () => {
     expect(kept()).toHaveLength(0);
     await vi.advanceTimersByTimeAsync(3000);
     await background.settle();
+    expect(rpcCalls.map(({ name }) => name)).toEqual([
+      "letterboxd_take_turn",
+      "letterboxd_report",
+      "letterboxd_record",
+    ]);
     expect(kept()).toEqual([
       expect.objectContaining({
         outcome: "blocked",
@@ -1441,5 +1556,17 @@ describe("Letterboxd request log", () => {
         error: expect.stringContaining("Failed to fetch") as unknown,
       }),
     ]);
+  });
+
+  it("keeps the gate report valid when a failure excerpt contains a null byte", async () => {
+    letterboxd.serveAll(respond(503, "broken\0body"));
+    await expect(
+      letterboxdProvider.fetchSource(ref, context),
+    ).rejects.toMatchObject({ reason: "unavailable" });
+    await background.settle();
+    expect(kept()).toMatchObject([
+      { outcome: "failed", body_excerpt: "broken�body" },
+    ]);
+    expect(gate().windowFailures).toBe(1);
   });
 });

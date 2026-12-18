@@ -1,3 +1,4 @@
+import { timeCatalogCall } from "./catalog-timing";
 import type { Database } from "@stremlist/shared/database";
 import { createClient } from "@supabase/supabase-js";
 
@@ -13,4 +14,13 @@ if (!supabaseUrl || !supabaseServiceRoleKey) {
 export const supabase = createClient<Database>(
   supabaseUrl,
   supabaseServiceRoleKey,
+  {
+    global: {
+      fetch: Object.assign(
+        (input: RequestInfo | URL, init?: RequestInit) =>
+          timeCatalogCall("supabase", () => fetch(input, init)),
+        { preconnect: fetch.preconnect },
+      ),
+    },
+  },
 );

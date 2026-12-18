@@ -64,7 +64,7 @@ function genre(index: number) {
   return { genre: { text: GENRES[index % GENRES.length] ?? "Drama" } };
 }
 
-function title(i: number) {
+function sortFields(i: number) {
   const id = `tt${String(9_000_000 + i)}`;
   const year = 1950 + (i % 75);
   return {
@@ -74,12 +74,21 @@ function title(i: number) {
     releaseYear: { year },
     releaseDate: { year, month: 1 + (i % 12), day: 1 + (i % 28) },
     ratingsSummary: { aggregateRating: 5 + (i % 50) / 10 },
+    runtime: { seconds: 5400 + (i % 3600) },
+  };
+}
+
+function title(i: number) {
+  const fields = sortFields(i);
+  return {
+    ...fields,
     titleGenres: { genres: [genre(i), genre(i * 7)] },
     plot: {
       plotText: { plainText: `Plot of stress title ${String(i)}. `.repeat(4) },
     },
-    primaryImage: { url: `https://m.media-amazon.com/images/M/${id}.jpg` },
-    runtime: { seconds: 5400 + (i % 3600) },
+    primaryImage: {
+      url: `https://m.media-amazon.com/images/M/${fields.id}.jpg`,
+    },
     principalCredits: [
       {
         category: { id: "director" },
@@ -142,17 +151,31 @@ async function imdb(body: GraphQLBody) {
     });
   }
 
-  if (op === "WatchListPage" || op === "ListPage") {
+  if (op === "TitlesById") {
+    const ids = z.array(z.string()).parse(vars.ids);
+    stats.imdbItems += ids.length;
+    await sleep(BASE_LATENCY + ids.length * PER_ITEM);
+    return json({
+      data: { titles: ids.map((id) => title(Number(id.slice(2)) - 9_000_000)) },
+    });
+  }
+
+  const index = op === "WatchListSortIndex" || op === "ListSortIndex";
+  if (index || op === "WatchListPage" || op === "ListPage") {
     if (isPrivate(key)) {
       await sleep(BASE_LATENCY);
       return json({
         errors: [{ message: "Forbidden", extensions: { code: "FORBIDDEN" } }],
       });
     }
-    const all = itemsFor(key);
+    const reverse = z
+      .object({ by: z.literal("LIST_ORDER"), order: z.literal("DESC") })
+      .safeParse(vars.sort).success;
+    const items = itemsFor(key);
+    const all = reverse ? items.toReversed() : items;
     const offset = Number(stringVar(vars.after) || 0);
     const first = typeof vars.first === "number" ? vars.first : 250;
-    const slice = all.slice(offset, offset + first);
+    const slice = all.slice(offset, offset + Math.min(first, 1_000));
     stats.imdbItems += slice.length;
     await sleep(BASE_LATENCY + slice.length * PER_ITEM);
     const end = offset + slice.length;
@@ -170,13 +193,15 @@ async function imdb(body: GraphQLBody) {
               Date.UTC(2020, 0, 1) + i * 3_600_000,
             ).toISOString(),
           },
-          listItem: title(i),
+          listItem: index ? sortFields(i) : title(i),
         })),
       },
     };
     return json({
       data:
-        op === "ListPage" ? { list: container } : { predefinedList: container },
+        op === "ListPage" || op === "ListSortIndex"
+          ? { list: container }
+          : { predefinedList: container },
     });
   }
 

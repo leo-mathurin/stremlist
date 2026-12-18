@@ -1,4 +1,4 @@
-import type { DisplayMode } from "@stremlist/shared/constants";
+import type { DisplayMode, TitleType } from "@stremlist/shared/constants";
 import type {
   ActionKind,
   ConnectionSource,
@@ -79,6 +79,8 @@ export interface ResolutionKey {
 
 /** Entries of a Source list, in canonical order: oldest added first. */
 export interface SourceSnapshot {
+  /** The next source page for an on-demand read, before type filtering. */
+  nextPage?: SourcePage;
   entries: SourceEntry[];
   /**
    * False when the read stopped before the end of the Source list (a page or
@@ -225,7 +227,29 @@ export interface ConnectionAccess {
   reportWorking(): Promise<void>;
 }
 
+/** The provider cannot return the tail of the same bounded catalog. */
+export class ReversePageUnsupportedError extends Error {}
+
+export interface SourcePage {
+  total?: number;
+  reverse?: boolean;
+  after: string | null;
+  offset: number;
+  index: number;
+}
+
 export interface ProviderContext {
+  onTitleCount?: (ref: string, count: number) => void;
+  /** Read just this provider page. Omission requests the entire source. */
+  page?: SourcePage;
+  /** Stop only when enough titles are visible in the requested direction. */
+  prefix?: {
+    reverse?: boolean;
+    type?: TitleType;
+    limit?: number;
+    minimum: number;
+    accept(entries: SourceEntry[], total?: number): Promise<boolean>;
+  };
   /** A user-requested refresh must revalidate cached public Provider pages. */
   forceRefresh?: boolean;
   /**

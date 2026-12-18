@@ -51,8 +51,56 @@ BEGIN
   ASSERT failure.cf_mitigated = 'challenge' AND failure.cf_ray = 'abc-FRA', failure::text;
 END $$;
 
+-- A report updates the gate first, so the log sees the reduced rate.
+DO $$
+DECLARE
+  edges jsonb;
+  req jsonb := jsonb_build_object(
+    'outcome', 'rate_limited', 'page_kind', 'collection',
+    'url', 'https://letterboxd.com/a/watchlist/', 'priority', 'interactive',
+    'status', 429, 'duration_ms', 75, 'wait_ms', 20
+  );
+BEGIN
+  DELETE FROM public.letterboxd_gate WHERE id = 'production';
+  DELETE FROM public.letterboxd_request_minutes;
+  DELETE FROM public.letterboxd_requests;
+  PERFORM public.letterboxd_take_turn(10, 'first');
+  edges := public.letterboxd_report_and_record(10, 'rate_limited', 90000, false, req, true);
+  ASSERT NOT (edges->>'halted')::boolean AND NOT (edges->>'recovered')::boolean;
+  ASSERT (SELECT rate = 5 AND paused_until > now() + interval '89 seconds'
+          FROM public.letterboxd_gate WHERE id = 'production');
+  ASSERT (SELECT requests = 1 AND rate_min = 5 AND wait_ms_total = 20
+          FROM public.letterboxd_request_minutes WHERE outcome = 'rate_limited');
+  ASSERT (SELECT rate = 5 AND status = 429 FROM public.letterboxd_requests);
+
+  PERFORM public.letterboxd_report_and_record(
+    10, 'ok', 0, false, '{"outcome":"ok","duration_ms":40}', false
+  );
+  ASSERT (SELECT requests = 1 FROM public.letterboxd_request_minutes WHERE outcome = 'ok');
+  ASSERT (SELECT count(*) FROM public.letterboxd_requests) = 1;
+
+  -- The missing URL makes the detail insert fail after the minute count.
+  -- Only the log rolls back. The third refusal must still trigger the alert.
+  PERFORM public.letterboxd_report(10, 'blocked', 0, false);
+  PERFORM public.letterboxd_report(10, 'blocked', 0, false);
+  edges := public.letterboxd_report_and_record(
+    10, 'blocked', 0, false, (req - 'url') || '{"outcome":"blocked"}', true
+  );
+  ASSERT (edges->>'halted')::boolean AND edges->>'halt_reason' = 'blocked';
+  ASSERT (public.letterboxd_gate_status(10)->>'halted')::boolean;
+  ASSERT NOT EXISTS (SELECT FROM public.letterboxd_request_minutes WHERE outcome = 'blocked');
+  ASSERT (SELECT count(*) FROM public.letterboxd_requests) = 1;
+END $$;
+
 -- The logs are not readable by the public roles.
 RESET ROLE;
+DO $$
+DECLARE
+  signature text := 'public.letterboxd_report_and_record(double precision,text,integer,boolean,jsonb,boolean,text)';
+BEGIN
+  ASSERT NOT has_function_privilege('anon', signature, 'EXECUTE');
+  ASSERT NOT has_function_privilege('authenticated', signature, 'EXECUTE');
+END $$;
 SET LOCAL ROLE anon;
 DO $$
 BEGIN

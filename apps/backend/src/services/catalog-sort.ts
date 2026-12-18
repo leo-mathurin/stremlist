@@ -29,6 +29,9 @@ function releaseTime(meta: StremioMeta & { latestEpisodeAt?: string }) {
 export function sortCatalog<
   T extends StremioMeta & { latestEpisodeAt?: string } & EpisodeRuntime,
 >(metas: T[], sort: CatalogSort, generation: string) {
+  if (sort.by === "added_at" && !sort.tieBreak) {
+    return sort.order === "desc" ? [...metas].reverse() : [...metas];
+  }
   const indices = metas.map((_, index) => index);
   const ranks: number[] = [];
   if (sort.by === "random" || sort.tieBreak?.by === "random") {
@@ -36,26 +39,41 @@ export function sortCatalog<
       ranks[index] = rank;
     });
   }
-  function compare(a: number, b: number, { by, order }: CatalogSort) {
+  const numericKey = (by: SortOptions["by"]) => {
+    switch (by) {
+      case "year":
+        return metas.map(
+          (meta) => Number.parseInt(meta.releaseInfo ?? "", 10) || 0,
+        );
+      case "rating":
+        return metas.map(
+          (meta) => Number.parseFloat(meta.imdbRating ?? "") || 0,
+        );
+      case "runtime":
+        return metas.map((meta) => titleRuntimeMinutes(meta) ?? NaN);
+      case "released":
+        return metas.map((meta) => releaseTime(meta));
+      case "added_at":
+      case "random":
+      case "title":
+        return null;
+    }
+  };
+  const primaryValues = numericKey(sort.by);
+  const tieValues = sort.tieBreak ? numericKey(sort.tieBreak.by) : null;
+  function compare(
+    a: number,
+    b: number,
+    { by, order }: CatalogSort,
+    values: number[] | null,
+  ) {
     const direction = order === "desc" ? -1 : 1;
     if (by === "random") return ranks[a] - ranks[b];
     if (by === "added_at") return (a - b) * direction;
     if (by === "title")
       return metas[a].name.localeCompare(metas[b].name) * direction;
-    const value = (meta: T) => {
-      switch (by) {
-        case "year":
-          return Number.parseInt(meta.releaseInfo ?? "", 10) || 0;
-        case "rating":
-          return Number.parseFloat(meta.imdbRating ?? "") || 0;
-        case "runtime":
-          return titleRuntimeMinutes(meta) ?? NaN;
-        case "released":
-          return releaseTime(meta);
-      }
-    };
-    const left = value(metas[a]);
-    const right = value(metas[b]);
+    const left = values ? values[a] : NaN;
+    const right = values ? values[b] : NaN;
     if (!Number.isFinite(left)) return Number.isFinite(right) ? 1 : 0;
     if (!Number.isFinite(right)) return -1;
     return (left - right) * direction;
@@ -63,8 +81,8 @@ export function sortCatalog<
   return indices
     .sort(
       (a, b) =>
-        compare(a, b, sort) ||
-        (sort.tieBreak ? compare(a, b, sort.tieBreak) : 0),
+        compare(a, b, sort, primaryValues) ||
+        (sort.tieBreak ? compare(a, b, sort.tieBreak, tieValues) : 0),
     )
     .map((index) => metas[index]);
 }

@@ -707,6 +707,7 @@ export type Database = {
           description: string | null;
           imdb_id: string;
           language: string;
+          poster_path: string | null;
           title: string | null;
         };
         ComputedFields: never;
@@ -715,6 +716,7 @@ export type Database = {
           description?: string | null;
           imdb_id: string;
           language: string;
+          poster_path?: string | null;
           title?: string | null;
         };
         Update: {
@@ -722,6 +724,7 @@ export type Database = {
           description?: string | null;
           imdb_id?: string;
           language?: string;
+          poster_path?: string | null;
           title?: string | null;
         };
         Relationships: [];
@@ -1323,6 +1326,18 @@ export type Database = {
         };
         Returns: Json;
       };
+      letterboxd_report_and_record: {
+        Args: {
+          p_gate?: string;
+          p_keep: boolean;
+          p_outcome: string;
+          p_probe: boolean;
+          p_request: Json;
+          p_retry_after_ms: number;
+          p_target: number;
+        };
+        Returns: Json;
+      };
       letterboxd_take_turn: {
         Args: {
           p_gate?: string;
@@ -1337,6 +1352,17 @@ export type Database = {
         Returns: number;
       };
       queue_watch_writes: { Args: { p_rows: Json }; Returns: number };
+      record_catalog_refresh: {
+        Args: {
+          p_account_id: string;
+          p_fetched_at: string;
+          p_list_id: string;
+          p_provider: string;
+          p_source_ref: string;
+          p_title_count: number;
+        };
+        Returns: boolean;
+      };
       record_list_refresh: {
         Args: {
           p_failure_reason: string;

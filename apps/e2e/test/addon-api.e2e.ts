@@ -162,7 +162,12 @@ test.describe("catalogs", () => {
         expect(meta.id).toMatch(/^tt\d+$/);
         expect(meta.name.length).toBeGreaterThan(0);
       }
-      expect(await countCacheObjects(listId)).toBe(2);
+      const detail = await getMeta(accountId, "movie", metas[0].id);
+      expect(detail.meta?.id).toBe(metas[0].id);
+      await expect.poll(() => countCacheObjects(listId)).toBe(2);
+      expect(await getCacheManifest(listId)).toMatchObject({
+        generation: expect.any(String),
+      });
     },
   );
 
@@ -366,7 +371,7 @@ test.describe("catalogs", () => {
       expect(kept).toBeDefined();
 
       await getCatalog(accountId, "movie", `wl-${removed}-movie`);
-      expect(await countCacheObjects(removed)).toBe(2);
+      await expect.poll(() => countCacheObjects(removed)).toBe(2);
 
       const updated = await postConfig(
         accountId,

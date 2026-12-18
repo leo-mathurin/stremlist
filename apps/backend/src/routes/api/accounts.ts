@@ -34,7 +34,7 @@ import {
 } from "../../services/accounts";
 import { withAvailableGenres } from "../../services/catalog-genres";
 import { getNewTitlesSummary } from "../../services/detections";
-import { prewarmLists } from "../../services/list-prewarm";
+import { prewarmLists, warmNewTitles } from "../../services/list-prewarm";
 import { getListCatalog } from "../../services/lists";
 import { getStremioLink } from "../../services/stremio-link";
 import { accountKeyParam, requireAccess } from "./access";
@@ -317,6 +317,11 @@ const accounts = new Hono()
             sort: parseSortOption(list.sortOption),
             allowConnection: access.via === "private",
             policy: "manual",
+            onNewTitles: warmNewTitles(
+              list,
+              account,
+              access.via === "private" ? account.id : null,
+            ),
           }),
         ),
       );

@@ -1,5 +1,65 @@
 import { describe, expect, it } from "vite-plus/test";
-import { mapWithConcurrency } from "../concurrency";
+import { limitConcurrency, mapWithConcurrency } from "../concurrency";
+
+describe("limitConcurrency", () => {
+  it("hands slots to the next caller in order, even after a failure", async () => {
+    const run = limitConcurrency(2);
+    const started: number[] = [];
+    const finish = [0, 1, 2, 3].map(() => Promise.withResolvers<number>());
+    const tasks = finish.map(({ promise }, i) =>
+      run(() => {
+        started.push(i);
+        return promise;
+      }),
+    );
+    expect(started).toEqual([0, 1]);
+    finish[1].reject(new Error("offline"));
+    await expect(tasks[1]).rejects.toThrow("offline");
+    expect(started).toEqual([0, 1, 2]);
+    finish[2].resolve(2);
+    await expect(tasks[2]).resolves.toBe(2);
+    expect(started).toEqual([0, 1, 2, 3]);
+    finish[0].resolve(0);
+    finish[3].resolve(3);
+    await expect(Promise.all([tasks[0], tasks[3]])).resolves.toEqual([0, 3]);
+  });
+
+  it("wakes lower priority values first, keeps ties FIFO, and evaluates dynamic priority", async () => {
+    const run = limitConcurrency(1);
+    const gate = Promise.withResolvers<void>();
+    const order: string[] = [];
+    let dynamic = 50;
+
+    const first = run(async () => {
+      order.push("first");
+      await gate.promise;
+    }, 100);
+    const large = run(async () => {
+      order.push("large");
+    }, 40);
+    const dynamicTask = run(
+      async () => {
+        order.push("dynamic");
+      },
+      () => dynamic,
+    );
+    const tieA = run(async () => {
+      order.push("tieA");
+    }, 10);
+    const tieB = run(async () => {
+      order.push("tieB");
+    }, 10);
+
+    expect(run.hasHigherPriority(40)).toBe(true);
+    expect(run.hasHigherPriority(10)).toBe(false);
+    dynamic = 5;
+    expect(run.hasHigherPriority(10)).toBe(true);
+
+    gate.resolve();
+    await Promise.all([first, large, dynamicTask, tieA, tieB]);
+    expect(order).toEqual(["first", "dynamic", "tieA", "tieB", "large"]);
+  });
+});
 
 describe("mapWithConcurrency", () => {
   it("keeps the input order and never runs more than the limit", async () => {
