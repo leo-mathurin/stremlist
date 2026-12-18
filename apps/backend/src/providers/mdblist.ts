@@ -257,7 +257,7 @@ function readAllItems(connection: ConnectionAccess, path: string) {
 }
 
 async function readAllSync(
-  connection: ConnectionAccess,
+  connection: ConnectionAccess | { apiKey: string },
   path: string,
   params: Record<string, string> = {},
 ) {
@@ -265,13 +265,18 @@ async function readAllSync(
     maxPages: MAX_PAGES,
     first: null as string | null,
     async page(cursor) {
-      const { data: page } = await mdblistRequest(connection, path, {
-        params: {
-          ...params,
-          limit: String(PAGE_SIZE),
-          ...(cursor ? { cursor } : {}),
-        },
-      });
+      const query = {
+        ...params,
+        limit: String(PAGE_SIZE),
+        ...(cursor ? { cursor } : {}),
+      };
+      const { data: page } =
+        "apiKey" in connection
+          ? await providerFetchJson(API + path, {
+              query: { ...query, apikey: connection.apiKey },
+              redirect: "error",
+            })
+          : await mdblistRequest(connection, path, { params: query });
       const data = syncPageSchema.parse(page);
       const next = data.pagination?.next_cursor ?? null;
       return {
@@ -714,6 +719,20 @@ async function getMembership(connection: ConnectionAccess) {
     return id ? [id] : [];
   });
 
+  return {
+    watchlist: [...new Set(watchlist)],
+    ...parseHistory(watched, rated),
+  };
+}
+
+/** The dedicated test account uses a read-only sync path with an API key. */
+export async function readMdblistHistory(apiKey: string) {
+  const watched = await readAllSync({ apiKey }, "/sync/watched");
+  const rated = await readAllSync({ apiKey }, "/sync/ratings");
+  return parseHistory(watched.sync, rated.sync);
+}
+
+function parseHistory(watched: SyncPage, rated: SyncPage) {
   const ratings: Record<string, number> = {};
   for (const [ids, value] of [
     ...(rated.movies ?? []).map((row) => [row.movie?.ids, row.rating] as const),
@@ -725,7 +744,6 @@ async function getMembership(connection: ConnectionAccess) {
   }
 
   return {
-    watchlist: [...new Set(watchlist)],
     ...parseWatched(watched),
     ratings,
   };

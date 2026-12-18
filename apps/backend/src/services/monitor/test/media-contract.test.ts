@@ -52,6 +52,7 @@ afterEach(() => vi.unstubAllEnvs());
 describe("media-contract", () => {
   it("respects the Trakt kill switch", async () => {
     vi.stubEnv("DISABLED_PROVIDERS", "trakt");
+    vi.stubEnv("CONTRACT_STREMIO_AUTH_KEY", "");
     const results = await runContracts(["trakt"]);
     expect(results).toContainEqual(
       expect.objectContaining({

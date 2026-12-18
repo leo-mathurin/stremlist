@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isConnectionReset } from "../lib/connection-reset";
 
 const LINK_API = "https://link.stremio.com/api/v2";
 const STREMIO_API = "https://api.strem.io/api";
@@ -14,8 +15,11 @@ export class StremioSessionError extends Error {
 
 /** Stremio or the network did not answer as expected. Retrying may work. */
 export class StremioUnavailableError extends Error {
-  constructor(message = "Stremio did not answer.") {
-    super(message);
+  constructor(message = "Stremio did not answer.", cause?: unknown) {
+    super(
+      message,
+      isConnectionReset(cause) ? { cause: "ECONNRESET" } : undefined,
+    );
     this.name = "StremioUnavailableError";
   }
 }
@@ -42,8 +46,8 @@ async function readJson(response: Response) {
   try {
     const json: unknown = await response.json();
     return json;
-  } catch {
-    throw new StremioUnavailableError();
+  } catch (error) {
+    throw new StremioUnavailableError(undefined, error);
   }
 }
 
@@ -53,8 +57,8 @@ async function send(fetchImpl: Fetch, input: string, init?: RequestInit) {
       ...init,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
-  } catch {
-    throw new StremioUnavailableError();
+  } catch (error) {
+    throw new StremioUnavailableError(undefined, error);
   }
 }
 

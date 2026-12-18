@@ -390,12 +390,15 @@ export function syncLibrary(connection: ConnectionAccess) {
   return sync;
 }
 
-async function runSync(connection: ConnectionAccess) {
+export async function freshLibrary(connection: ConnectionAccess) {
+  return (await runSync(connection, true)).items;
+}
+
+async function runSync(connection: ConnectionAccess, fresh = false) {
   const key = libraryKey(connection.accountId);
-  const previous = usableSnapshot(
-    await readState(key, librarySnapshotSchema),
-    connection,
-  );
+  const previous = fresh
+    ? undefined
+    : usableSnapshot(await readState(key, librarySnapshotSchema), connection);
   if (previous && Date.now() - previous.checkedAt < SYNC_GATE_MS)
     return previous;
 
@@ -422,7 +425,7 @@ async function runSync(connection: ConnectionAccess) {
     checkedAt: Date.now(),
     items,
   };
-  await writeState(key, snapshot);
+  if (!fresh) await writeState(key, snapshot);
   return snapshot;
 }
 
