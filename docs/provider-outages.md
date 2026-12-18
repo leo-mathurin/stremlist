@@ -101,7 +101,11 @@ The other calls only probe. A run does these steps:
 1. It reads one **canary** for each list type
    (`apps/backend/src/services/monitor/canaries.ts`). A canary reads a Source
    list through the Provider adapter, without the cache, and fails when the
-   read fails or gives fewer entries than its minimum. Public types read a
+   read fails or gives fewer entries than its minimum. For the four public
+   Trakt calendars, a low count triggers a comparison with two 15-day reads
+   of the same 30 days. The sets of Trakt title IDs must match after removing
+   duplicates at the boundary. An empty 30-day calendar or a mismatch must
+   occur twice in succession to alert. Public types read a
    built-in reference. Types that need a Connection read through the
    Connections of the monitor Account (`MONITOR_ACCOUNT_ID`). Types with
    variable parts that have no built-in reference are read only when

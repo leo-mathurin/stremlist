@@ -1,4 +1,5 @@
 import { runContracts } from "./contracts";
+import { calendarMismatch } from "./trakt-calendar";
 import type { ProviderId } from "@stremlist/shared/providers";
 import {
   isProviderId,
@@ -86,8 +87,8 @@ export const CANARIES = {
   "trakt:favorited": { min: 50 },
   "trakt:recommended": { min: 50 },
   /**
-   * Calendars of the next 30 days. On 2026-11-17 they gave 9 new shows, 35
-   * season premieres, 28 movies and 40 DVD releases; they change a lot.
+   * For public Trakt calendars, min triggers a second check of the same
+   * period in two halves. The number of releases varies throughout the year.
    */
   "trakt:calendars/shows/new": { min: 3 },
   "trakt:calendars/shows/premieres": { min: 15 },
@@ -438,6 +439,8 @@ async function readCanary(
   uncut?: () => Promise<ConnectionAccess | string>,
 ) {
   const { type, provider, ref, min } = canary;
+  const calendar = type.startsWith("trakt:calendars/");
+  const today = calendar ? new Date().toISOString().slice(0, 10) : null;
   const read = (access: ConnectionAccess | null) =>
     getProvider(provider).fetchSource(ref, {
       connection: access,
@@ -472,16 +475,22 @@ async function readCanary(
         reason: "The read waited for the Provider's queue",
       } satisfies CanaryResult;
     const entries = snapshot.entries.length;
-    if (entries < min)
-      return {
-        type,
-        provider,
-        ref,
-        status: "failed",
-        entries,
-        min,
-        error: `${entries} entries, expected at least ${min}`,
-      } satisfies CanaryResult;
+    if (entries < min) {
+      const error = today
+        ? await calendarMismatch(ref, snapshot.entries, today)
+        : `${entries} entries, expected at least ${min}`;
+      if (error)
+        return {
+          type,
+          provider,
+          ref,
+          status: "failed",
+          entries,
+          min,
+          error,
+          ...(calendar ? { transient: true } : {}),
+        } satisfies CanaryResult;
+    }
     return {
       type,
       provider,

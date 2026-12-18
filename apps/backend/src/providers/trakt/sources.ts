@@ -58,7 +58,7 @@ const TRAKT_CALENDARS = [
   "dvd",
 ] as const;
 type TraktCalendar = (typeof TRAKT_CALENDARS)[number];
-const CALENDAR_DAYS = 30;
+export const CALENDAR_DAYS = 30;
 
 /**
  * A Trakt Source list reference, parsed. `user: "me"` reads through the
