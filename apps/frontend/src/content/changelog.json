@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.2",
+    "date": "December 18, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Large lists open faster and load more titles as you scroll."
+      }
+    ]
+  },
+  {
     "version": "v2.29.1",
     "date": "December 17, 2026",
     "changes": [
