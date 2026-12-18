@@ -1,3 +1,4 @@
+import { runContracts } from "./contracts";
 import type { ProviderId } from "@stremlist/shared/providers";
 import {
   isProviderId,
@@ -562,5 +563,7 @@ export async function runCanaries(
   const results = await Promise.all(
     providers.map((provider) => runProviderCanaries(provider, planned)),
   );
-  return results.flat();
+  const contracts =
+    env("MONITOR_CONTRACTS") === "1" ? await runContracts(providers) : [];
+  return [...results.flat(), ...contracts];
 }
