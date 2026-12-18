@@ -41,10 +41,11 @@ export function connectionPrefix(accountId: string, provider: ProviderId) {
  * A JSON object with its ETag, for a conditional write later (see
  * `writeJson`). Null when it does not exist. Other errors throw.
  */
-export async function readJsonVersion(key: string) {
+export async function readJsonVersion(key: string, signal?: AbortSignal) {
   try {
     const response = await getR2Client().send(
       new GetObjectCommand({ Bucket: getR2Bucket(), Key: key }),
+      { abortSignal: signal },
     );
     if (!response.Body) return null;
     return {
@@ -61,8 +62,12 @@ export async function readJsonVersion(key: string) {
  * A JSON object parsed with `schema`, or null when it does not exist. Other
  * errors throw.
  */
-export async function readJson<T>(key: string, schema: z.ZodType<T>) {
-  const value = (await readJsonVersion(key))?.value;
+export async function readJson<T>(
+  key: string,
+  schema: z.ZodType<T>,
+  signal?: AbortSignal,
+) {
+  const value = (await readJsonVersion(key, signal))?.value;
   return value == null ? null : schema.parse(value);
 }
 

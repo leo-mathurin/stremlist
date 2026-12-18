@@ -368,6 +368,15 @@ const recentFetchedWrites = new LruCache<string, true>({
   ttlMs: LAST_FETCHED_THROTTLE_MS,
 });
 
+export function recentlyFetched(accountId: string) {
+  return recentFetchedWrites.has(accountId);
+}
+
+export function noteCatalogFetch(accountId: string) {
+  if (!recentFetchedWrites.has(accountId))
+    recentFetchedWrites.set(accountId, true);
+}
+
 /** For tests: forget recent catalog-path `last_fetched_at` writes. */
 export function forgetLastFetchedThrottle() {
   recentFetchedWrites.clear();
@@ -384,7 +393,7 @@ export async function markAccountFetched(
   at = new Date(),
   { throttle = false } = {},
 ) {
-  if (throttle && recentFetchedWrites.has(accountId)) return;
+  if (throttle && recentlyFetched(accountId)) return;
   recentFetchedWrites.set(accountId, true);
   const { error } = await supabase
     .from("accounts")

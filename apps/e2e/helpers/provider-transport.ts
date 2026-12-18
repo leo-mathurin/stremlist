@@ -86,12 +86,30 @@ function newsletter(body: Record<string, unknown>) {
 
 function imdb(body: Record<string, unknown>) {
   const { operationName, query, variables } = body;
-  assert.equal(operationName, "ValidateList");
   assert.ok(typeof query === "string", "Expected a GraphQL query");
   assert.match(query, /list\(id: \$listId\)/);
   assert.ok(isRecord(variables), "Expected GraphQL variables");
   const id = variables.listId;
   assert.ok(typeof id === "string", "Expected a list ID");
+  if (operationName === "ListPage") {
+    assert.equal(id, "ls99000001");
+    assert.match(query, /titleListItemSearch\(/);
+    assert.ok(!variables.after);
+    return Response.json({
+      data: {
+        list: {
+          id,
+          visibility: { id: "PUBLIC" },
+          titleListItemSearch: {
+            total: 0,
+            pageInfo: { hasNextPage: false, endCursor: null },
+            edges: [],
+          },
+        },
+      },
+    });
+  }
+  assert.equal(operationName, "ValidateList");
   switch (id) {
     case "ls99000001":
       return Response.json({

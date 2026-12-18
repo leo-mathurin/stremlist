@@ -177,6 +177,7 @@ const child = spawn("bun", ["run", "dev"], {
   env: {
     ...process.env,
     SUPABASE_URL: api.origin,
+    SUPABASE_SQL_URL: "",
     SUPABASE_SERVICE_ROLE_KEY: serviceKey,
     R2_ENDPOINT: endpoint,
     R2_ACCESS_KEY_ID: credentials.accessKeyId,

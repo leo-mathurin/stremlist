@@ -1,14 +1,26 @@
 import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
-import type { MetadataLanguage } from "@stremlist/shared/metadata-language";
+import type {
+  MetadataLanguage,
+  LocalizedMetadataLanguage,
+} from "@stremlist/shared/metadata-language";
 import { isLocalizedLanguage } from "@stremlist/shared/metadata-language";
 import type {
   StremioCatalogMeta,
   StremioMeta,
 } from "@stremlist/shared/stremio.types";
+import { findPosters } from "../titles/title-posters";
+import { tmdbPosterUrl } from "../titles/tmdb";
 import {
   findTranslations,
+  type TitleTranslation,
   type TranslatableTitle,
 } from "../titles/title-translations";
+import {
+  applyAccountPosters,
+  lookupSourceOf,
+  type PosterSettings,
+  withAccountPosters,
+} from "./posters";
 
 const STREMIO_METADATA_BUDGET_MS = 2_000;
 const DETECTION_PREFIX = /^(Detected by Stremlist on [^\n]+)(?:\n\n|$)/u;
@@ -50,6 +62,7 @@ export async function localizedTitlesForAccount(
   }
   const found = await findTranslations(settings.metadataLanguage, metas, {
     budgetMs: STREMIO_METADATA_BUDGET_MS,
+    search: true,
   });
   for (const [id, translation] of found) {
     if (translation.title) names.set(id, translation.title);
@@ -79,10 +92,57 @@ export async function withAccountMetadata<T extends StremioMeta>(
   }
   if (!isLocalizedLanguage(settings.metadataLanguage)) return metas;
 
-  const found = await findTranslations(settings.metadataLanguage, metas, {
-    budgetMs: STREMIO_METADATA_BUDGET_MS,
-  });
-  return metas.map((meta) => {
+  return translatedPage(metas, settings.metadataLanguage);
+}
+
+/**
+ * Apply posters and metadata language together. When an Account uses TMDB
+ * posters with a localized language, one TMDB `/find?language` lookup per
+ * Title serves both the localized text and the localized poster.
+ */
+export async function withAccountDisplay<T extends StremioMeta>(
+  metas: T[],
+  settings: MetadataSettings & PosterSettings,
+  view: "catalog" | "detail" = "catalog",
+) {
+  const source = lookupSourceOf(settings);
+  if (source === "tmdb" && isLocalizedLanguage(settings.metadataLanguage)) {
+    const found = await findTranslations(settings.metadataLanguage, metas, {
+      budgetMs: STREMIO_METADATA_BUDGET_MS,
+    });
+    const size = view === "catalog" ? "preview" : "stremio";
+    const fallback = metas.filter(({ id }) => !found.get(id)?.posterPath);
+    const posters = fallback.length
+      ? await findPosters("tmdb", fallback, {
+          size,
+          canFetch: (id) =>
+            found.has(id) && found.get(id)?.posterPath === undefined,
+          budgetMs: 100,
+        })
+      : new Map<string, string>();
+    for (const [id, translation] of found) {
+      if (translation.posterPath) {
+        posters.set(id, tmdbPosterUrl(translation.posterPath, size));
+      }
+    }
+    return applyTranslations(
+      applyAccountPosters(metas, settings, view, posters),
+      found,
+    );
+  }
+
+  const posters = withAccountPosters(metas, settings, view);
+  if (!source || !isLocalizedLanguage(settings.metadataLanguage)) {
+    return withAccountMetadata(await posters, settings);
+  }
+  return translatedPage(metas, settings.metadataLanguage, posters);
+}
+
+function applyTranslations<T extends StremioMeta>(
+  page: T[],
+  found: ReadonlyMap<string, TitleTranslation>,
+) {
+  return page.map((meta) => {
     const translation = found.get(meta.id);
     if (!translation) return meta;
     return {
@@ -93,4 +153,18 @@ export async function withAccountMetadata<T extends StremioMeta>(
         : meta.description,
     };
   });
+}
+
+async function translatedPage<T extends StremioMeta>(
+  metas: T[],
+  language: LocalizedMetadataLanguage,
+  posters?: Promise<T[]>,
+) {
+  const [page, found] = await Promise.all([
+    posters ?? metas,
+    findTranslations(language, metas, {
+      budgetMs: STREMIO_METADATA_BUDGET_MS,
+    }),
+  ]);
+  return applyTranslations(page, found);
 }

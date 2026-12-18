@@ -178,12 +178,12 @@ async function tableQuery(db: InMemoryDB, table: string, request: Request) {
       break;
     case "POST": {
       const rows = rowsOf(await bodyOf(request));
-      if (prefer.includes("resolution=merge-duplicates")) {
+      const ignoreDuplicates = prefer.includes("resolution=ignore-duplicates");
+      if (prefer.includes("resolution=merge-duplicates") || ignoreDuplicates) {
         builder.upsert(rows, {
           onConflict: params.get("on_conflict") ?? undefined,
+          ignoreDuplicates,
         });
-      } else if (prefer.includes("resolution=ignore-duplicates")) {
-        throw new Error("in-memory PostgREST: unsupported ignoreDuplicates");
       } else {
         builder.insert(rows);
       }

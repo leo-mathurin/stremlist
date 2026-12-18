@@ -92,7 +92,8 @@ export async function letterboxdSnapshot(
       return state.value.snapshot;
     if (state.value.leaseUntil > Date.now()) {
       if (state.value.snapshot && !forceRefresh) return state.value.snapshot;
-      if (Date.now() >= deadline) throw new LetterboxdBusyError(LEASE_WAIT_MS);
+      if (currentReadPriority() === "background" || Date.now() >= deadline)
+        throw new LetterboxdBusyError(LEASE_WAIT_MS);
       await sleep(Date.now() - requestedAt < LEASE_WAIT_MS ? 500 : 2000);
       continue;
     }

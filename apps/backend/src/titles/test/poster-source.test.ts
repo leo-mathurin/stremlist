@@ -47,7 +47,7 @@ const ALIEN = movie("tt0078748", {
   name: "Alien",
   poster: "https://m.media-amazon.com/images/M/alien.jpg",
 });
-const TMDB_SHAWSHANK = "https://image.tmdb.org/t/p/w500/shawshank-tmdb.jpg";
+const TMDB_SHAWSHANK = "https://image.tmdb.org/t/p/w342/shawshank-tmdb.jpg";
 const RPDB_SHAWSHANK =
   "https://api.ratingposterdb.com/rpdb-key/imdb/poster-default/tt0111161.jpg?fallback=true";
 
@@ -117,6 +117,42 @@ describe("poster source in Stremio responses", () => {
       [ALIEN.id]: ALIEN.poster,
     });
     expect(tmdbFinds).toEqual([]);
+  });
+
+  it("sizes only catalog artwork, including the IMDb fallback", async () => {
+    const original = "https://m.media-amazon.com/images/M/example@._V1_.jpg";
+    const small =
+      "https://m.media-amazon.com/images/M/example@._V1_QL85_UX450_.jpg";
+    const id = seedWithList({ poster_source: "tmdb" }, LIST_ID, [
+      { ...ALIEN, poster: original },
+    ]);
+    tmdbFind();
+    expect((await catalogPosters(id))[ALIEN.id]).toBe(small);
+    const res = await app.request(`/${id}/meta/movie/${ALIEN.id}.json`);
+    expect((await readJson(res, metaBody)).meta?.poster).toBe(original);
+  });
+
+  it("returns TheTVDB thumbnails in grids and the original image on details", async () => {
+    vi.stubEnv("TVDB_API_KEY", "fixture");
+    const id = seedWithList({ poster_source: "tvdb" });
+    const original = "https://artworks.thetvdb.com/banners/posters/example.jpg";
+    const small = original.replace(".jpg", "_t.jpg");
+    db.insert("title_posters", {
+      source: "tvdb",
+      imdb_id: ALIEN.id,
+      poster: original,
+    });
+    db.insert("title_posters", {
+      source: "tvdb",
+      imdb_id: SHAWSHANK.id,
+      poster: small,
+    });
+    expect(await catalogPosters(id)).toEqual({
+      [ALIEN.id]: small,
+      [SHAWSHANK.id]: small,
+    });
+    const res = await app.request(`/${id}/meta/movie/${ALIEN.id}.json`);
+    expect((await readJson(res, metaBody)).meta?.poster).toBe(original);
   });
 
   it("shows TMDB posters, with the IMDb poster when TMDB has none", async () => {
@@ -219,7 +255,10 @@ describe("poster source in Stremio responses", () => {
 
     const res = await app.request(`/${accountId}/meta/movie/tt0111161.json`);
     const { meta } = await readJson(res, metaBody);
-    expect(meta).toMatchObject({ id: SHAWSHANK.id, poster: TMDB_SHAWSHANK });
+    expect(meta).toMatchObject({
+      id: SHAWSHANK.id,
+      poster: "https://image.tmdb.org/t/p/w500/shawshank-tmdb.jpg",
+    });
   });
 
   it("keeps IMDb posters when TMDB is not configured", async () => {

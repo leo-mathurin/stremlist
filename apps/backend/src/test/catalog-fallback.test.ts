@@ -232,7 +232,22 @@ describe("catalog route degrades gracefully on fetch failure", () => {
     });
   });
 
-  it("searches stale cached titles when the IMDb list becomes private", async () => {
+  it("keeps a saved IMDb chart when GraphQL temporarily fails", async () => {
+    accountId = seedLegacyAccount(OWNER).id;
+    const sourceRef = "imdb:top-rated-movies";
+    seedList(accountId, { id: UUID_1, source_ref: sourceRef });
+    cache.seed(UUID_1, [CACHED_MOVIE], twoDaysAgo(), {
+      provider: "imdb",
+      sourceRef,
+    });
+    imdb.fail("ChartTitles");
+    const { body } = await catalog();
+    expect(imdb.requestsOf("ChartTitles")).toHaveLength(1);
+    expect(ids(body)).toEqual([CACHED_MOVIE.id]);
+    expect(cache.get(UUID_1)?.data.metas).toHaveLength(1);
+  });
+
+  it("hides cached search results when IMDb confirms the list is private", async () => {
     seedWatchlist();
     cache.seed(
       UUID_1,
@@ -244,7 +259,8 @@ describe("catalog route degrades gracefully on fetch failure", () => {
     const { res, body } = await catalog("/search=alien.json");
 
     expect(res.status).toBe(200);
-    expect(ids(body)).toEqual(["tt0078748"]);
+    expect(ids(body)).toEqual([]);
+    expect(cache.get(UUID_1)).toBeNull();
   });
 
   it("returns a 200 'private' card naming a watchlist or a list when there is no cache", async () => {
@@ -277,10 +293,26 @@ describe("catalog route degrades gracefully on fetch failure", () => {
     expect(ids(body)).toEqual(["stremlist:unavailable:not_found"]);
   });
 
+  it.each([
+    ["private", privateWatchlist],
+    ["not_found", missingWatchlist],
+  ] as const)(
+    "purges an expired small catalog on confirmed %s",
+    async (reason, refuse) => {
+      seedWatchlist();
+      cache.seed(UUID_1, [CACHED_MOVIE], twoDaysAgo());
+      refuse();
+      expect(ids((await catalog()).body)).toEqual([
+        "stremlist:unavailable:" + reason,
+      ]);
+      expect(cache.get(UUID_1)).toBeNull();
+    },
+  );
+
   it("still serves a NON-empty stale cache as a graceful fallback when fetch fails", async () => {
     seedWatchlist();
     cache.seed(UUID_1, [CACHED_MOVIE], twoDaysAgo());
-    privateWatchlist();
+    imdbUnreachable();
 
     const { res, body } = await catalog();
 

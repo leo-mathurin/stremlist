@@ -27,7 +27,7 @@ import {
   FakeLetterboxd,
   letterboxdPage,
 } from "./helpers/letterboxd.test-utils.js";
-import { db, rpcCallsOf } from "./helpers/mock-supabase.js";
+import { db, postgrestRequests, rpcCallsOf } from "./helpers/mock-supabase.js";
 import {
   haltLetterboxdGate,
   letterboxdGate,
@@ -117,7 +117,15 @@ describe("POST /links/resolve", () => {
       "https://letterboxd.com/leo/watchlist/",
       letterboxdPage([1]),
     );
-    const res = await resolve("https://letterboxd.com/leo/watchlist/");
+    const res = await resolve(
+      "https://letterboxd.com/leo/watchlist/",
+      seedAccount().id,
+    );
+    expect(postgrestRequests.some(({ table }) => table === "connections")).toBe(
+      false,
+    );
+    expect(rpcCallsOf("letterboxd_gate_status")).toHaveLength(0);
+    expect(rpcCallsOf("letterboxd_take_turn")).toHaveLength(1);
     expect(await res.json()).toMatchObject({
       ok: true,
       provider: "letterboxd",
@@ -298,7 +306,7 @@ describe("POST /links/resolve", () => {
       suggestedTitle: null,
       defaultDisplayMode: null,
     });
-    expect(validate).toHaveBeenCalledWith("p.leo123");
+    expect(validate).toHaveBeenCalledWith("p.leo123", expect.any(Function));
   });
 
   it("reports a private IMDb watchlist", async () => {

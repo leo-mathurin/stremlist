@@ -97,6 +97,7 @@ export class MockQueryBuilder {
   private wantReturn = false;
   private rows: Row[] = [];
   private changes: Row = {};
+  private ignoreDuplicates = false;
   private conflictCol: string | null = null;
   private countMode: string | null = null;
   private headOnly = false;
@@ -124,9 +125,13 @@ export class MockQueryBuilder {
     return this;
   }
 
-  upsert(data: Row | Row[], opts?: { onConflict?: string }) {
+  upsert(
+    data: Row | Row[],
+    opts?: { onConflict?: string; ignoreDuplicates?: boolean },
+  ) {
     this.op = "upsert";
     this.rows = Array.isArray(data) ? data : [data];
+    this.ignoreDuplicates = opts?.ignoreDuplicates ?? false;
     this.conflictCol = opts?.onConflict ?? "id";
     return this;
   }
@@ -348,7 +353,7 @@ export class MockQueryBuilder {
         const batchKeys = new Set<string>();
         for (const item of items) {
           const key = cols.map((c) => String(item[c])).join("\u0000");
-          if (batchKeys.has(key)) {
+          if (batchKeys.has(key) && !this.ignoreDuplicates) {
             return {
               data: null,
               error: {
@@ -372,6 +377,7 @@ export class MockQueryBuilder {
             cols.every((col) => r[col] === record[col]),
           );
           if (idx >= 0) {
+            if (this.ignoreDuplicates) continue;
             const next = { ...table[idx], ...withoutUndefined(record) };
             const conflict = this.db.uniqueViolation(
               this.tableName,

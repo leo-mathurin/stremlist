@@ -247,11 +247,11 @@ describe("recording refreshes", () => {
 
     await Promise.all([read(), read()]);
 
-    expect(rpcCallsOf("record_list_refresh")).toHaveLength(1);
+    expect(rpcCallsOf("record_catalog_refresh")).toHaveLength(1);
   });
 
   it("still serves the Catalog when the status cannot be written", async () => {
-    rpcHandlers.set("record_list_refresh", () => ({
+    rpcHandlers.set("record_catalog_refresh", () => ({
       data: null,
       error: { message: "database is down" },
     }));

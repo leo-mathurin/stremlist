@@ -1,10 +1,7 @@
 import type { ProviderId } from "@stremlist/shared/providers";
 import { Hono } from "hono";
 import { timingSafeEqual } from "node:crypto";
-import {
-  mayReadProvider,
-  providerDegradation,
-} from "../../providers/availability";
+import { monitorBlocker } from "../../providers/availability";
 import { HttpError, providerFetch } from "../../providers/http";
 import { isOutageFailure, recordProviderProbe } from "../../providers/outages";
 import { getProvider, isProviderEnabled } from "../../providers/registry";
@@ -142,16 +139,17 @@ type ProbeResult =
     };
 
 async function runProbe(provider: ProviderId, read: ProbeRead) {
+  const blocker = await monitorBlocker(provider);
   try {
-    if (!(await mayReadProvider(provider)))
-      throw new Error(`${provider} is unavailable (turned off or halted)`);
-    const degraded = await providerDegradation(provider);
-    if (degraded) throw new Error(degraded);
+    if (blocker) throw new Error(blocker.error);
     return { provider, ok: true, entries: await read() } satisfies ProbeResult;
   } catch (err) {
     const error = failureMessage(err);
     console.error(`${provider} monitor check failed:`, error);
-    const unavailable = !(await mayReadProvider(provider));
+    const unavailable =
+      blocker?.unavailable ??
+      (await monitorBlocker(provider))?.unavailable ??
+      false;
     return {
       provider,
       ok: false,

@@ -190,6 +190,11 @@ test("a failed preview offers Try again and then shows the titles", async ({
       "Could not load the preview. Check your connection and try again.",
     ),
   ).toBeVisible();
+  await screen.getByRole("combobox", "Language").tap();
+  await screen.getByLabel("Search language").fill("it-IT");
+  await screen.getByRole("option", /Italiano/).tap();
+  await expect(screen.getByRole("combobox", "Language")).toHaveText(/Italiano/);
+  expect(requests).toHaveLength(1);
   await screen.getByRole("button", "Try again").tap();
   await expect(screen.getByText("The Shawshank Redemption")).toBeVisible();
   await expect(
@@ -198,6 +203,7 @@ test("a failed preview offers Try again and then shows the titles", async ({
     ),
   ).not.toBeVisible();
   expect(requests).toHaveLength(2);
+  expect(requests[1]).toMatchObject({ metadataLanguage: "it-IT" });
 });
 
 test("a new setup previews its first List without an Account key", async ({

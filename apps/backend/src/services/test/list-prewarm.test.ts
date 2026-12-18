@@ -1,5 +1,5 @@
 import type { ConfigList, StremioMeta } from "@stremlist/shared/stremio.types";
-import { http } from "msw";
+import { http, HttpResponse } from "msw";
 import {
   afterEach,
   beforeEach,
@@ -14,7 +14,9 @@ import {
   movie,
   seedAccount,
   seedList,
+  useTestEncryptionKey,
 } from "../../test/helpers/account.fixture";
+import { onFakeClock } from "../../test/helpers/clock.test-utils";
 import { FakeImdb, IMDB_GRAPHQL } from "../../test/helpers/imdb.test-utils";
 import { cache } from "../../test/helpers/list-cache.test-utils";
 import { db, resetRpc, rpcCalls } from "../../test/helpers/mock-supabase";
@@ -22,7 +24,10 @@ import { useMswServer } from "../../test/helpers/msw.test-utils";
 import * as TitlePosters from "../../titles/title-posters";
 import * as TitleTranslations from "../../titles/title-translations";
 import * as Lists from "../lists";
-import { prewarmLists } from "../list-prewarm";
+import { resetR2 } from "../../test/helpers/r2.test-utils";
+import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
+import { prewarmLists, warmNewTitles } from "../list-prewarm";
+import { encryptSecret } from "../../lib/crypto";
 
 const getListCatalog = vi.spyOn(Lists, "getListCatalog");
 const findPosters = vi.spyOn(TitlePosters, "findPosters");
@@ -30,6 +35,7 @@ const findTranslations = vi.spyOn(TitleTranslations, "findTranslations");
 
 const imdb = new FakeImdb();
 const server = useMswServer();
+const background = useBackgroundTasks();
 
 const requestPrewarmArgs = z
   .object({
@@ -161,6 +167,7 @@ describe("prewarmLists", () => {
     vi.stubEnv("TMDB_API_KEY", "");
     db.reset();
     resetRpc();
+    resetR2();
     cache.reset();
     imdb.reset();
     server.use(imdb.handler);
@@ -198,8 +205,10 @@ describe("prewarmLists", () => {
       return metas.map((meta) => meta.type);
     });
     expect(calls.map((types) => `${types[0]}:${types.length}`).sort()).toEqual([
-      "movie:100",
-      "movie:100",
+      "movie:12",
+      "movie:12",
+      "movie:88",
+      "movie:88",
       "series:3",
     ]);
     expect(calls.every((types) => new Set(types).size === 1)).toBe(true);
@@ -213,6 +222,153 @@ describe("prewarmLists", () => {
       posterSource: "imdb",
       rpdbApiKey: null,
     });
+    expect(findPosters).not.toHaveBeenCalled();
+  });
+
+  it("translates all visible titles and warms separate posters for the first page of each type", async () => {
+    const movies = titles("movie", 220).map((meta, i) => ({
+      ...meta,
+      genres: [i % 2 === 0 ? "Drama" : "Comedy"],
+    }));
+    const series = titles("series", 3).map((meta) => ({
+      ...meta,
+      genres: ["Drama"],
+    }));
+    const list = savedList(0, {
+      catalogSettings: { genres: ["Drama"] },
+      sortOption: "added_at-desc",
+    });
+    imdb.watchlists.set(list.sourceRef, [...movies, ...series]);
+    await prewarmLists(ACCOUNT_ID, [list], true, {
+      posterSource: "tvdb",
+      metadataLanguage: "fr-FR",
+      rpdbApiKey: null,
+    });
+
+    const expected = [
+      movies.filter((_, i) => i % 2 === 0).reverse(),
+      series.reverse(),
+    ].map((page) => page.map(({ id }) => id));
+    const pages = [
+      expected[0].slice(0, 12),
+      expected[1],
+      expected[0].slice(12, 100),
+    ];
+    expect(
+      findTranslations.mock.calls.map(([, page]) => page.map(({ id }) => id)),
+    ).toEqual([...pages, expected[0].slice(100)]);
+    expect(
+      findPosters.mock.calls.map(([, page]) => page.map(({ id }) => id)),
+    ).toEqual(pages);
+  });
+
+  it("warms localized TMDB posters and text together only for the selected type", async () => {
+    const list = savedList(0, { displayMode: "series" });
+    const series = titles("series", 205);
+    imdb.watchlists.set(list.sourceRef, [...titles("movie", 20), ...series]);
+    vi.stubEnv("TMDB_API_KEY", "test-tmdb-key");
+    const requested: string[] = [];
+    server.use(
+      http.get("https://api.themoviedb.org/3/find/:id", ({ params }) => {
+        requested.push(String(params.id));
+        return HttpResponse.json({
+          movie_results: [],
+          tv_results: [{ name: "Série", poster_path: "/serie.jpg" }],
+        });
+      }),
+    );
+    await onFakeClock(() =>
+      prewarmLists(ACCOUNT_ID, [list], true, {
+        posterSource: "tmdb",
+        metadataLanguage: "fr-FR",
+        rpdbApiKey: null,
+      }),
+    );
+    expect(findPosters).not.toHaveBeenCalled();
+    expect(findTranslations).toHaveBeenCalledTimes(1);
+    expect(requested.sort()).toEqual(series.map(({ id }) => id));
+  });
+
+  it.each([true, false])(
+    "applies watch history before the first mixed page only for the owner (private %s)",
+    async (owner) => {
+      const list = savedList(0, {
+        displayMode: "mixed",
+        catalogSettings: { hideWatched: true },
+      });
+      useTestEncryptionKey();
+      const movies = titles("movie", 100);
+      const metas = [...movies, ...titles("series", 1)];
+      imdb.watchlists.set(list.sourceRef, metas);
+      db.insert("stremio_connections", {
+        account_id: ACCOUNT_ID,
+        auth_key: encryptSecret("prewarm-owner"),
+      });
+      let reads = 0;
+      server.use(
+        http.post("https://api.strem.io/api/datastoreMeta", () => {
+          reads++;
+          return HttpResponse.json({ result: [[movies[0].id, 1]] });
+        }),
+        http.post("https://api.strem.io/api/datastoreGet", () =>
+          HttpResponse.json({
+            result: [
+              { _id: movies[0].id, type: "movie", state: { timesWatched: 1 } },
+            ],
+          }),
+        ),
+      );
+      const settings = { posterSource: "tmdb", rpdbApiKey: null } as const;
+      await prewarmLists(ACCOUNT_ID, [list], owner, settings);
+      warmNewTitles(list, settings, owner ? ACCOUNT_ID : null)?.(metas);
+      await background.settle();
+      const expected = (owner ? metas.slice(1) : movies).map((meta) => meta.id);
+      expect(
+        findPosters.mock.calls.map(([, page]) => page.map((meta) => meta.id)),
+      ).toEqual([expected, expected]);
+      expect(reads).toBe(owner ? 1 : 0);
+    },
+  );
+
+  it("warms only newly committed titles of the visible type after a refresh", async () => {
+    const list = savedList(0, {
+      displayMode: "movie",
+      catalogSettings: { genres: ["Drama"] },
+    });
+    const [existing, added, filtered] = titles("movie", 3);
+    const refresh = () =>
+      Lists.getListCatalog(list, {
+        accountId: ACCOUNT_ID,
+        sort: { by: "added_at", order: "asc" },
+        allowConnection: true,
+        policy: "manual",
+        onNewTitles: warmNewTitles(
+          list,
+          {
+            posterSource: "tmdb",
+            rpdbApiKey: null,
+            metadataLanguage: "fr-FR",
+          },
+          ACCOUNT_ID,
+        ),
+      });
+    const first = { ...existing, genres: ["Drama"] };
+    imdb.watchlists.set(list.sourceRef, [first]);
+    await refresh();
+    await background.settle();
+    expect(findTranslations).not.toHaveBeenCalled();
+    imdb.watchlists.set(list.sourceRef, [
+      first,
+      { ...added, genres: ["Drama"] },
+      { ...filtered, genres: ["Comedy"] },
+      { ...titles("series", 1)[0], genres: ["Drama"] },
+    ]);
+    await refresh();
+    await refresh();
+    await background.settle();
+    expect(
+      findTranslations.mock.calls.map(([, page]) => page.map((m) => m.id)),
+    ).toEqual([[added.id]]);
     expect(findPosters).not.toHaveBeenCalled();
   });
 

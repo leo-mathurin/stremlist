@@ -1,13 +1,14 @@
+import { timeCatalogCall } from "../lib/catalog-timing";
 import { asImdbId } from "@stremlist/shared/constants";
 import type { TitleType } from "@stremlist/shared/constants";
 import type { LocalizedMetadataLanguage } from "@stremlist/shared/metadata-language";
 import { z } from "zod";
 import { mapWithConcurrency } from "../lib/concurrency";
-import { HttpError, providerFetchJson, RateLimiter } from "../providers/http";
+import { HttpError, providerFetchJson } from "../providers/http";
 import type { ResolverStrategy, SourceEntry } from "../providers/types";
+import { tmdbLimiter } from "./tmdb-limiter";
 
 const TMDB_API = "https://api.themoviedb.org/3";
-const tmdbLimiter = new RateLimiter(30, 1000);
 const CONCURRENCY = 6;
 
 export function isTmdbConfigured() {
@@ -27,12 +28,14 @@ export async function tmdbGet<T>(
   const apiKey = process.env.TMDB_API_KEY;
   if (!token && !apiKey) throw new Error("TMDB is not configured");
   try {
-    const { data } = await providerFetchJson(`${TMDB_API}${path}`, {
-      query: token ? params : { ...params, api_key: apiKey ?? "" },
-      headers: { Accept: "application/json" },
-      bearer: token,
-      limiter: tmdbLimiter,
-    });
+    const { data } = await timeCatalogCall("tmdb", () =>
+      providerFetchJson(`${TMDB_API}${path}`, {
+        query: token ? params : { ...params, api_key: apiKey ?? "" },
+        headers: { Accept: "application/json" },
+        bearer: token,
+        limiter: tmdbLimiter,
+      }),
+    );
     return schema.parse(data);
   } catch (error) {
     if (error instanceof HttpError && error.status === 404) return null;
@@ -75,10 +78,16 @@ const findSchema = z.object({
   tv_results: z.array(findResultSchema).nullish(),
 });
 const POSTER_PATH = /^\/[\w.-]+$/u;
+const TMDB_IMAGES = "https://image.tmdb.org/t/p";
 
 /** Whether `value` is a TMDB image path that is safe to put in a URL. */
 export function isTmdbPosterPath(value: string) {
   return POSTER_PATH.test(value);
+}
+
+/** Build the TMDB poster URL for a validated image path. */
+export function tmdbPosterUrl(path: string, size: "preview" | "stremio") {
+  return `${TMDB_IMAGES}/${size === "preview" ? "w342" : "w500"}${path}`;
 }
 
 /**
@@ -107,6 +116,7 @@ const findTranslationResultSchema = z.object({
   title: z.string().nullish(),
   name: z.string().nullish(),
   overview: z.string().nullish(),
+  poster_path: z.string().nullish().catch(null),
 });
 const findTranslationSchema = z.object({
   movie_results: z.array(findTranslationResultSchema).nullish(),
@@ -119,8 +129,8 @@ function cleanText(value: string | null | undefined) {
 }
 
 /**
- * The TMDB localized title and plot summary of one Title in `language`, found
- * by its IMDb ID. Fields are null when TMDB has no translation for them.
+ * The TMDB localized title, plot summary and poster path of one Title in
+ * `language`, found by its IMDb ID. Fields are null when TMDB has none.
  * Throws when TMDB fails.
  */
 export async function findTmdbTranslation(
@@ -136,9 +146,14 @@ export async function findTmdbTranslation(
   const ordered =
     title.type === "series" ? [...shows, ...movies] : [...movies, ...shows];
   const match = ordered[0];
-  if (!match) return { title: null, description: null };
+  if (!match) return { title: null, description: null, posterPath: null };
+  const posterPath =
+    ordered
+      .map((result) => result.poster_path)
+      .find((path): path is string => !!path && isTmdbPosterPath(path)) ?? null;
   return {
     title: cleanText(match.title ?? match.name),
     description: cleanText(match.overview),
+    posterPath,
   };
 }

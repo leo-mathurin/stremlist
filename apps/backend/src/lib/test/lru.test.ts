@@ -21,6 +21,23 @@ const weighted = () =>
   new LruCache<string, string>({ maxEntries: 10, maxWeight: 100 });
 
 describe("LruCache", () => {
+  it("evicts in access order across batches, deletions, replacements and a reset", () => {
+    const cache = new LruCache<number, number>({ maxEntries: 3 });
+    for (let i = 0; i < 10_000; i++) cache.set(i, i);
+    expect(cache.keys()).toEqual([9997, 9998, 9999]);
+    cache.get(9997);
+    cache.set(10_000, 1);
+    expect(cache.keys()).toEqual([9999, 9997, 10_000]);
+    cache.delete(9999);
+    cache.set(9997, 2);
+    cache.set(1, 1);
+    cache.set(2, 2);
+    expect(cache.keys()).toEqual([9997, 1, 2]);
+    cache.clear();
+    for (let i = 0; i < 5; i++) cache.set(i, i);
+    expect(cache.keys()).toEqual([2, 3, 4]);
+  });
+
   it("drops the least recently used entry past the entry limit", () => {
     const cache = new LruCache<string, number>({ maxEntries: 2 });
     cache.set("a", 1);

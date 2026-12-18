@@ -29,14 +29,28 @@ import { readQueue, withReadPriority } from "../providers/read-priority";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type { ConnectionAccess, SourceEntry } from "../providers/types";
 import { SourceBusyError, SourceUnavailableError } from "../providers/types";
+import {
+  isLocalizedLanguage,
+  type MetadataLanguage,
+} from "@stremlist/shared/metadata-language";
+import { scheduleBackgroundTask } from "../lib/background";
+import { findTranslations } from "../titles/title-translations";
+import { CATALOG_PAGE_SIZE } from "./catalog-pages";
 import { findPosters } from "../titles/title-posters";
 import type { AccountAccess } from "./accounts";
 import { filterCatalog, resolveCatalogSelection } from "./catalog-filters";
 import { sortCatalog } from "./catalog-sort";
 import { getDetectedMetas, selectNewTitlesCatalog } from "./detections";
 import type { BuiltCatalog } from "./lists";
-import { buildCatalog, providerContext, sourceProblemReason } from "./lists";
+import { imdbLinkWarm, readCatalogSource } from "./public-source-reads";
+import {
+  buildCatalog,
+  buildSnapshot,
+  providerContext,
+  sourceProblemReason,
+} from "./lists";
 import { mergeListCatalogs } from "./merged-lists";
+import { imdbThumbnail } from "./posters";
 import { queuedAnswer } from "./source-links";
 
 const READING_TTL_MS = 5 * 60_000;
@@ -49,6 +63,7 @@ const PREVIEW_WAIT_MS = 10_000;
 const PREVIEW_POSTER_BUDGET_MS = 3_000;
 
 export interface PreviewRequest {
+  metadataLanguage?: MetadataLanguage;
   provider: ProviderId;
   sourceRef: string;
   /** The other Source lists of a merged List (ADR 0006). */
@@ -72,6 +87,7 @@ type NewTitlesPreview = Pick<
 > & { sources?: SourceId[] };
 
 interface Reading {
+  warm?: ReturnType<typeof imdbLinkWarm>;
   built: Promise<BuiltCatalog>;
   expiresAt: number;
 }
@@ -142,15 +158,33 @@ async function sharedPreview(
   const scope = connection ? await connectionScope(connection) : "public";
   const key = `${scope}:${request.provider}:${request.sourceRef}`;
 
+  const warm =
+    !connection && request.provider === "imdb"
+      ? imdbLinkWarm(request.sourceRef)
+      : undefined;
   const cached = readings.get(key);
-  if (cached) return cached.built;
+  if (cached && cached.warm === warm) return cached.built;
+  const adapter = getProvider(request.provider);
 
   const built = withReadPriority(
     "interactive",
-    () => buildCatalog(getProvider(request.provider), request, { connection }),
+    async () =>
+      warm
+        ? buildSnapshot(
+            adapter,
+            request,
+            await readCatalogSource(adapter, request.sourceRef, {
+              connection: null,
+            }),
+          )
+        : buildCatalog(adapter, request, { connection }),
     queue,
   );
-  const reading: Reading = { built, expiresAt: Date.now() + READING_TTL_MS };
+  const reading: Reading = {
+    warm,
+    built,
+    expiresAt: Date.now() + READING_TTL_MS,
+  };
   readings.set(key, reading, { ttlMs: READING_TTL_MS });
   built.then(
     (result) => {
@@ -184,14 +218,8 @@ function entryUrl(entry: SourceEntry) {
   return null;
 }
 
-const IMDB_IMAGE =
-  /^(https:\/\/m\.media-amazon\.com\/images\/M\/[^.]+)\._V1_[^/]*\.(jpg|png)$/u;
-
-/** A poster small enough for a preview tile (IMDb images resize by URL). */
 export function previewPoster(poster: string | null) {
-  if (!poster) return null;
-  const match = IMDB_IMAGE.exec(poster);
-  return match ? `${match[1]}._V1_QL75_UX240_.${match[2]}` : poster;
+  return imdbThumbnail(poster, 240);
 }
 
 export function toUnresolvedEntry(entry: SourceEntry) {
@@ -263,7 +291,10 @@ function countTypes(items: StremioMeta[]) {
 
 async function presentPreview(
   viewer: string | null,
-  settings: Pick<PreviewRequest, "displayMode" | "catalogSettings">,
+  settings: Pick<
+    PreviewRequest,
+    "displayMode" | "catalogSettings" | "metadataLanguage"
+  >,
   metas: StremioMeta[],
   matchingMetas: (catalog: ListCatalog) => StremioMeta[],
   read: BuiltCatalog[] = [],
@@ -271,6 +302,8 @@ async function presentPreview(
 ) {
   const unresolvedEntries = read.flatMap((built) => built.unresolvedEntries);
 
+  const language = settings.metadataLanguage;
+  const pages: StremioMeta[][] = [];
   const selected = listCatalogs(settings).map((catalog) => ({
     catalog,
     items: matchingMetas(catalog),
@@ -285,6 +318,8 @@ async function presentPreview(
   );
   const catalogs: CatalogPreviewRow[] = selected.map(({ catalog, items }) => {
     const matching = items.filter((t) => !hidden.has(t.id));
+    if (language && !catalog.preset && matching.length)
+      pages.push(matching.slice(0, CATALOG_PAGE_SIZE));
     return {
       ...catalog,
       ...(catalog.type === "mixed" ? { typeCounts: countTypes(matching) } : {}),
@@ -293,6 +328,25 @@ async function presentPreview(
     };
   });
   await addPosters(catalogs.flatMap((row) => row.titles));
+  if (
+    language &&
+    isLocalizedLanguage(language) &&
+    !sourceProblems.length &&
+    pages.length
+  ) {
+    const titles = [
+      ...pages.flatMap((page) => page.slice(0, TITLES_PER_CATALOG)),
+      ...pages.flatMap((page) => page.slice(TITLES_PER_CATALOG)),
+    ];
+    scheduleBackgroundTask(() =>
+      withReadPriority("background", () =>
+        findTranslations(language, titles, {
+          budgetMs: Infinity,
+          previewLimit: TITLES_PER_CATALOG * pages.length,
+        }),
+      ),
+    );
+  }
 
   return {
     ok: true,

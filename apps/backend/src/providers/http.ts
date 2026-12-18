@@ -95,8 +95,13 @@ export function limitersPerUser<T>(create: () => T, maxUsers = 1000) {
     );
 }
 
+interface RequestLimiter {
+  acquire(): Promise<void>;
+  onRateLimited?(retryAfterMs: number | null): void;
+}
+
 export interface ProviderFetchOptions extends RequestInit {
-  limiter?: RateLimiter;
+  limiter?: RequestLimiter;
   timeoutMs?: number;
   /** Retry once after a 429 whose Retry-After is short enough. */
   retryOn429?: boolean;
@@ -114,6 +119,17 @@ function withQuery(url: string, query: Record<string, string> = {}) {
   const target = new URL(url);
   for (const [key, value] of entries) target.searchParams.set(key, value);
   return target.toString();
+}
+
+function parseRetryAfterMs(header: string | null) {
+  if (header === null) return null;
+  const trimmed = header.trim();
+  if (trimmed.length === 0) return null;
+  const seconds = Number(trimmed);
+  if (Number.isFinite(seconds) && seconds >= 0) return seconds * 1000;
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) return Math.max(0, dateMs - Date.now());
+  return null;
 }
 
 /**
@@ -155,13 +171,20 @@ export async function providerFetch(
         ? AbortSignal.any([init.signal, AbortSignal.timeout(timeoutMs)])
         : AbortSignal.timeout(timeoutMs),
     });
-    if (response.status !== 429 || !retryOn429 || attempt > 0) {
+    if (response.status !== 429) return response;
+    const header = response.headers.get("Retry-After");
+    const retryAfterMs = limiter?.onRateLimited
+      ? parseRetryAfterMs(header)
+      : Number(header) * 1000;
+    limiter?.onRateLimited?.(retryAfterMs);
+    if (
+      !retryOn429 ||
+      attempt > 0 ||
+      !Number.isFinite(retryAfterMs) ||
+      retryAfterMs === null ||
+      retryAfterMs > MAX_RETRY_AFTER_MS
+    )
       return response;
-    }
-    const retryAfterMs = Number(response.headers.get("Retry-After")) * 1000;
-    if (!Number.isFinite(retryAfterMs) || retryAfterMs > MAX_RETRY_AFTER_MS) {
-      return response;
-    }
     await sleep(Math.max(retryAfterMs, 500));
   }
 }

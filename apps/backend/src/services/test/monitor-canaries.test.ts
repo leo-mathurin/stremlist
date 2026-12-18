@@ -96,7 +96,7 @@ function personalTraktPath(path: string) {
   return /^\/(users\/me|sync|recommendations)\//.test(path);
 }
 
-let clock = Date.now();
+let clock = Date.parse("2026-12-18T00:00:00Z");
 
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });

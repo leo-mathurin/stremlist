@@ -1,4 +1,5 @@
 import { WatchStatusField } from "./WatchStatusField";
+import type { MetadataLanguage } from "@stremlist/shared/metadata-language";
 import { use, useId, useState } from "react";
 import { SORT_OPTIONS } from "@stremlist/shared/constants";
 import {
@@ -53,6 +54,7 @@ export default function SortableListRow({
   accountKey,
   rpdbApiKey,
   posterSource,
+  metadataLanguage,
   onFieldChange,
   onRemove,
   onMoveUp,
@@ -77,6 +79,7 @@ export default function SortableListRow({
   accountKey: string | null;
   rpdbApiKey: string;
   posterSource: PosterSource;
+  metadataLanguage: MetadataLanguage;
   /** Its refreshes, or null on a new setup that has nothing saved yet. */
   sync: ListSyncState | null;
   /** Saved with its current Source lists. */
@@ -380,7 +383,7 @@ export default function SortableListRow({
       <Collapsible open={previewOpen} onOpenChange={setPreviewOpen}>
         <CollapsibleContent id={previewId}>
           <CatalogPreview
-            subject={{ kind: "list", list }}
+            subject={{ kind: "list", list, metadataLanguage }}
             title={title}
             accountKey={accountKey}
             rpdbApiKey={rpdbApiKey}

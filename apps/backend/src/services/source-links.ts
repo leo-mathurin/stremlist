@@ -10,9 +10,8 @@ import {
   sourceRequiresConnection,
 } from "@stremlist/shared/providers";
 import type { ProviderId } from "@stremlist/shared/providers";
-import { mayReadProvider } from "../providers/availability";
 import { readQueue, withReadPriority } from "../providers/read-priority";
-import { getProvider } from "../providers/registry";
+import { getProvider, isProviderEnabled } from "../providers/registry";
 import {
   ConnectionExpiredError,
   SourceBusyError,
@@ -20,6 +19,11 @@ import {
 } from "../providers/types";
 import type { AccountAccess } from "./accounts";
 import { getConnectionAccess } from "./connections";
+import {
+  forgetPublicImdbSource,
+  rememberImdbSize,
+  warmPublicImdbSource,
+} from "./public-source-reads";
 
 const CHECK_WAIT_MS = 10_000;
 
@@ -59,18 +63,22 @@ export async function resolveSourceLink(
     return { ok: false as const, reason: "unrecognized" as const };
   }
   const { provider } = parsed;
-  const refuse = <R extends string>(reason: R) => ({
-    ok: false as const,
-    reason,
-    provider,
-  });
+  const refuse = <R extends string>(reason: R) => {
+    if (
+      provider === "imdb" &&
+      (reason === "private" || reason === "not_found")
+    ) {
+      forgetPublicImdbSource(parsed.sourceRef);
+    }
+    return { ok: false as const, reason, provider };
+  };
   if (PROVIDERS[provider].availability !== "available") {
     return refuse("coming_soon");
   }
-  if (!(await mayReadProvider(provider))) return refuse("disabled");
+  if (!isProviderEnabled(provider)) return refuse("disabled");
 
   const connection =
-    access?.via === "private"
+    access?.via === "private" && PROVIDERS[provider].connection !== "none"
       ? await getConnectionAccess(access.account.id, provider)
       : null;
   const requiresConnection = sourceRequiresConnection(
@@ -80,10 +88,14 @@ export async function resolveSourceLink(
   if (requiresConnection && !connection) return refuse("needs_connection");
 
   try {
+    const adapter = getProvider(provider);
     const result = await withReadPriority(
       "interactive",
       () =>
-        getProvider(provider).validateSource(parsed.sourceRef, { connection }),
+        adapter.validateSource(parsed.sourceRef, {
+          connection,
+          onTitleCount: provider === "imdb" ? rememberImdbSize : undefined,
+        }),
       readQueue({
         maxWaitMs: CHECK_WAIT_MS,
         answerAtMs: QUEUE_STATE_MIN_MS,
@@ -93,6 +105,9 @@ export async function resolveSourceLink(
     if (!result.ok) return refuse(result.reason);
     if (result.ref.length > SOURCE_REF_MAX_LENGTH) {
       return { ok: false as const, reason: "too_long" as const };
+    }
+    if (provider === "imdb" && !requiresConnection) {
+      warmPublicImdbSource(adapter, result.ref);
     }
     return {
       ok: true as const,
@@ -105,7 +120,9 @@ export async function resolveSourceLink(
     };
   } catch (error) {
     if (error instanceof SourceBusyError) return queuedAnswer(error, provider);
-    if (error instanceof SourceUnavailableError) return refuse(error.reason);
+    if (error instanceof SourceUnavailableError) {
+      return refuse(error.reason);
+    }
     if (error instanceof ConnectionExpiredError) {
       return refuse("needs_connection");
     }

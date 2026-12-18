@@ -1,3 +1,4 @@
+import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { traktProvider } from "../../providers/trakt";
 import type {
@@ -5,11 +6,15 @@ import type {
   ResolverStrategy,
   SourceEntry,
 } from "../../providers/types";
-import { db, resetRpc } from "../../test/helpers/mock-supabase";
+import {
+  db,
+  postgrestRequests,
+  resetRpc,
+} from "../../test/helpers/mock-supabase";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { resolveEntries } from "../resolver";
 
-useMswServer();
+const server = useMswServer();
 
 const DAY = 24 * 60 * 60_000;
 
@@ -206,6 +211,135 @@ describe("resolveEntries", () => {
 
     expect(imdbIds(result)).toEqual(["tt0137523"]);
     expect(first.calls).toEqual([]);
+  });
+
+  it("reuses resolved IDs across lists, then reads corrected IDs after six hours", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      seedCache("1", { imdb_id: tt(1) });
+      const source = adapter([strategy("first", { 2: tt(2) })]);
+      await resolveEntries(source, [tmdb(1), tmdb(2)]);
+
+      postgrestRequests.length = 0;
+      const warm = await resolveEntries(source, [tmdb(2), tmdb(1), tmdb(2)]);
+      expect(imdbIds(warm)).toEqual([tt(2), tt(1), tt(2)]);
+      expect(postgrestRequests).toEqual([]);
+
+      Object.assign(cacheRow("1") ?? {}, { imdb_id: tt(3) });
+      vi.setSystemTime(Date.now() + 6 * 60 * 60_000);
+      expect(imdbIds(await resolveEntries(source, [tmdb(1)]))).toEqual([tt(3)]);
+      expect(postgrestRequests).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shares overlapping lookups without changing either list's order", async () => {
+    for (const id of [1, 2, 3]) seedCache(String(id), { imdb_id: tt(id) });
+    const source = adapter([]);
+    const [a, b] = await Promise.all([
+      resolveEntries(source, [tmdb(2), tmdb(1), tmdb(2)]),
+      resolveEntries(source, [tmdb(3), tmdb(2)]),
+    ]);
+    expect(imdbIds(a)).toEqual([tt(2), tt(1), tt(2)]);
+    expect(imdbIds(b)).toEqual([tt(3), tt(2)]);
+    expect(postgrestRequests).toHaveLength(1);
+    expect(
+      new URLSearchParams(postgrestRequests[0].query).get("external_id"),
+    ).toBe("in.(2,1,3)");
+  });
+
+  it("lets a short list resolve IDs still waiting behind a large lookup", async () => {
+    const ids = Array.from({ length: 405 }, (_, i) => i + 1);
+    for (const id of ids) seedCache(String(id), { imdb_id: tt(id) });
+    const source = adapter([]);
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    server.use(
+      http.get(
+        "*/rest/v1/title_id_map",
+        async () => {
+          started.resolve();
+          await release.promise;
+        },
+        { once: true },
+      ),
+    );
+
+    const large = resolveEntries(source, ids.map(tmdb));
+    await started.promise;
+    const small = resolveEntries(source, [tmdb(99), tmdb(1)]);
+    try {
+      expect(imdbIds(await small)).toEqual([tt(99), tt(1)]);
+    } finally {
+      release.resolve();
+      await Promise.all([large, small]);
+    }
+    expect(imdbIds(await large)).toEqual(ids.map(tt));
+  });
+
+  it("reads consecutive ranges but preserves the list order and duplicates", async () => {
+    const ids = Array.from({ length: 401 }, (_, i) => ((i * 37) % 401) + 1);
+    for (const id of ids) seedCache(String(id), { imdb_id: tt(id) });
+    const list = [401, ...ids, 1];
+    const result = await resolveEntries(adapter([]), list.map(tmdb));
+
+    expect(imdbIds(result)).toEqual(list.map(tt));
+    const ordered = ids.map(String).sort();
+    expect(
+      postgrestRequests.map(({ query }) =>
+        new URLSearchParams(query).get("external_id"),
+      ),
+    ).toEqual(
+      [0, 200, 400].map(
+        (start) => `in.(${ordered.slice(start, start + 200).join(",")})`,
+      ),
+    );
+  });
+
+  it("retries a rejected PostgREST URL in smaller batches without skipping IDs", async () => {
+    server.use(
+      http.get(
+        "*/rest/v1/title_id_map",
+        () => new HttpResponse(null, { status: 414 }),
+        { once: true },
+      ),
+    );
+    const ids = [5, 1, 4, 3, 2];
+    for (const id of ids) seedCache(String(id), { imdb_id: tt(id) });
+    const result = await resolveEntries(adapter([]), ids.map(tmdb));
+
+    expect(imdbIds(result)).toEqual(ids.map(tt));
+    expect(postgrestRequests).toHaveLength(3);
+  });
+
+  it("only requests missing IDs once and sees a negative row resolved by another worker", async () => {
+    seedCache("1", { imdb_id: tt(1) });
+    seedCache("2", {
+      imdb_id: null,
+      retry_after: new Date(Date.now() + DAY).toISOString(),
+    });
+    const source = adapter([]);
+    await resolveEntries(source, [tmdb(1), tmdb(2)]);
+    Object.assign(cacheRow("2") ?? {}, { imdb_id: tt(2), retry_after: null });
+    postgrestRequests.length = 0;
+
+    const result = await resolveEntries(source, [tmdb(2), tmdb(1), tmdb(2)]);
+    expect(imdbIds(result)).toEqual([tt(2), tt(1), tt(2)]);
+    expect(postgrestRequests).toHaveLength(1);
+    expect(
+      new URLSearchParams(postgrestRequests[0].query).get("external_id"),
+    ).toBe("in.(2)");
+  });
+
+  it("does not keep a local mapping when the database write fails", async () => {
+    db.unavailableTables.add("title_id_map");
+    const source = adapter([strategy("first", { 1: tt(1) })]);
+    expect(imdbIds(await resolveEntries(source, [tmdb(1)]))).toEqual([tt(1)]);
+
+    db.unavailableTables.clear();
+    seedCache("1", { imdb_id: tt(2) });
+    expect(imdbIds(await resolveEntries(source, [tmdb(1)]))).toEqual([tt(2)]);
   });
 
   it("runs strategies in order and gives each only what is still unresolved", async () => {
@@ -414,5 +548,26 @@ describe("resolveEntries", () => {
       "tt0000009",
       "tt0000001",
     ]);
+  });
+
+  it("streams resolved chunks via onResolved before all cache chunks finish while keeping final order", async () => {
+    const ids = Array.from({ length: 405 }, (_, i) => i + 1);
+    for (const id of ids) seedCache(String(id), { imdb_id: tt(id) });
+
+    const streamedChunks: string[][] = [];
+    const entries: SourceEntry[] = [{ imdbId: "tt9999999" }, ...ids.map(tmdb)];
+    const result = await resolveEntries(adapter([]), entries, {
+      budgetMs: 10_000,
+      onResolved: (batch) => {
+        streamedChunks.push(batch.map(({ imdbId }) => imdbId));
+      },
+    });
+
+    expect(streamedChunks.length).toBeGreaterThanOrEqual(4);
+    expect(streamedChunks[0]).toEqual(["tt9999999"]);
+    expect(streamedChunks.flat().sort()).toEqual(
+      ["tt9999999", ...ids.map(tt)].sort(),
+    );
+    expect(imdbIds(result)).toEqual(["tt9999999", ...ids.map(tt)]);
   });
 });

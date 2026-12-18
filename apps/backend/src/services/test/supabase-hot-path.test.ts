@@ -52,7 +52,7 @@ import { rpcError } from "../../test/helpers/supabase/rpc.js";
 import { FakeTrakt, useTraktApp } from "../../test/helpers/trakt.test-utils.js";
 
 const server = useMswServer();
-useBackgroundTasks();
+const background = useBackgroundTasks();
 const imdb = new FakeImdb();
 const trakt = new FakeTrakt();
 
@@ -636,29 +636,41 @@ describe("PATCH accounts diet", () => {
     await app.request(
       `/${account.id}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,
     );
+    await background.settle();
     expect(
       postgrestRequests.filter(
         (r) => r.method === "PATCH" && r.table === "accounts",
       ),
+    ).toHaveLength(0);
+    expect(
+      postgrestRequests.filter((r) => r.rpc === "record_catalog_refresh"),
     ).toHaveLength(1);
+    expect(db.getTable("accounts")[0].last_fetched_at).toBe(
+      new Date(start).toISOString(),
+    );
 
     vi.setSystemTime(start + 20_000);
     clearLog();
     await app.request(
       `/${account.id}/catalog/movie/wl-${LIST_IDS[1]}-movie.json`,
     );
+    await background.settle();
     expect(
       postgrestRequests.filter(
         (r) => r.method === "PATCH" && r.table === "accounts",
       ),
     ).toHaveLength(0);
 
+    expect(db.getTable("accounts")[0].last_fetched_at).toBe(
+      new Date(start).toISOString(),
+    );
     vi.setSystemTime(start + 90_000);
     clearLog();
     const manualRes = await app.request(`/${account.id}/refresh`, {
       method: "POST",
     });
     expect(manualRes.status).toBe(200);
+    await background.settle();
     expect(
       postgrestRequests.filter(
         (r) => r.method === "PATCH" && r.table === "accounts",
@@ -674,10 +686,14 @@ describe("PATCH accounts diet", () => {
     await app.request(
       `/${account.id}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,
     );
+    await background.settle();
     expect(
       postgrestRequests.filter(
         (r) => r.method === "PATCH" && r.table === "accounts",
       ),
-    ).toHaveLength(1);
+    ).toHaveLength(0);
+    expect(db.getTable("accounts")[0].last_fetched_at).toBe(
+      new Date(start + 121_000).toISOString(),
+    );
   });
 });

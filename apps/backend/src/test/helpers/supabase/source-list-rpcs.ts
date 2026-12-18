@@ -42,4 +42,27 @@ function recordListRefresh(args: RpcArgs) {
 
 export const sourceListRpcs = {
   record_list_refresh: recordListRefresh,
+  record_catalog_refresh(args) {
+    const list = db.getTable("lists").find((row) => row.id === args.p_list_id);
+    const account = db
+      .getTable("accounts")
+      .find((row) => row.id === args.p_account_id);
+    if (
+      !account ||
+      !list ||
+      list.account_id !== account.id ||
+      list.provider !== args.p_provider ||
+      list.source_ref !== args.p_source_ref
+    )
+      return { data: false, error: null };
+    const elapsed =
+      Date.parse(String(args.p_fetched_at)) -
+      Date.parse(String(account.last_fetched_at));
+    if (
+      elapsed > 0 &&
+      (account.last_fetched_at === account.created_at || elapsed >= 30_000)
+    )
+      account.last_fetched_at = args.p_fetched_at;
+    return recordListRefresh(args);
+  },
 } satisfies Record<string, RpcHandler>;

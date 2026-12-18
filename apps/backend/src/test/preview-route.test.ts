@@ -8,6 +8,8 @@ import {
   vi,
 } from "vite-plus/test";
 import { z } from "zod";
+import { resetTranslationMemory } from "../titles/title-translations";
+import { resetPosterMemory } from "../titles/title-posters";
 import app from "../index.js";
 import {
   movie,
@@ -17,6 +19,7 @@ import {
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
 import { cinemetaWithoutTitles, FakeImdb } from "./helpers/imdb.test-utils.js";
+import { postJson } from "./helpers/config-api.js";
 import { readJson } from "./helpers/json.js";
 import { cache } from "./helpers/list-cache.test-utils.js";
 import { db, resetRpc, rpcCallsOf } from "./helpers/mock-supabase.js";
@@ -25,7 +28,7 @@ import { resetR2 } from "./helpers/r2.test-utils.js";
 import { FakeTrakt, useTraktApp } from "./helpers/trakt.test-utils.js";
 
 const server = useMswServer();
-useBackgroundTasks();
+const background = useBackgroundTasks();
 const imdb = new FakeImdb();
 const trakt = new FakeTrakt();
 
@@ -77,6 +80,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetTranslationMemory();
+  resetPosterMemory();
   vi.unstubAllEnvs();
 });
 
@@ -104,6 +109,186 @@ describe("POST /lists/preview", () => {
         },
       ],
     });
+  });
+
+  it("warms the chosen locale after preview without blocking it, changing preview text or writing a List", async () => {
+    vi.stubEnv("TMDB_API_KEY", "test");
+    const ref = "ls1234567";
+    imdb.lists.set(ref, [TITLE, GODFATHER]);
+    const hold = Promise.withResolvers<void>();
+    const calls: string[] = [];
+    server.use(
+      http.get("https://api.themoviedb.org/3/find/:id", async ({ request }) => {
+        const language = new URL(request.url).searchParams.get("language");
+        if (language) {
+          calls.push(language);
+          await hold.promise;
+        }
+        return HttpResponse.json({
+          movie_results: [{ title: "Traduit", poster_path: "/film.jpg" }],
+        });
+      }),
+    );
+    const body = {
+      provider: "imdb",
+      sourceRef: ref,
+      metadataLanguage: "fr-FR",
+    };
+    try {
+      expect(await (await preview(body)).json()).toMatchObject({
+        ok: true,
+        catalogs: [
+          { titles: [{ name: TITLE.name }, { name: GODFATHER.name }] },
+          { titles: [] },
+        ],
+      });
+    } finally {
+      hold.resolve();
+    }
+    await background.settle();
+    expect(calls).toEqual(["fr-FR", "fr-FR"]);
+    expect(db.getTable("title_translations")).toHaveLength(2);
+    expect(db.getTable("list_sync_status")).toHaveLength(0);
+    expect(db.getTable("lists")).toHaveLength(0);
+    await preview(body);
+    await preview({ ...body, metadataLanguage: "en-US" });
+    await preview({ ...body, metadataLanguage: "stremio" });
+    await preview({
+      ...body,
+      displayMode: "series",
+      metadataLanguage: "it-IT",
+    });
+    await background.settle();
+    expect(calls).toHaveLength(2);
+    expect(
+      (await preview({ ...body, metadataLanguage: "unsupported" })).status,
+    ).toBe(400);
+  });
+
+  it("prepares only the first matching page per type, in the chosen order and language", async () => {
+    vi.stubEnv("TMDB_API_KEY", "test");
+    const ref = "ls8300101";
+    const films = Array.from({ length: 101 }, (_, i) =>
+      movie("tt" + String(8300100 + i), { genres: ["Drama"] }),
+    );
+    const series = movie("tt8900000", { type: "series", genres: ["Drama"] });
+    imdb.lists.set(ref, [
+      ...films,
+      series,
+      movie("tt8900001", { genres: ["Comedy"] }),
+    ]);
+    for (const entry of films.slice(1, 100)) {
+      db.insert("title_translations", {
+        imdb_id: entry.id,
+        language: "fr-FR",
+        title: "Traduit",
+        description: null,
+        poster_path: null,
+        checked_at: new Date().toISOString(),
+      });
+    }
+    const calls: string[] = [];
+    server.use(
+      http.get(
+        "https://api.themoviedb.org/3/find/:id",
+        ({ request, params }) => {
+          if (new URL(request.url).searchParams.get("language") === "fr-FR")
+            calls.push(String(params.id));
+          return HttpResponse.json({
+            movie_results: [{ title: "Traduit", poster_path: "/local.jpg" }],
+          });
+        },
+      ),
+    );
+    const response = await preview({
+      provider: "imdb",
+      sourceRef: ref,
+      sortOption: "added_at-desc",
+      metadataLanguage: "fr-FR",
+      catalogSettings: { genres: ["Drama"] },
+    });
+    expect(response.status).toBe(200);
+    await background.settle();
+    expect(calls.sort()).toEqual([films[100].id, series.id].sort());
+  });
+
+  it("caps speculative translation lookups after a cold preview, even if it is opened twice", async () => {
+    vi.stubEnv("TMDB_API_KEY", "test");
+    const ref = "ls8300102";
+    const films = Array.from({ length: 100 }, (_, i) =>
+      movie("tt" + String(8200100 + i)),
+    );
+    imdb.lists.set(ref, films);
+    for (const entry of films.slice(0, 12)) {
+      db.insert("title_posters", {
+        imdb_id: entry.id,
+        source: "tmdb",
+        poster: "/default.jpg",
+        checked_at: new Date().toISOString(),
+      });
+    }
+    const calls: string[] = [];
+    const hold = Promise.withResolvers<void>();
+    server.use(
+      http.get(
+        "https://api.themoviedb.org/3/find/:id",
+        async ({ request, params }) => {
+          if (new URL(request.url).searchParams.get("language") === "fr-FR") {
+            calls.push(String(params.id));
+            await hold.promise;
+          }
+          return HttpResponse.json({
+            movie_results: [{ title: "Traduit", poster_path: "/local.jpg" }],
+          });
+        },
+      ),
+    );
+    const body = {
+      provider: "imdb",
+      sourceRef: ref,
+      metadataLanguage: "fr-FR",
+    };
+    try {
+      const both = await Promise.all([preview(body), preview(body)]);
+      expect(both.map((r) => r.status)).toEqual([200, 200]);
+    } finally {
+      hold.resolve();
+    }
+    await background.settle();
+    expect(calls.sort()).toEqual(
+      films
+        .slice(0, 12)
+        .map((m) => m.id)
+        .sort(),
+    );
+  });
+
+  it("shares the validated IMDb read with the preview and save", async () => {
+    const list = {
+      provider: "imdb",
+      sourceRef: "ls1000001",
+      catalogTitle: "Movies",
+      sortOption: "title-asc",
+    };
+    imdb.lists.set(list.sourceRef, [TITLE, GODFATHER]);
+    const link = { input: "https://www.imdb.com/list/ls1000001/" };
+    expect(await (await postJson("/links/resolve", link)).json()).toMatchObject(
+      { ok: true },
+    );
+    expect(await (await preview(list)).json()).toMatchObject({
+      ok: true,
+      titleCount: 2,
+    });
+    expect(
+      await (await postJson("/accounts", { lists: [list] })).json(),
+    ).toMatchObject({ ok: true });
+    await background.settle();
+    expect(imdb.requestsOf("ListPage")).toHaveLength(1);
+    imdb.lists.set(list.sourceRef, "private");
+    expect(await (await postJson("/links/resolve", link)).json()).toMatchObject(
+      { ok: false, reason: "private" },
+    );
+    expect(await (await preview(list)).json()).toMatchObject({ ok: false });
   });
 
   it("previews every Source list of a merged List, through the Account's Connection", async () => {

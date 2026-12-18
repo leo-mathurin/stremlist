@@ -75,7 +75,9 @@ export function noteExcerpt(
   details: LetterboxdRequestDetails,
   response: Response,
 ) {
-  details.pendingExcerpt = readExcerpt(details, response);
+  details.pendingExcerpt = readExcerpt(details, response).finally(() => {
+    details.pendingExcerpt = undefined;
+  });
 }
 
 async function readExcerpt(
@@ -126,26 +128,21 @@ function redact(text: string | null, secrets: string[]) {
   if (text === null) return null;
   return secrets.reduce(
     (result, secret) => result.split(secret).join(REDACTED),
-    text,
+    text.replaceAll("\0", "�"),
   );
 }
 
-/** Log one request. Best effort: a failed write never affects a read. */
-export async function recordLetterboxdRequest(
+/** Both the combined RPC and the deferred log use the same redaction and sample. */
+export function letterboxdRecordArgs(
   details: LetterboxdRequestDetails,
   outcome: LetterboxdRequestOutcome,
   random: () => number = Math.random,
 ) {
-  if (details.pendingExcerpt)
-    await Promise.race([
-      details.pendingExcerpt,
-      new Promise<void>((resolve) => setTimeout(resolve, EXCERPT_WAIT_MS)),
-    ]);
   const entry = { ...details, ...outcome };
   const secrets = secretsOf(entry.url);
   const forbidden = entry.status === 403;
   const keep = entry.outcome !== "ok" || forbidden || random() < SUCCESS_SAMPLE;
-  const { error } = await supabase.rpc("letterboxd_record", {
+  return {
     p_request: {
       outcome: entry.outcome,
       page_kind: entry.kind,
@@ -167,7 +164,24 @@ export async function recordLetterboxdRequest(
         entry.outcome === "ok" ? null : redact(entry.bodyExcerpt, secrets),
     },
     p_keep: keep,
-  });
+  };
+}
+
+/** A slow excerpt can delay logging, but must never delay the gate report. */
+export async function recordLetterboxdRequest(
+  details: LetterboxdRequestDetails,
+  outcome: LetterboxdRequestOutcome,
+  random: () => number = Math.random,
+) {
+  if (details.pendingExcerpt)
+    await Promise.race([
+      details.pendingExcerpt,
+      new Promise<void>((resolve) => setTimeout(resolve, EXCERPT_WAIT_MS)),
+    ]);
+  const { error } = await supabase.rpc(
+    "letterboxd_record",
+    letterboxdRecordArgs(details, outcome, random),
+  );
   if (error)
     console.error("Logging a Letterboxd request failed:", error.message);
 }

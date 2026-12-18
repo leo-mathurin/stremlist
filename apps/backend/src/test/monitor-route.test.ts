@@ -22,7 +22,7 @@ import {
 } from "./helpers/imdb.test-utils.js";
 import { readJson } from "./helpers/json.js";
 import { letterboxdPage } from "./helpers/letterboxd.test-utils.js";
-import { callRpc, db } from "./helpers/mock-supabase.js";
+import { callRpc, db, rpcCallsOf } from "./helpers/mock-supabase.js";
 import { unexpectedRequest, useMswServer } from "./helpers/msw.test-utils.js";
 import {
   haltLetterboxdGate,
@@ -394,6 +394,7 @@ describe("GET /monitor", () => {
       OFFICIAL_LIST,
       OFFICIAL_LIST,
     ]);
+    expect(rpcCallsOf("letterboxd_gate_status")).toHaveLength(2);
     expect(beats).toEqual([]);
   });
 

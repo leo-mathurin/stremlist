@@ -1,9 +1,12 @@
 import { z } from "zod";
 import { scheduleBackgroundTask } from "../lib/background";
 import { sendHeartbeat } from "../lib/heartbeat";
-import { supabase } from "../lib/supabase";
+import { gateStatus, reportOutcome, takeTurn } from "./letterboxd-rpcs";
 import type { LetterboxdRequestDetails } from "./letterboxd-request-log";
-import { recordLetterboxdRequest } from "./letterboxd-request-log";
+import {
+  letterboxdRecordArgs,
+  recordLetterboxdRequest,
+} from "./letterboxd-request-log";
 import { currentReadPriority, currentReadQueue } from "./read-priority";
 import { SourceBusyError, SourceUnavailableError } from "./types";
 
@@ -87,46 +90,24 @@ async function heartbeat(failure: string | null) {
   await sendHeartbeat(url, failure ? [failure] : [], "Letterboxd gate");
 }
 
-export async function letterboxdGateStatus() {
-  const { data, error } = await supabase.rpc("letterboxd_gate_status", {
-    p_target: letterboxdTargetRate(),
-    p_gate: GATE,
-  });
+async function letterboxdGateStatus() {
+  const { data, error } = await gateStatus(letterboxdTargetRate(), GATE);
   if (error) throw unreadable();
   return statusSchema.parse(data);
 }
 
-/** Whether Letterboxd reads are halted. An unreadable gate counts as not halted. */
-export async function isLetterboxdHalted() {
-  try {
-    return (await letterboxdGateStatus()).halted;
-  } catch {
-    return false;
-  }
+/**
+ * A halted gate permits one recovery probe when due. An unavailable status
+ * does not hide cached pages. A live read still needs a grant from Postgres.
+ */
+export async function letterboxdReadStatus() {
+  const status = await letterboxdGateStatus().catch(() => null);
+  if (!status) return null;
+  return { ...status, refusesReads: status.halted && !status.probe_due };
 }
 
-/**
- * Refuse a read while Letterboxd is halted, even when its pages are cached, so
- * a Refresh reports the Provider as unavailable instead of a fresh sync. When
- * the gate's next probe is due, the read goes on: its first request is the
- * probe that tells whether Letterboxd accepts Stremlist again.
- */
 export async function assertLetterboxdNotHalted() {
-  if (await letterboxdRefusesReads()) throw halted();
-}
-
-/**
- * Whether the halt refuses a read now: halted, and the next probe is not due
- * yet. An unreadable gate refuses nothing here; the request itself fails
- * closed at the gate.
- */
-export async function letterboxdRefusesReads() {
-  try {
-    const status = await letterboxdGateStatus();
-    return status.halted && !status.probe_due;
-  } catch {
-    return false;
-  }
+  if ((await letterboxdReadStatus())?.refusesReads) throw halted();
 }
 
 async function report(
@@ -134,14 +115,16 @@ async function report(
   outcome: LetterboxdOutcome,
   retryAfterMs: number,
   probe: boolean,
+  record?: ReturnType<typeof letterboxdRecordArgs>,
 ) {
-  const { data, error } = await supabase.rpc("letterboxd_report", {
+  const args = {
     p_target: target,
     p_outcome: outcome,
     p_retry_after_ms: Math.min(Math.round(retryAfterMs), 2_147_483_647),
     p_probe: probe,
     p_gate: GATE,
-  });
+  };
+  const { data, error } = await reportOutcome(args, record);
   if (error) {
     console.error("Recording a Letterboxd request failed:", error.message);
     return;
@@ -171,6 +154,81 @@ export interface PermitOptions {
   restMs?: number;
 }
 
+const firstPages = new Set<() => void>();
+const laterPages = new Set<() => void>();
+let nextSlot = 0;
+let timer: ReturnType<typeof setTimeout> | undefined;
+
+function releaseSlot() {
+  timer = undefined;
+  const resume =
+    firstPages.values().next().value ?? laterPages.values().next().value;
+  if (!resume) return;
+  const interval = Math.ceil(1000 / letterboxdTargetRate());
+  nextSlot = Date.now() + interval;
+  resume();
+  if (firstPages.size || laterPages.size)
+    timer = setTimeout(releaseSlot, interval);
+}
+
+function paceRefresh(
+  lane: "first" | "later" | "background",
+  queue: ReturnType<typeof currentReadQueue>,
+  restMs: number,
+  target: number,
+) {
+  const signal = queue.refreshSignal;
+  if (!signal) return;
+  signal.throwIfAborted();
+  if (queue.ticket) return;
+  const now = Date.now();
+  const interval = Math.ceil(1000 / target);
+  if (!timer && now >= nextSlot) {
+    nextSlot = now + interval;
+    return;
+  }
+  const waiting = lane === "first" ? firstPages : laterPages;
+  const ahead = firstPages.size + (lane === "first" ? 0 : laterPages.size);
+  const wait = Math.max(0, nextSlot - now) + ahead * interval;
+  const left = queue.deadline - now;
+  const busy = () => new LetterboxdBusyError(wait + restMs);
+  if (lane === "background" || wait > left) throw busy();
+  const notify = queue.onQueued;
+  if (wait >= RECHECK_AFTER_MS) notify?.(wait + restMs);
+  return new Promise<void>((resolve, reject) => {
+    const progress =
+      notify && wait > REPORT_EVERY_MS
+        ? setInterval(
+            () => notify(Math.max(0, now + wait - Date.now()) + restMs),
+            REPORT_EVERY_MS,
+          )
+        : undefined;
+    const leave = () => {
+      clearInterval(progress);
+      clearTimeout(expire);
+      signal.removeEventListener("abort", cancel);
+      waiting.delete(resume);
+      if (!firstPages.size && !laterPages.size) {
+        clearTimeout(timer);
+        timer = undefined;
+      }
+    };
+    const cancel = () => {
+      leave();
+      reject(signal.reason ?? busy());
+    };
+    const resume = () => {
+      leave();
+      if (Date.now() > queue.deadline) reject(busy());
+      else resolve();
+    };
+    const expire = setTimeout(cancel, left + 1);
+    signal.addEventListener("abort", cancel, { once: true });
+    waiting.add(resume);
+    timer ??= setTimeout(releaseSlot, Math.max(0, nextSlot - now));
+  });
+}
+
 /**
  * Send one Letterboxd request through the shared gate. An interactive read
  * waits its turn in the queue, within the deadline of its read (10 s for a
@@ -194,14 +252,12 @@ export async function withLetterboxdPermit<T>(
   const lane =
     priority === "background" ? "background" : first ? "first" : "later";
   const askedAt = Date.now();
+  const waiting = paceRefresh(lane, queue, restMs, target);
+  if (waiting) await waiting;
   let slot: z.infer<typeof takeSchema>;
   for (;;) {
-    const { data, error } = await supabase.rpc("letterboxd_take_turn", {
-      p_target: target,
-      p_priority: lane,
-      p_ticket: queue.ticket,
-      p_gate: GATE,
-    });
+    queue.refreshSignal?.throwIfAborted();
+    const { data, error } = await takeTurn(target, lane, queue.ticket, GATE);
     if (error) throw unreadable();
     slot = takeSchema.parse(data);
     if (lane !== "background") queue.ticket = slot.ticket;
@@ -232,6 +288,7 @@ export async function withLetterboxdPermit<T>(
     }
   }
   const waitMs = Date.now() - askedAt;
+  queue.refreshSignal?.throwIfAborted();
   let result: LetterboxdOutcome = "failed";
   let retryAfterMs = 0;
   let details: LetterboxdRequestDetails | undefined;
@@ -245,15 +302,14 @@ export async function withLetterboxdPermit<T>(
   } finally {
     const durationMs = performance.now() - sentAt;
     scheduleBackgroundTask(async () => {
-      await report(target, result, retryAfterMs, slot.probe);
-      if (details)
-        await recordLetterboxdRequest(details, {
-          outcome: result,
-          durationMs,
-          waitMs,
-          priority,
-          probe: slot.probe,
-        });
+      const { probe } = slot;
+      const outcome = { outcome: result, durationMs, waitMs, priority, probe };
+      const record =
+        result === "ok" && !probe && details && !details.pendingExcerpt
+          ? letterboxdRecordArgs(details, outcome)
+          : undefined;
+      await report(target, result, retryAfterMs, probe, record);
+      if (details && !record) await recordLetterboxdRequest(details, outcome);
     });
   }
 }

@@ -43,6 +43,7 @@ export default defineConfig({
        * are reserved test names that MSW answers from in-memory stores.
        */
       SUPABASE_URL: "http://supabase.test",
+      SUPABASE_SQL_URL: "",
       SUPABASE_SERVICE_ROLE_KEY: "test-service-role-key",
       R2_ENDPOINT: "http://r2.test",
       R2_ACCESS_KEY_ID: "test-access-key",

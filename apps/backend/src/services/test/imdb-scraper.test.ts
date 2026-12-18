@@ -8,13 +8,22 @@ import {
   afterEach,
 } from "vite-plus/test";
 import {
+  classifyImdbError,
+  fetchImdbListSortIndex,
+  fetchTitleBatch,
   getImdbList,
   getImdbRatings,
   getImdbWatchlist,
   fetchWatchlist,
   normalizeImdbUserId,
+  validateImdbList,
   validateImdbWatchlist,
 } from "../imdb-scraper.js";
+import { HttpError } from "../../providers/http";
+import {
+  ReversePageUnsupportedError,
+  SourceUnavailableError,
+} from "../../providers/types";
 import { z } from "zod";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 
@@ -204,22 +213,105 @@ describe("getImdbWatchlist (unit)", () => {
       NOT_FOUND_ERROR,
     ],
     ["a private watchlist", PRIVATE_WATCHLIST, /private/i],
-    [
-      "GraphQL errors",
-      () => jsonResponse({ errors: [{ message: "Some GraphQL error" }] }),
-      NOT_FOUND_ERROR,
-    ],
     ["a FORBIDDEN GraphQL error", FORBIDDEN, /private/i],
-    [
-      "a non-ok HTTP response",
-      () => new Response("Forbidden", { status: 403 }),
-      NOT_FOUND_ERROR,
-    ],
   ])("throws for %s", async (_case, response, error) => {
     respond(response());
 
     await expect(getImdbWatchlist("ur198342247")).rejects.toThrow(error);
   });
+
+  it.each([
+    [
+      "HTTP 429 rate limit",
+      () => new Response("Too Many Requests", { status: 429 }),
+    ],
+    ["HTTP 403 WAF block", () => new Response("Forbidden", { status: 403 })],
+    [
+      "HTTP 503 outage",
+      () => new Response("Service Unavailable", { status: 503 }),
+    ],
+    [
+      "a generic GraphQL error",
+      () => jsonResponse({ errors: [{ message: "Some GraphQL error" }] }),
+    ],
+    [
+      "a transient GraphQL error with null predefinedList",
+      () =>
+        jsonResponse({
+          data: { predefinedList: null },
+          errors: [
+            {
+              message: "transient",
+              extensions: { code: "INTERNAL_SERVER_ERROR" },
+            },
+          ],
+        }),
+    ],
+    ["an empty GraphQL payload", () => jsonResponse({})],
+    [
+      "a GraphQL payload missing predefinedList",
+      () => jsonResponse({ data: {} }),
+    ],
+    [
+      "an ambiguous visibility status",
+      () =>
+        watchlistResponse({
+          id: "ls123",
+          visibility: { id: "UNLISTED" },
+          titleListItemSearch: { total: 0, edges: [] },
+        }),
+    ],
+    [
+      "missing visibility metadata",
+      () =>
+        watchlistResponse({
+          id: "ls123",
+          titleListItemSearch: { total: 0, edges: [] },
+        }),
+    ],
+    [
+      "a public watchlist missing titleListItemSearch",
+      () =>
+        watchlistResponse({
+          id: "ls123",
+          visibility: { id: "PUBLIC" },
+          titleListItemSearch: null,
+        }),
+    ],
+    [
+      "a public watchlist missing edges",
+      () =>
+        watchlistResponse({
+          id: "ls123",
+          visibility: { id: "PUBLIC" },
+          titleListItemSearch: { total: 5 },
+        }),
+    ],
+    [
+      "hasNextPage without an endCursor",
+      () =>
+        watchlistResponse({
+          id: "ls123",
+          visibility: { id: "PUBLIC" },
+          titleListItemSearch: {
+            total: 10,
+            pageInfo: { hasNextPage: true, endCursor: null },
+            edges: [makeEdge()],
+          },
+        }),
+    ],
+  ])(
+    "throws an unclassified technical error for %s",
+    async (_case, response) => {
+      respond(response());
+
+      const caught = await getImdbWatchlist("ur198342247").catch(
+        (error: unknown) => error,
+      );
+      expect(caught).toBeInstanceOf(Error);
+      expect(classifyImdbError(caught)).toBeNull();
+    },
+  );
 
   it("returns an empty array when the watchlist has no edges", async () => {
     respond(publicWatchlist());
@@ -305,6 +397,293 @@ describe("getImdbList (unit)", () => {
       1,
     ]);
   });
+
+  it("distinguishes reverse-sort incompatibility from transient GraphQL errors and FORBIDDEN refusals", async () => {
+    const reversePage = { index: 0, offset: 0, after: null, reverse: true };
+
+    respond(
+      jsonResponse({
+        data: { list: null },
+        errors: [
+          {
+            message: "Unsupported sort",
+            extensions: { code: "BAD_USER_INPUT" },
+          },
+        ],
+      }),
+    );
+    await expect(
+      getImdbList("ls123456789", reversePage),
+    ).rejects.toBeInstanceOf(ReversePageUnsupportedError);
+
+    respond(
+      jsonResponse({
+        data: { list: null },
+        errors: [
+          {
+            message: "transient",
+            extensions: { code: "INTERNAL_SERVER_ERROR" },
+          },
+        ],
+      }),
+    );
+    const transient = await getImdbList("ls123456789", reversePage).catch(
+      (error: unknown) => error,
+    );
+    expect(transient).toBeInstanceOf(Error);
+    expect(transient).not.toBeInstanceOf(ReversePageUnsupportedError);
+    expect(classifyImdbError(transient)).toBeNull();
+
+    respond(
+      jsonResponse({
+        data: { list: null },
+        errors: [{ message: "Forbidden", extensions: { code: "FORBIDDEN" } }],
+      }),
+    );
+    await expect(getImdbList("ls123456789", reversePage)).rejects.toThrow(
+      /private/i,
+    );
+  });
+});
+
+describe("validateImdbList (unit)", () => {
+  it("distinguishes public, private, FORBIDDEN, confirmed deletion, and technical failures", async () => {
+    respond(
+      jsonResponse({
+        data: { list: { id: "ls123", visibility: { id: "PUBLIC" } } },
+      }),
+    );
+    await expect(validateImdbList("ls123")).resolves.toEqual({ valid: true });
+
+    respond(
+      jsonResponse({
+        data: { list: { id: "ls123", visibility: { id: "PRIVATE" } } },
+      }),
+    );
+    await expect(validateImdbList("ls123")).resolves.toEqual({
+      valid: false,
+      reason: "private",
+    });
+
+    respond(
+      jsonResponse({
+        data: { list: null },
+        errors: [{ message: "Forbidden", extensions: { code: "FORBIDDEN" } }],
+      }),
+    );
+    await expect(validateImdbList("ls123")).resolves.toEqual({
+      valid: false,
+      reason: "private",
+    });
+
+    respond(jsonResponse({ data: { list: null } }));
+    await expect(validateImdbList("ls123")).resolves.toEqual({
+      valid: false,
+      reason: "not_found",
+    });
+
+    for (const makeResponse of [
+      () => new Response("Too Many Requests", { status: 429 }),
+      () => new Response("Unavailable", { status: 503 }),
+      () => HttpResponse.error(),
+      () =>
+        jsonResponse({
+          data: { list: null },
+          errors: [
+            {
+              message: "transient",
+              extensions: { code: "INTERNAL_SERVER_ERROR" },
+            },
+          ],
+        }),
+      () => jsonResponse({ data: {} }),
+      () =>
+        jsonResponse({
+          data: { list: { id: "ls123", visibility: { id: "UNLISTED" } } },
+        }),
+    ]) {
+      respond(makeResponse());
+      const caught = await validateImdbList("ls123").catch(
+        (error: unknown) => error,
+      );
+      expect(caught).toBeInstanceOf(Error);
+      expect(classifyImdbError(caught)).toBeNull();
+    }
+  });
+});
+
+describe("fetchImdbListSortIndex error classification (unit)", () => {
+  it("throws SourceUnavailableError only for confirmed private/FORBIDDEN/not_found and returns null otherwise", async () => {
+    respond(
+      jsonResponse({
+        data: { list: null },
+        errors: [{ message: "Forbidden", extensions: { code: "FORBIDDEN" } }],
+      }),
+    );
+    await expect(
+      fetchImdbListSortIndex("ls12345", undefined, []),
+    ).rejects.toMatchObject({
+      reason: "private",
+    });
+
+    respond(jsonResponse({ data: { list: null } }));
+    await expect(
+      fetchImdbListSortIndex("ls12345", undefined, []),
+    ).rejects.toMatchObject({
+      reason: "not_found",
+    });
+
+    for (const makeResponse of [
+      () => new Response("Rate Limited", { status: 429 }),
+      () => new Response("Unavailable", { status: 503 }),
+      () => HttpResponse.error(),
+      () =>
+        jsonResponse({
+          data: { list: null },
+          errors: [
+            {
+              message: "transient",
+              extensions: { code: "INTERNAL_SERVER_ERROR" },
+            },
+          ],
+        }),
+      () => jsonResponse({ data: {} }),
+      () =>
+        jsonResponse({
+          data: { list: { id: "ls12345", visibility: { id: "UNLISTED" } } },
+        }),
+    ]) {
+      respond(makeResponse());
+      await expect(fetchImdbListSortIndex("ls12345")).resolves.toBeNull();
+    }
+    expect(new SourceUnavailableError("private", "msg")).toBeInstanceOf(
+      SourceUnavailableError,
+    );
+  });
+
+  it("projects only requested fields, handles absent fields, and rejects malformed edge values", async () => {
+    const sentQueries: string[] = [];
+    server.use(
+      http.post(GRAPHQL_ENDPOINT, async ({ request }) => {
+        const body = z
+          .object({ query: z.string() })
+          .parse(await request.json());
+        sentQueries.push(body.query);
+        return jsonResponse({
+          data: {
+            list: {
+              id: "ls12345",
+              visibility: { id: "PUBLIC" },
+              titleListItemSearch: {
+                total: 2,
+                pageInfo: { hasNextPage: false },
+                edges: [
+                  {
+                    listItem: {
+                      id: "tt0068646",
+                      titleType: { text: "Movie" },
+                      ratingsSummary: { aggregateRating: 9.2 },
+                    },
+                  },
+                  {
+                    listItem: {
+                      id: "tt0000002",
+                      titleType: { text: "TV Episode" },
+                      ratingsSummary: { aggregateRating: 8.1 },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        });
+      }),
+    );
+
+    const ratingOnly = await fetchImdbListSortIndex("ls12345", undefined, [
+      "rating",
+    ]);
+    expect(ratingOnly).toHaveLength(1);
+    expect(ratingOnly?.[0]).toMatchObject({
+      id: "tt0068646",
+      type: "movie",
+      name: "",
+      imdbRating: "9.2",
+    });
+    expect(ratingOnly?.[0].releaseInfo).toBeUndefined();
+    expect(ratingOnly?.[0].released).toBeUndefined();
+    expect(ratingOnly?.[0].runtime).toBeUndefined();
+    expect(sentQueries[0]).toContain("ratingsSummary");
+    expect(sentQueries[0]).not.toContain("titleText");
+    expect(sentQueries[0]).not.toContain("releaseYear");
+    expect(sentQueries[0]).not.toContain("releaseDate");
+    expect(sentQueries[0]).not.toContain("runtime");
+
+    const baseOnly = await fetchImdbListSortIndex("ls12345", undefined, []);
+    expect(baseOnly).toHaveLength(1);
+    expect(baseOnly?.[0].imdbRating).toBeUndefined();
+    expect(sentQueries[1]).not.toContain("ratingsSummary");
+
+    for (const malformedEdge of [
+      null,
+      { listItem: null },
+      { listItem: { id: 123, titleType: { text: "Movie" } } },
+      { listItem: { id: "tt1", titleType: "Movie" } },
+      { listItem: { id: "tt1", titleType: { text: 42 } } },
+      {
+        listItem: {
+          id: "tt1",
+          titleType: { text: "Movie" },
+          ratingsSummary: { aggregateRating: "bad" },
+        },
+      },
+      {
+        listItem: {
+          id: "tt1",
+          titleType: { text: "Movie" },
+          releaseYear: { year: "2020" },
+        },
+      },
+      {
+        listItem: {
+          id: "tt1",
+          titleType: { text: "Movie" },
+          releaseDate: { year: "2020", month: 1, day: 1 },
+        },
+      },
+      {
+        listItem: {
+          id: "tt1",
+          titleType: { text: "Movie" },
+          runtime: { seconds: "90" },
+        },
+      },
+      {
+        listItem: {
+          id: "tt1",
+          titleType: { text: "Movie" },
+          titleText: { text: 99 },
+        },
+      },
+    ]) {
+      respond(
+        jsonResponse({
+          data: {
+            list: {
+              id: "ls12345",
+              visibility: { id: "PUBLIC" },
+              titleListItemSearch: {
+                total: 1,
+                pageInfo: { hasNextPage: false },
+                edges: [malformedEdge],
+              },
+            },
+          },
+        }),
+      );
+      await expect(fetchImdbListSortIndex("ls12345")).resolves.toBeNull();
+    }
+  });
 });
 
 describe("getImdbRatings (unit)", () => {
@@ -365,15 +744,47 @@ describe("validateImdbWatchlist (unit)", () => {
     });
   });
 
-  it("returns not_found when fetch throws", async () => {
-    server.use(
-      http.post(GRAPHQL_ENDPOINT, () => HttpResponse.error(), { once: true }),
-    );
+  it("throws technical errors instead of returning not_found on transport, HTTP, GraphQL, or incomplete payload failures", async () => {
+    const cases: Array<() => Response> = [
+      () => HttpResponse.error(),
+      () => new Response("Rate Limited", { status: 429 }),
+      () => new Response("Forbidden", { status: 403 }),
+      () => new Response("Unavailable", { status: 503 }),
+      () =>
+        jsonResponse({
+          data: { predefinedList: null },
+          errors: [
+            {
+              message: "transient",
+              extensions: { code: "INTERNAL_SERVER_ERROR" },
+            },
+          ],
+        }),
+      () => jsonResponse({ data: {} }),
+      () =>
+        watchlistResponse({
+          id: "ls123",
+          visibility: { id: "UNLISTED" },
+        }),
+      () => watchlistResponse({ id: "ls123" }),
+    ];
 
-    await expect(validateImdbWatchlist("ur999999999")).resolves.toEqual({
-      valid: false,
-      reason: "not_found",
-    });
+    for (const makeResponse of cases) {
+      respond(makeResponse());
+      const caught = await validateImdbWatchlist("ur999999999").catch(
+        (error: unknown) => error,
+      );
+      expect(caught).toBeInstanceOf(Error);
+      expect(classifyImdbError(caught)).toBeNull();
+    }
+  });
+
+  it("propagates transient p.handle HTTP failures instead of returning not_found", async () => {
+    respondProfile(new Response("Too Many Requests", { status: 429 }));
+
+    await expect(
+      validateImdbWatchlist("p.rate-limited-handle"),
+    ).rejects.toBeInstanceOf(HttpError);
   });
 
   it("resolves p.handle and returns canonical userId on success", async () => {
@@ -599,5 +1010,89 @@ describe("integration: IMDb GraphQL API", () => {
 
   it("returns empty metas for an empty watchlist (ur198654279)", async () => {
     expect((await fetchWatchlist("ur198654279")).metas).toEqual([]);
+  });
+});
+
+describe("fetchTitleBatch (unit)", () => {
+  it("parses full Stremio metadata directly and skips non-video or missing nodes", async () => {
+    respond(
+      jsonResponse({
+        data: {
+          titles: [
+            null,
+            {
+              ...makeEdge({
+                id: "tt0068646",
+                title: "The Godfather",
+                year: 1972,
+                rating: 9.2,
+              }).listItem,
+              releaseDate: { year: 1972, month: 3, day: 24 },
+            },
+            makeEdge({
+              id: "tt0903747",
+              title: "Breaking Bad",
+              type: "TV Series",
+              year: 2008,
+              rating: 9.5,
+            }).listItem,
+            makeEdge({
+              id: "tt9999999",
+              title: "An Episode",
+              type: "TV Episode",
+            }).listItem,
+          ],
+        },
+      }),
+    );
+
+    const metas = await fetchTitleBatch([
+      "tt0000000",
+      "tt0068646",
+      "tt0903747",
+      "tt9999999",
+    ]);
+
+    expect(metas.map(({ id }) => id)).toEqual(["tt0068646", "tt0903747"]);
+    expect(metas[0]).toEqual({
+      id: "tt0068646",
+      name: "The Godfather",
+      poster: "https://example.com/poster.jpg",
+      posterShape: "poster",
+      type: "movie",
+      genres: ["Drama"],
+      released: "1972-03-24T00:00:00.000Z",
+      description: "A test plot.",
+      imdbRating: "9.2",
+      releaseInfo: "1972",
+      director: ["Some Director"],
+      cast: ["Actor One", "Actor Two"],
+      runtime: "1h 30m",
+    });
+    expect(metas[1].type).toBe("series");
+  });
+
+  it("rejects a malformed rating inside an otherwise valid title", async () => {
+    const title = makeEdge({ id: "tt0068646" }).listItem;
+    respond(
+      jsonResponse({
+        data: {
+          titles: [
+            { ...title, ratingsSummary: { aggregateRating: "invalid" } },
+          ],
+        },
+      }),
+    );
+    await expect(fetchTitleBatch(["tt0068646"])).rejects.toThrow();
+  });
+
+  it("throws on malformed non-object responses", async () => {
+    respond(
+      new Response(JSON.stringify("not-an-object"), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+    await expect(fetchTitleBatch(["tt0068646"])).rejects.toThrow();
   });
 });

@@ -27,6 +27,8 @@ export interface QueuePolicy {
 
 /** The queue state of one read, shared by everything it sends. */
 export interface ReadQueue {
+  /** Only List refreshes use local pacing. Drop queued work on cancellation. */
+  readonly refreshSignal?: AbortSignal;
   readonly deadline: number;
   readonly answerAtMs: number | null;
   readonly partial: boolean;
@@ -45,9 +47,10 @@ interface ReadContext {
 const storage = new AsyncLocalStorage<ReadContext>();
 
 /** The queue state of a new read. */
-export function readQueue(policy: QueuePolicy) {
+export function readQueue(policy: QueuePolicy, refreshSignal?: AbortSignal) {
   return {
     deadline: Date.now() + policy.maxWaitMs,
+    refreshSignal,
     answerAtMs: policy.answerAtMs ?? null,
     partial: policy.partial ?? false,
     ticket: policy.ticket ?? null,

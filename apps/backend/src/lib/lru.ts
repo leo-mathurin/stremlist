@@ -36,6 +36,7 @@ interface Slot<V> {
 export class LruCache<K, V> {
   private readonly options: LruOptions;
   private readonly slots = new Map<K, Slot<V>>();
+  private oldest?: MapIterator<K>;
   private totalWeight = 0;
   private nextSweepAt = 0;
 
@@ -56,6 +57,7 @@ export class LruCache<K, V> {
   get(key: K) {
     const slot = this.live(key);
     if (!slot) return undefined;
+    this.oldest = undefined;
     this.slots.delete(key);
     this.slots.set(key, slot);
     return slot.value;
@@ -86,6 +88,7 @@ export class LruCache<K, V> {
   }
 
   clear() {
+    this.oldest = undefined;
     this.slots.clear();
     this.totalWeight = 0;
   }
@@ -114,14 +117,21 @@ export class LruCache<K, V> {
       }
     }
     const maxWeight = this.options.maxWeight ?? Infinity;
-    for (const key of this.slots.keys()) {
-      if (
-        this.slots.size <= this.options.maxEntries &&
-        this.totalWeight <= maxWeight
-      ) {
-        break;
-      }
-      this.delete(key);
+    if (
+      this.slots.size <= this.options.maxEntries &&
+      this.totalWeight <= maxWeight
+    ) {
+      this.oldest = undefined;
+      return;
+    }
+    this.oldest ??= this.slots.keys();
+    while (
+      this.slots.size > this.options.maxEntries ||
+      this.totalWeight > maxWeight
+    ) {
+      const entry = this.oldest.next();
+      if (entry.done) break;
+      this.delete(entry.value);
     }
   }
 }

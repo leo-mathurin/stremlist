@@ -5,17 +5,24 @@ import { scheduleBackgroundTask } from "../lib/background";
 import { mapWithConcurrency } from "../lib/concurrency";
 import { LruCache } from "../lib/lru";
 import { supabase } from "../lib/supabase";
-import { findTmdbPosterPath, isTmdbConfigured, isTmdbPosterPath } from "./tmdb";
+import { withReadPriority } from "../providers/read-priority";
+import { isTmdbThrottle, tmdbLimiter } from "./tmdb-limiter";
+import {
+  findTmdbPosterPath,
+  isTmdbConfigured,
+  isTmdbPosterPath,
+  tmdbPosterUrl,
+} from "./tmdb";
 import { findTvdbPosterUrl, isTvdbConfigured, tvdbThumbnailUrl } from "./tvdb";
 
 const FOUND_TTL_MS = 30 * 24 * 60 * 60_000;
+const STALE_TTL_MS = 2 * FOUND_TTL_MS;
 const MISSING_TTL_MS = 7 * 24 * 60 * 60_000;
 const MEMORY_TTL_MS = 6 * 60 * 60_000;
 const FAILURE_PAUSE_MS = 60_000;
 const MAX_LOOKUPS = 100;
 const CONCURRENCY = 6;
 const DB_CHUNK = 200;
-const TMDB_IMAGES = "https://image.tmdb.org/t/p";
 
 /** The poster sources that Stremlist looks up by IMDb ID. */
 export type LookupSource = "tmdb" | "tvdb";
@@ -42,8 +49,7 @@ const SOURCES: Record<LookupSource, SourceSpec> = {
     configured: isTmdbConfigured,
     lookUp: findTmdbPosterPath,
     valid: isTmdbPosterPath,
-    url: (path, size) =>
-      `${TMDB_IMAGES}/${size === "preview" ? "w342" : "w500"}${path}`,
+    url: tmdbPosterUrl,
   },
   tvdb: {
     name: "TheTVDB",
@@ -59,7 +65,7 @@ const memory = new LruCache<string, string | null>({
   ttlMs: MEMORY_TTL_MS,
 });
 const pausedUntil: Record<LookupSource, number> = { tmdb: 0, tvdb: 0 };
-const running = new Map<string, Promise<void>>();
+const running = new Map<string, () => Promise<void>>();
 
 const memoryKey = (source: LookupSource, id: string) => `${source}:${id}`;
 
@@ -69,7 +75,11 @@ const storedRowSchema = z.object({
   checked_at: z.string(),
 });
 
-async function readStored(source: LookupSource, ids: string[]) {
+async function readStored(
+  source: LookupSource,
+  ids: string[],
+  stale: Map<string, string>,
+) {
   const found = new Map<string, string | null>();
   for (let start = 0; start < ids.length; start += DB_CHUNK) {
     const { data, error } = await supabase
@@ -87,33 +97,70 @@ async function readStored(source: LookupSource, ids: string[]) {
       const age = Date.now() - Date.parse(row.checked_at);
       if (age >= 0 && age < (poster ? FOUND_TTL_MS : MISSING_TTL_MS)) {
         found.set(row.imdb_id, poster);
+      } else if (
+        source === "tmdb" &&
+        poster &&
+        age >= FOUND_TTL_MS &&
+        age < STALE_TTL_MS
+      ) {
+        stale.set(row.imdb_id, poster);
       }
     }
   }
   return found;
 }
 
-async function lookUpAll(source: LookupSource, titles: PosterTitle[]) {
+async function fillPosters(source: LookupSource, titles: PosterTitle[]) {
   const spec = SOURCES[source];
+  let throttled = false;
   const answered: { imdb_id: string; poster: string | null }[] = [];
-  await mapWithConcurrency(titles, CONCURRENCY, async (title) => {
-    if (Date.now() < pausedUntil[source]) return;
-    try {
-      const poster = await spec.lookUp(title);
-      memory.set(memoryKey(source, title.id), poster, {
-        ttlMs: Math.min(MEMORY_TTL_MS, poster ? FOUND_TTL_MS : MISSING_TTL_MS),
-      });
-      answered.push({ imdb_id: title.id, poster });
-    } catch (error) {
-      if (Date.now() >= pausedUntil[source]) {
-        console.warn(
-          `${spec.name} poster lookup failed, showing IMDb posters for now:`,
-          error instanceof Error ? error.message : error,
-        );
+  const shared: Promise<void>[] = [];
+  const fresh = titles.filter(({ id }) => {
+    const join = running.get(memoryKey(source, id));
+    if (join) shared.push(join());
+    return !join;
+  });
+  await mapWithConcurrency(fresh, CONCURRENCY, async (title) => {
+    const key = memoryKey(source, title.id);
+    if (memory.has(key) || throttled || Date.now() < pausedUntil[source])
+      return;
+    const active = running.get(key);
+    if (active) {
+      shared.push(active());
+      return;
+    }
+    const lookup = tmdbLimiter.share(async () => {
+      try {
+        const poster = await spec.lookUp(title);
+        memory.set(key, poster, {
+          ttlMs: Math.min(
+            MEMORY_TTL_MS,
+            poster ? FOUND_TTL_MS : MISSING_TTL_MS,
+          ),
+        });
+        answered.push({ imdb_id: title.id, poster });
+      } catch (error) {
+        if (source === "tmdb" && isTmdbThrottle(error)) {
+          throttled = true;
+          return;
+        }
+        if (Date.now() >= pausedUntil[source]) {
+          console.warn(
+            `${spec.name} poster lookup failed, showing IMDb posters for now:`,
+            error instanceof Error ? error.message : error,
+          );
+        }
+        pausedUntil[source] = Date.now() + FAILURE_PAUSE_MS;
       }
-      pausedUntil[source] = Date.now() + FAILURE_PAUSE_MS;
+    });
+    running.set(key, lookup);
+    try {
+      await lookup();
+    } finally {
+      if (running.get(key) === lookup) running.delete(key);
     }
   });
+  if (shared.length) await Promise.all(shared);
   if (answered.length === 0) return;
   const checkedAt = new Date().toISOString();
   const { error } = await supabase.from("title_posters").upsert(
@@ -135,7 +182,11 @@ async function lookUpAll(source: LookupSource, titles: PosterTitle[]) {
 export async function findPosters(
   source: LookupSource,
   titles: PosterTitle[],
-  { budgetMs, size }: { budgetMs: number; size: PosterSize },
+  {
+    budgetMs,
+    size,
+    canFetch,
+  }: { budgetMs: number; size: PosterSize; canFetch?: (id: string) => boolean },
 ) {
   const spec = SOURCES[source];
   const unique = new Map<string, PosterTitle>();
@@ -146,67 +197,51 @@ export async function findPosters(
   }
   if (unique.size === 0 || !spec.configured()) return new Map<string, string>();
 
+  const stale = new Map<string, string>();
   const unknown = [...unique.values()].filter(
     ({ id }) => !memory.has(memoryKey(source, id)),
   );
   if (unknown.length > 0) {
-    const work = (async () => {
-      const stored = await readStored(
-        source,
-        unknown.map(({ id }) => id),
-      );
-      for (const [id, poster] of stored) {
-        memory.set(memoryKey(source, id), poster);
+    await tmdbLimiter.withinBudget(budgetMs, async () => {
+      try {
+        const stored = await readStored(
+          source,
+          unknown.map(({ id }) => id),
+          stale,
+        );
+        for (const [id, poster] of stored) {
+          memory.set(memoryKey(source, id), poster);
+        }
+        if (Date.now() < pausedUntil[source]) return;
+        const missing = unknown.filter(
+          ({ id }) =>
+            !memory.has(memoryKey(source, id)) && (!canFetch || canFetch(id)),
+        );
+        const fresh = missing
+          .filter(({ id }) => !stale.has(id))
+          .slice(0, MAX_LOOKUPS);
+        const expired = missing
+          .filter(({ id }) => stale.has(id))
+          .slice(0, MAX_LOOKUPS - fresh.length);
+        if (fresh.length) await fillPosters(source, fresh);
+        if (expired.length) {
+          scheduleBackgroundTask(() =>
+            withReadPriority("background", () => fillPosters(source, expired)),
+          );
+        }
+      } catch (error) {
+        console.error(
+          `${spec.name} poster lookup failed:`,
+          error instanceof Error ? error.message : error,
+        );
       }
-      const missing = unknown
-        .filter(
-          ({ id }) => !stored.has(id) && !memory.has(memoryKey(source, id)),
-        )
-        .slice(0, MAX_LOOKUPS);
-      if (missing.length === 0 || Date.now() < pausedUntil[source]) return;
-      const fresh = missing.filter(
-        ({ id }) => !running.has(memoryKey(source, id)),
-      );
-      const lookups = lookUpAll(source, fresh);
-      for (const { id } of fresh) running.set(memoryKey(source, id), lookups);
-      void lookups
-        .finally(() => {
-          for (const { id } of fresh) {
-            const key = memoryKey(source, id);
-            if (running.get(key) === lookups) running.delete(key);
-          }
-        })
-        .catch(() => undefined);
-      await Promise.all([
-        lookups,
-        ...missing.flatMap(
-          ({ id }) => running.get(memoryKey(source, id)) ?? [],
-        ),
-      ]);
-    })().catch((error: unknown) => {
-      console.error(
-        `${spec.name} poster lookup failed:`,
-        error instanceof Error ? error.message : error,
-      );
     });
-    if (Number.isFinite(budgetMs)) {
-      let timer: ReturnType<typeof setTimeout> | undefined;
-      await Promise.race([
-        work,
-        new Promise((resolve) => {
-          timer = setTimeout(resolve, budgetMs);
-        }),
-      ]);
-      clearTimeout(timer);
-      scheduleBackgroundTask(() => work);
-    } else {
-      await work;
-    }
   }
 
   const urls = new Map<string, string>();
   for (const id of unique.keys()) {
-    const poster = memory.get(memoryKey(source, id));
+    const key = memoryKey(source, id);
+    const poster = memory.has(key) ? memory.get(key) : stale.get(id);
     if (poster) urls.set(id, spec.url(poster, size));
   }
   return urls;

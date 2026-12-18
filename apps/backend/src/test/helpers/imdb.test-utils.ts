@@ -11,7 +11,7 @@ export const cinemetaWithoutTitles = http.get(
   () => HttpResponse.json({ meta: null }),
 );
 
-const imdbRequest = z.object({
+export const imdbRequest = z.object({
   operationName: z.string(),
   variables: z.record(z.string(), z.unknown()),
 });
@@ -64,9 +64,13 @@ function stringOf(value: unknown) {
   return typeof value === "string" ? value : "";
 }
 
-function listOf(id: string, source: ImdbSource | undefined) {
+function listOf(id: string, source: ImdbSource | undefined, sort: unknown) {
   if (source === undefined) return null;
-  const metas = source === "private" ? [] : source;
+  const reverse = z
+    .object({ by: z.literal("LIST_ORDER"), order: z.literal("DESC") })
+    .safeParse(sort).success;
+  const metas =
+    source === "private" ? [] : reverse ? source.toReversed() : source;
   return {
     id,
     visibility: { id: source === "private" ? "PRIVATE" : "PUBLIC" },
@@ -129,17 +133,27 @@ export class FakeImdb {
     }
     switch (operationName) {
       case "ValidateWatchlist":
+      case "WatchListSortIndex":
       case "WatchListPage": {
         const userId = stringOf(variables.urConst);
         return HttpResponse.json({
-          data: { predefinedList: listOf(userId, this.watchlists.get(userId)) },
+          data: {
+            predefinedList: listOf(
+              userId,
+              this.watchlists.get(userId),
+              variables.sort,
+            ),
+          },
         });
       }
       case "ValidateList":
+      case "ListSortIndex":
       case "ListPage": {
         const listId = stringOf(variables.listId);
         return HttpResponse.json({
-          data: { list: listOf(listId, this.lists.get(listId)) },
+          data: {
+            list: listOf(listId, this.lists.get(listId), variables.sort),
+          },
         });
       }
       case "TitlesById": {

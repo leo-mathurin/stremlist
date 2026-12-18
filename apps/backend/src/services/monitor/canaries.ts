@@ -10,10 +10,7 @@ import {
 import { CHART_BY_ID } from "@stremlist/shared/imdb-charts";
 import { z } from "zod";
 import { failureMessage } from "../../lib/connection-reset";
-import {
-  mayReadProvider,
-  providerDegradation,
-} from "../../providers/availability";
+import { monitorBlocker } from "../../providers/availability";
 import { isOutageFailure } from "../../providers/outages";
 import { getProvider } from "../../providers/registry";
 import type { ConnectionAccess } from "../../providers/types";
@@ -409,10 +406,8 @@ export function plannedCanaries(refs = canaryRefsFromEnv()) {
 }
 
 async function providerBlocker(provider: ProviderId) {
-  if (!(await mayReadProvider(provider)))
-    return `${provider} is unavailable (turned off or halted)`;
-  const degraded = await providerDegradation(provider);
-  if (degraded) return degraded;
+  const blocker = await monitorBlocker(provider);
+  if (blocker) return blocker.error;
   const { oauth } = getProvider(provider);
   if (oauth && !oauth.clientId()) return `The ${provider} app is not set`;
   return null;
