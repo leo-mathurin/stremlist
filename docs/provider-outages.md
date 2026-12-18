@@ -252,3 +252,16 @@ These checks bypass the catalog cache. Two consecutive failures trigger
 the existing Trakt or IMDb heartbeat respectively. The check name identifies
 the service. Check whether the reference list changed before treating a
 failure as an API change.
+
+History checks use dedicated accounts. Keep The Matrix watched and rated
+8/10 (Stremio checks watch status only), all five episodes of Chernobyl
+watched, and only the first episode of Band of Brothers watched. The filter
+must hide the first two titles and keep the last one visible. The tests
+replay reduced responses, including Stremio's recorded episode bitfields.
+
+Set `CONTRACT_TRAKT_ACCOUNT_ID` and `CONTRACT_SIMKL_ACCOUNT_ID` to the
+Stremlist account IDs with the dedicated OAuth connections. Normal token
+renewal still applies. Store `CONTRACT_STREMIO_AUTH_KEY` and
+`CONTRACT_MDBLIST_API_KEY` as production secrets. The checks read the
+providers directly and never mark or rate titles. Stremio shares the Trakt
+heartbeat. MDBList follows the existing hourly schedule.

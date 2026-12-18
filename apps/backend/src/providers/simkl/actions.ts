@@ -23,7 +23,7 @@ import {
   syncLibrary,
 } from "./library";
 
-function membershipFrom(items: LibraryItem[]) {
+export function membershipFrom(items: LibraryItem[]) {
   const watchlist = new Set<string>();
   const watched = new Set<string>();
   const watchedEpisodes = new Set<string>();

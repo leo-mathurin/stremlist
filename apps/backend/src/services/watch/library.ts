@@ -30,7 +30,10 @@ const cinemetaMetaSchema = z.object({
     .nullish(),
 });
 
-export async function seriesVideos(imdbId: string, fresh = false) {
+export async function seriesVideos(
+  imdbId: string,
+  fresh: boolean | "no-store" = false,
+) {
   const cached = fresh ? undefined : videoLists.get(imdbId);
   if (cached) return cached;
   const response = await providerFetch(
@@ -63,7 +66,7 @@ export async function seriesVideos(imdbId: string, fresh = false) {
           : [],
     ),
   );
-  videoLists.set(imdbId, videos);
+  if (fresh !== "no-store") videoLists.set(imdbId, videos);
   return videos;
 }
 
