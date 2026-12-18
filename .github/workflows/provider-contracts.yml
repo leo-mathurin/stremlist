@@ -1,0 +1,46 @@
+name: Provider contracts
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: provider-contracts
+  cancel-in-progress: false
+
+jobs:
+  contracts:
+    name: Provider contract checks
+    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Run provider contracts
+        env:
+          PROVIDER_CONTRACTS_KEY: ${{ secrets.PROVIDER_CONTRACTS_KEY }}
+        run: |
+          set -euo pipefail
+          key="${PROVIDER_CONTRACTS_KEY:-}"
+          [ -n "${key//[[:space:]]/}" ] || { echo "PROVIDER_CONTRACTS_KEY secret is missing" >&2; exit 1; }
+          body=$(mktemp)
+          trap 'rm -f "$body"' EXIT
+          status=$(curl --silent --show-error --connect-timeout 15 --max-time 120 \
+            --output "$body" --write-out '%{http_code}' \
+            --header "Authorization: Bearer ${key}" --header "Cache-Control: no-cache" \
+            "https://api.stremlist.com/monitor/contracts")
+          if [ "$status" != "200" ]; then
+            failed=$(jq -r '(.failed // empty) | select(type == "array") | map(select(type == "string" and test("^[a-z:-]+$"))) | join(", ")' "$body" 2>/dev/null || true)
+            echo "Provider contracts failed (HTTP ${status})${failed:+: ${failed}}" >&2
+            exit 1
+          fi
+          jq -e '
+            type == "object" and .ok == true and .failed == [] and
+            (.passed | type == "array") and
+            (["trakt:history-contract","simkl:history-contract","mdblist:history-contract",
+              "stremio:history-contract","trakt:pagination-contract","tmdb:poster-contract"]
+              - .passed | length == 0)' "$body" >/dev/null \
+            || { echo "Provider contracts returned a malformed or incomplete response" >&2; exit 1; }
+          echo "Provider contracts passed"

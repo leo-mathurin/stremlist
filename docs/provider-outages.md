@@ -265,3 +265,10 @@ renewal still applies. Store `CONTRACT_STREMIO_AUTH_KEY` and
 `CONTRACT_MDBLIST_API_KEY` as production secrets. The checks read the
 providers directly and never mark or rate titles. Stremio shares the Trakt
 heartbeat. MDBList follows the existing hourly schedule.
+
+GitHub Actions runs **Provider contracts** at 06:17 UTC each day. To rerun
+it, select the default branch in the Actions tab. Set the same random
+`PROVIDER_CONTRACTS_KEY` in GitHub Actions and on the production backend.
+It grants access only to `GET /monitor/contracts`. The workflow fails on
+the first incomplete run. It does not update Better Stack or change the
+two-failure threshold.

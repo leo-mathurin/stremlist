@@ -1,5 +1,6 @@
 import type { ProviderId } from "@stremlist/shared/providers";
 import { Hono } from "hono";
+import { timingSafeEqual } from "node:crypto";
 import {
   mayReadProvider,
   providerDegradation,
@@ -16,6 +17,8 @@ import { SIMKL_API } from "../../providers/simkl/api";
 import { revokePendingPlexGrants } from "../../services/plex-grants";
 import { scheduleBackgroundTask } from "../../lib/background";
 import { failureMessage } from "../../lib/connection-reset";
+import type { CanaryResult } from "../../services/monitor/canaries";
+import { runContracts } from "../../services/monitor/contracts";
 import {
   claimListChecks,
   lastListChecks,
@@ -176,6 +179,48 @@ async function recordOutage(
   if (page === "up") return recordProviderProbe(provider, { ok: true });
 }
 
+export const REQUIRED_CONTRACT_CHECKS = [
+  "trakt:history-contract",
+  "simkl:history-contract",
+  "mdblist:history-contract",
+  "stremio:history-contract",
+  "trakt:pagination-contract",
+  "tmdb:poster-contract",
+] as const;
+
+function isContractsAuthorized(header: string | undefined) {
+  const key = env("PROVIDER_CONTRACTS_KEY");
+  if (!key || !header) return false;
+  const given = Buffer.from(header);
+  const expected = Buffer.from(`Bearer ${key}`);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
+export function createContractsMonitor(
+  executeContracts: () => Promise<
+    readonly Pick<CanaryResult, "type" | "status">[]
+  > = runContracts,
+) {
+  return new Hono().get("/monitor/contracts", async (c) => {
+    c.header("Cache-Control", "no-store");
+    if (!isContractsAuthorized(c.req.header("Authorization"))) {
+      return c.json({ error: "Unauthorized" }, 401);
+    }
+    const results = await Promise.resolve()
+      .then(executeContracts)
+      .catch(() => []);
+    const passed = REQUIRED_CONTRACT_CHECKS.filter((name) => {
+      const hits = results.filter((result) => result.type === name);
+      return hits.length > 0 && hits.every((result) => result.status === "ok");
+    });
+    const failed = REQUIRED_CONTRACT_CHECKS.filter(
+      (name) => !passed.includes(name),
+    );
+    const ok = failed.length === 0;
+    return c.json({ ok, passed, failed }, ok ? 200 : 502);
+  });
+}
+
 /**
  * The uptime check: probes each Provider, reads the official status pages
  * and records outages for the configure page. At most once in 10 minutes,
@@ -221,5 +266,7 @@ const monitor = new Hono().get("/monitor", async (c) => {
   const listChecks = { started: claimed, last: await lastListChecks() };
   return c.json({ ok, results, statusPages, listChecks }, ok ? 200 : 502);
 });
+
+monitor.route("", createContractsMonitor());
 
 export default monitor;
