@@ -241,3 +241,14 @@ Production uses this setup since 2026-11-17 (v2.8.0):
   MDBList use the client IDs that production already has.
 - To see the state, read `provider_outages` in the Supabase dashboard
   (read-only). Do not edit it by hand: the next probe sets it again.
+
+## Provider contracts
+
+Set `MONITOR_CONTRACTS=1` on the production backend. The list checks also
+read a fixed Trakt list through page two and check the IMDb and TMDB IDs
+of _The Last Laugh_ (1924). They resolve the poster of _The Shawshank
+Redemption_ through TMDB and check the image bytes from the CDN.
+These checks bypass the catalog cache. Two consecutive failures trigger
+the existing Trakt or IMDb heartbeat respectively. The check name identifies
+the service. Check whether the reference list changed before treating a
+failure as an API change.

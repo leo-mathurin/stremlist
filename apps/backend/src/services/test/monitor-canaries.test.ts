@@ -109,6 +109,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   vi.stubEnv("MONITOR_ACCOUNT_ID", "");
   vi.stubEnv("MONITOR_CANARY_REFS", "");
+  vi.stubEnv("MONITOR_CONTRACTS", "");
   vi.stubEnv("TMDB_READ_ACCESS_TOKEN", "");
   vi.stubEnv("TMDB_API_KEY", "");
   for (const app of ["TRAKT", "SIMKL", "MDBLIST"]) {
