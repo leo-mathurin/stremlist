@@ -20,24 +20,31 @@ export function isTmdbThrottle(error: unknown) {
   );
 }
 
+const DEFAULT_LIMIT = 30;
 const BACKGROUND_LIMIT = 20;
 const MAX_QUEUE = 120;
-
-interface SharedRead {
-  interactiveUntil: number;
-}
+const BACKGROUND_WAIT_MS = 15_000;
 
 interface Waiter {
-  read: SharedRead;
+  interactiveUntil: number;
   deadline: number;
   resolve: () => void;
   reject: (error: TmdbRateLimitedError) => void;
 }
 
-/** One rolling window per instance, shared by every TMDB endpoint and retry. */
+/**
+ * Per-instance rolling-window TMDB rate limiter shared by every TMDB endpoint
+ * and retry:
+ * - Enforces at most `limit` requests per rolling `windowMs` (30/s by default).
+ * - Background work is capped at `backgroundLimit` per rolling window (20/s)
+ *   at dispatch time so interactive requests retain reserved headroom.
+ * - Interactive waiters whose `withinBudget` deadline expires are demoted to
+ *   the background queue with a 15 s deadline.
+ * - HTTP 429 pauses dispatch for `Retry-After`, drops background waiters, and
+ *   fast-fails interactive waiters whose deadline falls within the cooldown.
+ */
 export class TmdbLimiter {
   private readonly budgets = new AsyncLocalStorage<number>();
-  private readonly reads = new AsyncLocalStorage<SharedRead>();
   private readonly sent: number[] = [];
   private readonly backgroundSent: number[] = [];
   private readonly interactive: Waiter[] = [];
@@ -49,6 +56,7 @@ export class TmdbLimiter {
     private readonly options: {
       limit?: number;
       windowMs?: number;
+      backgroundLimit?: number;
       interactiveMaxWaitMs?: number;
       now?: () => number;
       sleep?: (ms: number) => Promise<void>;
@@ -83,34 +91,10 @@ export class TmdbLimiter {
       : (this.budgets.getStore() ?? Infinity);
   }
 
-  /** A catalog that joins a prewarm can use its reserved slots for the same work. */
-  share<T>(start: () => Promise<T>) {
-    const read = { interactiveUntil: this.priorityUntil() };
-    const result = this.reads.run(read, start);
-    return () => {
-      const until = this.priorityUntil();
-      if (until > read.interactiveUntil && until > this.now()) {
-        read.interactiveUntil = until;
-        const deadline =
-          this.now() + (this.options.interactiveMaxWaitMs ?? 5000);
-        for (const waiter of this.background.filter(
-          (item) => item.read === read,
-        )) {
-          if (this.interactive.length >= MAX_QUEUE) break;
-          this.background.splice(this.background.indexOf(waiter), 1);
-          waiter.deadline = deadline;
-          this.interactive.push(waiter);
-        }
-        void this.drain();
-      }
-      return result;
-    };
-  }
-
   private releaseExpired(now: number) {
     for (let i = 0; i < this.interactive.length;) {
       const waiter = this.interactive[i];
-      if (waiter.read.interactiveUntil > now) {
+      if (waiter.interactiveUntil > now) {
         i++;
         continue;
       }
@@ -122,7 +106,7 @@ export class TmdbLimiter {
           ),
         );
       } else {
-        waiter.deadline = now + 15_000;
+        waiter.deadline = now + BACKGROUND_WAIT_MS;
         this.background.push(waiter);
       }
     }
@@ -130,14 +114,15 @@ export class TmdbLimiter {
 
   acquire() {
     const now = this.now();
-    const read = this.reads.getStore() ?? {
-      interactiveUntil: this.priorityUntil(),
-    };
-    const background = read.interactiveUntil <= now;
+    const interactiveUntil = this.priorityUntil();
+    const background = interactiveUntil <= now;
     const queue = background ? this.background : this.interactive;
     if (queue.length >= MAX_QUEUE) this.releaseExpired(now);
     const deadline =
-      now + (background ? 15_000 : (this.options.interactiveMaxWaitMs ?? 5000));
+      now +
+      (background
+        ? BACKGROUND_WAIT_MS
+        : (this.options.interactiveMaxWaitMs ?? 5000));
     if (this.blockedUntil > (background ? now : deadline)) {
       return Promise.reject(
         new TmdbRateLimitedError("cooldown", this.blockedUntil - now),
@@ -147,29 +132,49 @@ export class TmdbLimiter {
       return Promise.reject(new TmdbRateLimitedError("saturated"));
     }
     return new Promise<void>((resolve, reject) => {
-      queue.push({ deadline, resolve, reject, read });
+      queue.push({ interactiveUntil, deadline, resolve, reject });
       void this.drain();
     });
   }
 
   onRateLimited(retryAfterMs: number | null) {
-    const until = this.now() + Math.max(500, retryAfterMs ?? 1000);
+    const now = this.now();
+    const until = now + Math.max(500, retryAfterMs ?? 1000);
     this.blockedUntil = Math.max(this.blockedUntil, until);
-    this.releaseExpired(this.now());
+    this.releaseExpired(now);
     for (const waiter of this.background.splice(0)) {
       waiter.reject(
-        new TmdbRateLimitedError("cooldown", this.blockedUntil - this.now()),
+        new TmdbRateLimitedError("cooldown", this.blockedUntil - now),
       );
+    }
+    for (let i = 0; i < this.interactive.length;) {
+      const waiter = this.interactive[i];
+      if (waiter.deadline <= this.blockedUntil) {
+        this.interactive.splice(i, 1);
+        waiter.reject(
+          new TmdbRateLimitedError("cooldown", this.blockedUntil - now),
+        );
+      } else {
+        i++;
+      }
     }
   }
 
   private async drain() {
-    const {
-      limit = 30,
-      windowMs = 1000,
-      sleep = (ms: number) =>
-        new Promise<void>((resolve) => setTimeout(resolve, ms)),
-    } = this.options;
+    const limit = this.options.limit ?? DEFAULT_LIMIT;
+    const windowMs = this.options.windowMs ?? 1000;
+    const backgroundLimit = Math.min(
+      limit,
+      this.options.backgroundLimit ?? BACKGROUND_LIMIT,
+    );
+    const sleep =
+      this.options.sleep ??
+      ((ms: number) =>
+        new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, ms);
+          timer.unref?.();
+        }));
+
     while (this.interactive.length || this.background.length) {
       const now = this.now();
       this.releaseExpired(now);
@@ -190,7 +195,7 @@ export class TmdbLimiter {
       const ready = Math.max(
         this.blockedUntil,
         this.sent.length >= limit ? this.sent[0] + windowMs + 1 : now,
-        background && this.backgroundSent.length >= BACKGROUND_LIMIT
+        background && this.backgroundSent.length >= backgroundLimit
           ? this.backgroundSent[0] + windowMs + 1
           : now,
       );
@@ -198,15 +203,23 @@ export class TmdbLimiter {
         if (this.sleeping) return;
         this.sleeping = true;
         try {
+          const nextExpiry = Math.min(
+            ...this.interactive.map((waiter) => waiter.interactiveUntil),
+            Infinity,
+          );
           await sleep(
-            Math.min(
-              ready,
-              background && this.sent.length
-                ? this.sent[0] + windowMs + 1
-                : Infinity,
-              next.deadline,
-              this.background[0]?.deadline ?? Infinity,
-            ) - now,
+            Math.max(
+              1,
+              Math.min(
+                ready,
+                nextExpiry,
+                background && this.sent.length
+                  ? this.sent[0] + windowMs + 1
+                  : Infinity,
+                next.deadline,
+                this.background[0]?.deadline ?? Infinity,
+              ) - now,
+            ),
           );
         } finally {
           this.sleeping = false;

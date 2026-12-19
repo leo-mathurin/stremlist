@@ -2,14 +2,15 @@ import {
   ACCOUNT_ID_PATTERN,
   LEGACY_ALIAS_PATTERN,
 } from "@stremlist/shared/constants";
+import { listRequiresConnection } from "@stremlist/shared/list-merge";
 import type { ProviderId } from "@stremlist/shared/providers";
 import { isProviderId } from "@stremlist/shared/providers";
 import type { AddonAccess, ConfigList } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
 import { LruCache } from "../lib/lru";
-import { readStremioContext } from "../lib/postgres";
+import { supabase } from "../lib/supabase";
 import type { AccountAccess } from "./accounts";
-import { mapAccount } from "./accounts";
+import { mapAccount, onAccountMutated } from "./accounts";
 import type { KnownAuthorizations } from "./connection-identity";
 import { listRowSchema, mapList } from "./list-rows";
 
@@ -30,6 +31,7 @@ export interface AccountContext {
 interface CachedContext {
   etag: string;
   context: AccountContext;
+  validatedAt: number;
 }
 
 const contextAccountSchema = z.object({
@@ -64,11 +66,43 @@ const etagOnlySchema = z.strictObject({
 });
 
 const cache = new LruCache<string, CachedContext>({ maxEntries: 5_000 });
+const aliasByAccountId = new LruCache<string, string>({ maxEntries: 5_000 });
+const lastMutationByAccount = new LruCache<string, number>({
+  maxEntries: 5_000,
+  ttlMs: 60_000,
+});
+let mutationSeq = 0;
 const JOIN_WINDOW_MS = 50;
+const PUBLIC_CONTEXT_TTL_MS = 1_500;
 const inFlight = new Map<
   string,
-  { promise: Promise<AccountContext | null>; startedAt: number }
+  {
+    promise: Promise<AccountContext | null>;
+    startedAt: number;
+    startedSeq: number;
+    stale: boolean;
+  }
 >();
+
+function isPublicContext(context: AccountContext) {
+  return (
+    context.connections.size === 0 &&
+    !context.tracked &&
+    !context.access.account.actionsEnabled &&
+    !context.lists.some(listRequiresConnection)
+  );
+}
+
+function storeCachedContext(
+  key: string,
+  etag: string,
+  context: AccountContext,
+) {
+  cache.set(key, { etag, context, validatedAt: Date.now() });
+  if (key !== context.access.account.id) {
+    aliasByAccountId.set(context.access.account.id, key);
+  }
+}
 
 function parseContext(
   data: z.infer<typeof fullContextSchema>,
@@ -101,20 +135,26 @@ async function fetchAccountContext(
   key: string,
   via: AddonAccess,
   cached: CachedContext | undefined,
+  canCommit: (accountId?: string) => boolean,
 ) {
   let candidate = cached;
   for (let attempt = 0; attempt < 2; attempt++) {
-    const { data, error } = await readStremioContext(key, candidate?.etag);
+    const { data, error } = await supabase.rpc("stremio_account_context", {
+      p_key: key,
+      ...(candidate ? { p_etag: candidate.etag } : {}),
+    });
     if (error) throw error;
     if (data === null) {
-      cache.delete(key);
+      if (canCommit()) cache.delete(key);
       return null;
     }
 
     const full = fullContextSchema.safeParse(data);
     if (full.success) {
       const context = parseContext(full.data, via);
-      cache.set(key, { etag: full.data.etag, context });
+      if (canCommit(context.access.account.id)) {
+        storeCachedContext(key, full.data.etag, context);
+      }
       return context;
     }
 
@@ -122,7 +162,9 @@ async function fetchAccountContext(
     if (!etagOnly.success) throw full.error;
     const unchanged = etagOnly.data;
     if (candidate && candidate.etag === unchanged.etag) {
-      cache.set(key, candidate);
+      if (canCommit(candidate.context.access.account.id)) {
+        storeCachedContext(key, candidate.etag, candidate.context);
+      }
       return candidate.context;
     }
     candidate = undefined;
@@ -132,12 +174,23 @@ async function fetchAccountContext(
 
 /**
  * Load an Account's Stremio read context in one database-validated RPC call.
- * Always validates the cached etag against Postgres (zero staleness), never
- * caches null results, and coalesces requests for the same key only with an
- * RPC that started less than 50 ms earlier, so a joined answer is never older
- * than one short round trip.
+ * Accounts with connections, actions, or watch tracking always validate their
+ * cached etag against Postgres (zero staleness). Public-only accounts may
+ * reuse a validated context for 1.5 s on catalog/meta bursts unless
+ * `revalidate` is true (e.g. `/manifest.json`, `/stream`) or `revalidateIf`
+ * requests a refresh on a cached miss. Never caches null results, and
+ * coalesces requests for the same key only with an RPC started < 50 ms ago.
  */
-export function getAccountContext(key: string) {
+export function getAccountContext(
+  key: string,
+  {
+    revalidate = false,
+    revalidateIf,
+  }: {
+    revalidate?: boolean;
+    revalidateIf?: (context: AccountContext) => boolean;
+  } = {},
+) {
   const via: AddonAccess | null = ACCOUNT_ID_PATTERN.test(key)
     ? "private"
     : LEGACY_ALIAS_PATTERN.test(key)
@@ -146,21 +199,71 @@ export function getAccountContext(key: string) {
   if (!via) return Promise.resolve(null);
 
   const now = Date.now();
-  const running = inFlight.get(key);
-  if (running && now - running.startedAt < JOIN_WINDOW_MS) {
-    return running.promise;
+  const cached = cache.get(key);
+  if (
+    !revalidate &&
+    cached &&
+    now - cached.validatedAt < PUBLIC_CONTEXT_TTL_MS &&
+    isPublicContext(cached.context) &&
+    !revalidateIf?.(cached.context)
+  ) {
+    return Promise.resolve(cached.context);
   }
 
-  const cached = cache.get(key);
-  const promise = fetchAccountContext(key, via, cached).finally(() => {
-    if (inFlight.get(key)?.promise === promise) inFlight.delete(key);
-  });
-  inFlight.set(key, { promise, startedAt: now });
+  const running = inFlight.get(key);
+  if (
+    running &&
+    now - running.startedAt < JOIN_WINDOW_MS &&
+    (via === "private" || running.startedSeq === mutationSeq)
+  ) {
+    return running.promise;
+  }
+  if (running) running.stale = true;
+
+  const startedSeq = mutationSeq;
+  const entry = {
+    promise: Promise.resolve<AccountContext | null>(null),
+    startedAt: now,
+    startedSeq,
+    stale: false,
+  };
+  const canCommit = (accountId?: string) =>
+    !entry.stale &&
+    inFlight.get(key) === entry &&
+    (accountId === undefined ||
+      (lastMutationByAccount.get(accountId) ?? 0) <= startedSeq);
+  const promise = fetchAccountContext(key, via, cached, canCommit).finally(
+    () => {
+      if (inFlight.get(key) === entry) inFlight.delete(key);
+    },
+  );
+  entry.promise = promise;
+  inFlight.set(key, entry);
   return promise;
 }
+
+/** Invalidate cached context on the current instance after an account mutation. */
+export function invalidateAccountContext(accountId: string) {
+  lastMutationByAccount.set(accountId, ++mutationSeq);
+  const alias = aliasByAccountId.get(accountId);
+  for (const key of alias ? [accountId, alias] : [accountId]) {
+    cache.delete(key);
+    const running = inFlight.get(key);
+    if (running) {
+      running.stale = true;
+      inFlight.delete(key);
+    }
+  }
+  aliasByAccountId.delete(accountId);
+}
+
+onAccountMutated(invalidateAccountContext);
 
 /** For tests: forget cached Account contexts. */
 export function forgetAccountContextCache() {
   cache.clear();
+  aliasByAccountId.clear();
+  lastMutationByAccount.clear();
+  for (const running of inFlight.values()) running.stale = true;
   inFlight.clear();
 }

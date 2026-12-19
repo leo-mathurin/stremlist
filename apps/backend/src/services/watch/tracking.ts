@@ -13,6 +13,7 @@ import { randomInt } from "node:crypto";
 import { decryptSecret } from "../../lib/crypto";
 import { supabase } from "../../lib/supabase";
 import { isProviderEnabled } from "../../providers/registry";
+import { invalidateAccountContext } from "../account-context";
 import { listConnections } from "../connections";
 import { readStremioTrakt } from "./pace";
 import { titleName } from "./library";
@@ -150,6 +151,7 @@ async function stopTracking(accountId: string) {
     .delete()
     .eq("account_id", accountId);
   if (error) throw error;
+  invalidateAccountContext(accountId);
   await deleteState(accountId);
 }
 
@@ -256,6 +258,7 @@ export async function setWatchDestinations(
       console.error("Failed to discard empty activity setup:", cleanupError);
     throw error;
   } finally {
+    invalidateAccountContext(accountId);
     forgetWatchContext(accountId);
   }
 }

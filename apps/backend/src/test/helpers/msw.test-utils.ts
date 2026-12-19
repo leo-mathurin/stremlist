@@ -5,6 +5,8 @@ import { forgetAccountContextCache } from "../../services/account-context";
 import { forgetLastFetchedThrottle } from "../../services/accounts";
 import { forgetEnrichedTitles } from "../../titles/enrich";
 import { forgetResolvedIds } from "../../titles/resolver";
+import { resetPosterMemory } from "../../titles/title-posters";
+import { resetTranslationMemory } from "../../titles/title-translations";
 import { r2Handlers } from "./r2.test-utils";
 import { callRpc, db, postgrestRequests, rpcCalls } from "./mock-supabase";
 import { postgrestHandlers } from "./supabase/postgrest";
@@ -53,6 +55,8 @@ export function useMswServer() {
     forgetLastFetchedThrottle();
     forgetEnrichedTitles();
     forgetResolvedIds();
+    resetPosterMemory();
+    resetTranslationMemory();
     expect(unexpected.splice(0), "unexpected requests").toEqual([]);
   });
   afterAll(() => {

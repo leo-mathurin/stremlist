@@ -309,15 +309,21 @@ describe("catalog route degrades gracefully on fetch failure", () => {
     },
   );
 
-  it("still serves a NON-empty stale cache as a graceful fallback when fetch fails", async () => {
+  it("still serves a NON-empty stale cache <= 24h as a graceful fallback when fetch fails, but refuses > 24h on uncertain access", async () => {
     seedWatchlist();
-    cache.seed(UUID_1, [CACHED_MOVIE], twoDaysAgo());
+    const sixHoursAgo = new Date(Date.now() - 6 * 60 * 60 * 1000);
+    cache.seed(UUID_1, [CACHED_MOVIE], sixHoursAgo);
     imdbUnreachable();
 
     const { res, body } = await catalog();
-
     expect(res.status).toBe(200);
     expect(ids(body)).toEqual([CACHED_MOVIE.id]);
+
+    cache.seed(UUID_1, [CACHED_MOVIE], twoDaysAgo());
+    const over24h = await catalog();
+    expect(over24h.res.status).toBe(500);
+    expect(ids(over24h.body)).toEqual([]);
+    expect(cache.get(UUID_1)?.data.metas).toHaveLength(1);
   });
 
   it.each([".json", "/search=alien.json"])(

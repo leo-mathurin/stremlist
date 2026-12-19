@@ -1,8 +1,10 @@
 import { Hono } from "hono";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import {
+  catalogAgeBucket,
   catalogTiming,
   measureCatalog,
+  recordCatalogDecisions,
   timeCatalogCall,
 } from "../catalog-timing";
 
@@ -57,4 +59,76 @@ it("keeps timings separate across requests and only logs fixed labels and number
     gate.resolve();
     log.mockRestore();
   }
+});
+
+describe("catalogAgeBucket and recordCatalogDecisions", () => {
+  it("classifies cache age buckets around 24h and 7d boundaries", () => {
+    const now = Date.parse("2026-12-10T12:00:00.000Z");
+    const freshness = 10 * 60_000;
+    const day = 24 * 60 * 60_000;
+    expect(catalogAgeBucket(0, freshness, now)).toBeUndefined();
+    expect(catalogAgeBucket(now - freshness + 1, freshness, now)).toBe("fresh");
+    expect(catalogAgeBucket(now - freshness, freshness, now)).toBe("stale_24h");
+    expect(catalogAgeBucket(now - day, freshness, now)).toBe("stale_24h");
+    expect(catalogAgeBucket(now - day - 1, freshness, now)).toBe("stale_7d");
+    expect(catalogAgeBucket(now - 7 * day, freshness, now)).toBe("stale_7d");
+    expect(catalogAgeBucket(now - 7 * day - 1, freshness, now)).toBe(
+      "stale_over_7d",
+    );
+  });
+
+  it("aggregates single and cross-provider merged decisions without leaking private fields", async () => {
+    const app = new Hono();
+    const log = vi.spyOn(console, "log");
+    try {
+      app.get("/merged", measureCatalog, (c) => {
+        const timing = catalogTiming();
+        if (!timing) throw new Error("Missing timing");
+        timing.mode = "first";
+        recordCatalogDecisions(
+          timing,
+          [
+            {
+              provider: "imdb",
+              cache: "ready",
+              cacheDetail: "ready",
+              ageBucket: "fresh",
+              shared: false,
+              metaCount: 600,
+            },
+            {
+              provider: "trakt",
+              cache: "expired",
+              cacheDetail: "expired_blocking",
+              ageBucket: "stale_7d",
+              shared: true,
+              blockingReason: "provider_sync",
+              metaCount: 500,
+            },
+          ],
+          1_000,
+          1_050,
+        );
+        timing.result = "ok";
+        return c.json({ metas: [] });
+      });
+      await app.request("/merged");
+      const raw: unknown = log.mock.calls[0]?.[1];
+      const parsed: unknown = JSON.parse(String(raw));
+      expect(parsed).toMatchObject({
+        mode: "first",
+        result: "ok",
+        cache: "expired",
+        cacheDetail: "expired_blocking",
+        ageBucket: "stale_7d",
+        provider: "mixed",
+        merged: true,
+        shared: true,
+        blockingReason: "provider_sync",
+        large: true,
+      });
+    } finally {
+      log.mockRestore();
+    }
+  });
 });

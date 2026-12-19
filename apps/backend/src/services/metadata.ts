@@ -62,7 +62,6 @@ export async function localizedTitlesForAccount(
   }
   const found = await findTranslations(settings.metadataLanguage, metas, {
     budgetMs: STREMIO_METADATA_BUDGET_MS,
-    search: true,
   });
   for (const [id, translation] of found) {
     if (translation.title) names.set(id, translation.title);

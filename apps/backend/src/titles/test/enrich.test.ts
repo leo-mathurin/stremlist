@@ -13,7 +13,7 @@ import {
   unexpectedRequest,
   useMswServer,
 } from "../../test/helpers/msw.test-utils";
-import { createEnrichmentSession, enrichTitles } from "../enrich";
+import { enrichTitles } from "../enrich";
 
 let nextId = 1000000;
 function freshId() {
@@ -152,42 +152,6 @@ describe("enrichTitles", () => {
     expect(requestedUrls()).toEqual([]);
   });
 
-  it("lets a short list finish while three large imports share five IMDb slots", async () => {
-    const short = freshId();
-    const lists = Array.from({ length: 3 }, () =>
-      Array.from({ length: 501 }, freshId),
-    );
-    for (const id of [short, ...lists.flat()]) imdb.titles.set(id, meta(id));
-    const release = Promise.withResolvers<void>();
-    let blocked = 0;
-    server.use(
-      http.post(IMDB_GRAPHQL, async ({ request }) => {
-        if (!(await request.clone().text()).includes(short)) {
-          blocked++;
-          await release.promise;
-        }
-        return imdb.answer(request);
-      }),
-    );
-
-    const imports = lists.map((ids) =>
-      enrichTitles(ids.map((imdbId) => ({ imdbId }))),
-    );
-    try {
-      await vi.waitFor(() => expect(blocked).toBe(5));
-      const small = enrichTitles([{ imdbId: short }]);
-      await vi.waitFor(() => expect(titleBatches()).toEqual([[short]]));
-      expect((await small).has(short)).toBe(true);
-      expect(blocked).toBe(5);
-    } finally {
-      release.resolve();
-    }
-    const results = await Promise.all(imports);
-    expect(results.map((result) => [...result.keys()])).toEqual(lists);
-    expect(titleBatches()).toHaveLength(10);
-    expect(requestedUrls()).toEqual([]);
-  });
-
   it("remembers IMDb answers for the next refresh", async () => {
     const id = freshId();
     imdb.titles.set(id, meta(id));
@@ -197,6 +161,42 @@ describe("enrichTitles", () => {
 
     expect(again.get(id)?.name).toBe(`IMDb ${id}`);
     expect(titleBatches()).toHaveLength(1);
+  });
+
+  it("retains earlier IMDb batches when a later batch fails and falls back only for missing titles", async () => {
+    const ids = Array.from({ length: 251 }, () => freshId());
+    for (const id of ids.slice(0, 250)) imdb.titles.set(id, meta(id));
+    let batchCalls = 0;
+    server.use(
+      http.post(IMDB_GRAPHQL, () => {
+        batchCalls++;
+        if (batchCalls === 2) return new HttpResponse(null, { status: 503 });
+        return undefined;
+      }),
+    );
+    const tailId = ids[250];
+    serveCinemeta((url, request) =>
+      url === cinemetaUrl("movie", tailId)
+        ? HttpResponse.json({ meta: { name: "Tail From Cinemeta" } })
+        : unexpectedRequest(request),
+    );
+
+    let imdbFailures = 0;
+    const result = await enrichTitles(
+      ids.map((imdbId) => ({ imdbId, type: "movie" })),
+      new Map(),
+      {
+        onImdbFailure: () => {
+          imdbFailures++;
+        },
+      },
+    );
+
+    expect(imdbFailures).toBe(1);
+    expect(result.size).toBe(251);
+    expect(result.get(ids[0])?.name).toBe(`IMDb ${ids[0]}`);
+    expect(result.get(tailId)?.name).toBe("Tail From Cinemeta");
+    expect(requestedUrls()).toEqual([cinemetaUrl("movie", tailId)]);
   });
 
   it("falls back to Cinemeta when IMDb throws", async () => {
@@ -312,134 +312,5 @@ describe("enrichTitles", () => {
     expect(second.size).toBe(6_000);
     expect([...second.keys()]).toEqual(ids);
     expect(titleBatches()).toHaveLength(coldBatches);
-  });
-
-  it("coalesces overlapping concurrent IMDb lookups while preserving each list's order", async () => {
-    const [a, b, c, d] = [freshId(), freshId(), freshId(), freshId()];
-    for (const id of [a, b, c, d]) imdb.titles.set(id, meta(id));
-    const release = Promise.withResolvers<void>();
-    let startedFirst = false;
-    server.use(
-      http.post(IMDB_GRAPHQL, async ({ request }) => {
-        if (!startedFirst) {
-          startedFirst = true;
-          await release.promise;
-        }
-        return imdb.answer(request);
-      }),
-    );
-
-    const first = enrichTitles([a, b, c].map((imdbId) => ({ imdbId })));
-    await vi.waitFor(() => expect(startedFirst).toBe(true));
-    const second = enrichTitles([c, d, b].map((imdbId) => ({ imdbId })));
-    release.resolve();
-
-    const [resA, resB] = await Promise.all([first, second]);
-    expect([...resA.keys()]).toEqual([a, b, c]);
-    expect([...resB.keys()]).toEqual([c, d, b]);
-    expect(titleBatches()).toEqual([[a, b, c], [d]]);
-  });
-
-  it("shares a failed IMDb request without treating it as a valid missing title", async () => {
-    const titles = [{ imdbId: freshId(), type: "movie" as const }];
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    let calls = 0;
-    server.use(
-      http.post(IMDB_GRAPHQL, async () => {
-        calls++;
-        started.resolve();
-        await release.promise;
-        return new HttpResponse(null, { status: 503 });
-      }),
-    );
-    const owner = createEnrichmentSession();
-    const joined = createEnrichmentSession();
-    const first = owner.finish(titles);
-    await started.promise;
-    const second = joined.finish(titles);
-    release.resolve();
-    await Promise.all([first, second]);
-    expect(calls).toBe(1);
-    expect(owner.failed).toBe(true);
-    expect(joined.failed).toBe(true);
-  });
-
-  it("streams full 250-title batches early and skips IMDb for titles fresh in previous", async () => {
-    const ids = Array.from({ length: 510 }, freshId);
-    for (const id of ids) imdb.titles.set(id, meta(id));
-    const prevGate =
-      Promise.withResolvers<
-        Map<string, StremioMeta & { enrichedAt?: string }>
-      >();
-
-    const session = createEnrichmentSession(prevGate.promise, {
-      expectedCount: ids.length,
-    });
-    session.enqueue(ids.slice(0, 300).map((imdbId) => ({ imdbId })));
-    await Promise.resolve();
-    expect(titleBatches()).toEqual([]);
-
-    prevGate.resolve(
-      new Map([[ids[0], fresh(meta(ids[0], { name: "Prev" }))]]),
-    );
-    await vi.waitFor(() => expect(titleBatches()).toHaveLength(1));
-    expect(titleBatches()[0]).toEqual(ids.slice(1, 251));
-
-    session.enqueue(ids.slice(300).map((imdbId) => ({ imdbId })));
-    const result = await session.finish(ids.map((imdbId) => ({ imdbId })));
-
-    expect([...result.keys()]).toEqual(ids);
-    expect(result.get(ids[0])?.name).toBe("Prev");
-    expect(titleBatches()).toEqual([
-      ids.slice(1, 251),
-      ids.slice(251, 501),
-      ids.slice(501),
-    ]);
-  });
-
-  it("lets a shorter bulk import finish ahead of a longer queued import in the 5-slot pool", async () => {
-    const longIds = Array.from({ length: 2_500 }, freshId);
-    const mediumIds = Array.from({ length: 300 }, freshId);
-    for (const id of [...longIds, ...mediumIds]) imdb.titles.set(id, meta(id));
-
-    const firstWave: PromiseWithResolvers<void>[] = [];
-    const waveFull = Promise.withResolvers<void>();
-    const seenOrder: string[] = [];
-    server.use(
-      http.post(IMDB_GRAPHQL, async ({ request }) => {
-        const body = await request.clone().text();
-        const label =
-          body.includes(mediumIds[0]) || body.includes(mediumIds[250])
-            ? "medium"
-            : "long";
-        seenOrder.push(label);
-        if (firstWave.length < 5) {
-          const gate = Promise.withResolvers<void>();
-          firstWave.push(gate);
-          if (firstWave.length === 5) waveFull.resolve();
-          await gate.promise;
-        }
-        return imdb.answer(request);
-      }),
-    );
-
-    const longWork = enrichTitles(longIds.map((imdbId) => ({ imdbId })));
-    await waveFull.promise;
-
-    const mediumWork = enrichTitles(mediumIds.map((imdbId) => ({ imdbId })));
-    for (const gate of firstWave) gate.resolve();
-
-    const [longRes, mediumRes] = await Promise.all([longWork, mediumWork]);
-    expect(longRes.size).toBe(2_500);
-    expect(mediumRes.size).toBe(300);
-    expect(seenOrder.slice(0, 5)).toEqual([
-      "long",
-      "long",
-      "long",
-      "long",
-      "long",
-    ]);
-    expect(seenOrder.slice(5, 7)).toEqual(["medium", "medium"]);
   });
 });

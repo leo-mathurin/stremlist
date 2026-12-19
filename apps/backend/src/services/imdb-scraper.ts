@@ -1,4 +1,5 @@
 import { timeCatalogCall } from "../lib/catalog-timing";
+import { currentReadQueue } from "../providers/read-priority";
 import {
   FACEBOOK_EXTERNAL_HIT_USER_AGENT,
   IMDB_RATINGS_REF_PATTERN,
@@ -7,20 +8,13 @@ import { CHART_BY_ID, isChartId } from "@stremlist/shared/imdb-charts";
 import type { ChartEntry } from "@stremlist/shared/imdb-charts";
 import type { StremioMeta, CatalogData } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
-import { limitConcurrency } from "../lib/concurrency";
-import {
-  ReversePageUnsupportedError,
-  SourceUnavailableError,
-  type ProviderContext,
-  type SourcePage,
-} from "../providers/types";
-import { currentReadQueue } from "../providers/read-priority";
 import { HttpError } from "../providers/http";
+import { ReversePageUnsupportedError } from "../providers/types";
 
 const GRAPHQL_ENDPOINT = "https://api.graphql.imdb.com/";
 const GRAPHQL_CLIENT_NAME = "imdb-next-desktop";
 
-export const IMDB_LIST_PAGE_SIZE = 750;
+const PAGE_SIZE = 750;
 export const FIRST_CATALOG_PAGE_SIZE = 400;
 const REVERSE_LIST_ORDER = { by: "LIST_ORDER", order: "DESC" };
 const IMDB_CURSOR_WINDOW_SIZE = 10_000;
@@ -30,8 +24,8 @@ const MAX_RATINGS = IMDB_CURSOR_WINDOW_SIZE;
 function pagesFor(maxItems: number) {
   return (
     Math.floor(maxItems / IMDB_CURSOR_WINDOW_SIZE) *
-      Math.ceil(IMDB_CURSOR_WINDOW_SIZE / IMDB_LIST_PAGE_SIZE) +
-    Math.ceil((maxItems % IMDB_CURSOR_WINDOW_SIZE) / IMDB_LIST_PAGE_SIZE)
+      Math.ceil(IMDB_CURSOR_WINDOW_SIZE / PAGE_SIZE) +
+    Math.ceil((maxItems % IMDB_CURSOR_WINDOW_SIZE) / PAGE_SIZE)
   );
 }
 
@@ -39,24 +33,20 @@ function getPageSize(itemsFetched: number, targetItems: number) {
   const remaining = targetItems - itemsFetched;
   const cursorWindowRemaining =
     IMDB_CURSOR_WINDOW_SIZE - (itemsFetched % IMDB_CURSOR_WINDOW_SIZE);
-  return Math.min(IMDB_LIST_PAGE_SIZE, remaining, cursorWindowRemaining);
+  return Math.min(PAGE_SIZE, remaining, cursorWindowRemaining);
 }
 
-const LIGHT_TITLE_FRAGMENT = `
+const TITLE_FRAGMENT = `
   id
   titleText { text }
   titleType { text }
   releaseYear { year }
   releaseDate { year month day }
   ratingsSummary { aggregateRating }
-  runtime { seconds }
-`;
-
-const TITLE_FRAGMENT = `
-  ${LIGHT_TITLE_FRAGMENT}
   titleGenres { genres { genre { text } } }
   plot { plotText { plainText } }
   primaryImage { url }
+  runtime { seconds }
   principalCredits {
     category { id }
     credits(limit: 5) {
@@ -64,43 +54,6 @@ const TITLE_FRAGMENT = `
     }
   }
 `;
-
-export const IMDB_SORT_INDEX_LIMIT = IMDB_CURSOR_WINDOW_SIZE;
-const SORT_INDEX_PAGE_SIZE = 1_000;
-
-const SORT_SELECTION = {
-  title: "titleText { text }",
-  year: "releaseYear { year }",
-  released: "releaseDate { year month day }",
-  rating: "ratingsSummary { aggregateRating }",
-  runtime: "runtime { seconds }",
-};
-export type ImdbSortIndexField = keyof typeof SORT_SELECTION;
-
-function buildSortIndexQuery(
-  isList: boolean,
-  fields: readonly ImdbSortIndexField[],
-) {
-  const signature = isList
-    ? "ListSortIndex($listId: ID!, $first: Int!, $after: String)"
-    : "WatchListSortIndex($urConst: ID!, $first: Int!, $after: String)";
-  const list = isList
-    ? "list(id: $listId)"
-    : "predefinedList(classType: WATCH_LIST, userId: $urConst)";
-  return `query ${signature} {
-    ${list} {
-      id
-      visibility { id }
-      titleListItemSearch(first: $first, after: $after) {
-        total
-        pageInfo { hasNextPage endCursor }
-        edges {
-          listItem: title { id titleType { text } ${fields.map((field) => SORT_SELECTION[field]).join(" ")} }
-        }
-      }
-    }
-  }`;
-}
 
 const WATCHLIST_QUERY = `
   query WatchListPage($urConst: ID!, $first: Int!, $after: String, $sort: TitleListSearchSort) {
@@ -223,19 +176,18 @@ function buildComingSoonQuery(comingSoonType: string, date: string) {
   `;
 }
 
-const VALIDATE_LIST_QUERY = (includeSize = false) => `
+const VALIDATE_LIST_QUERY = `
   query ValidateList($listId: ID!) {
     list(id: $listId) {
       id
       visibility { id }
-      ${includeSize ? "titleListItemSearch(first: 1) { total }" : ""}
     }
   }
 `;
 
 const textSchema = z.object({ text: z.string().nullish() }).nullish();
 
-const lightTitleNodeSchema = z.object({
+const titleNodeSchema = z.object({
   id: z.string(),
   titleText: textSchema,
   titleType: textSchema,
@@ -248,10 +200,6 @@ const lightTitleNodeSchema = z.object({
     })
     .nullish(),
   ratingsSummary: z.object({ aggregateRating: z.number().nullish() }).nullish(),
-  runtime: z.object({ seconds: z.number().nullish() }).nullish(),
-});
-
-const titleNodeSchema = lightTitleNodeSchema.extend({
   titleGenres: z
     .object({
       genres: z.array(z.object({ genre: textSchema })).nullish(),
@@ -263,6 +211,7 @@ const titleNodeSchema = lightTitleNodeSchema.extend({
     })
     .nullish(),
   primaryImage: z.object({ url: z.string().nullish() }).nullish(),
+  runtime: z.object({ seconds: z.number().nullish() }).nullish(),
   principalCredits: z
     .array(
       z.object({
@@ -280,48 +229,16 @@ const titleNodeSchema = lightTitleNodeSchema.extend({
 });
 type TitleNode = z.infer<typeof titleNodeSchema>;
 
-const pageInfoSchema = z.object({
-  hasNextPage: z.boolean().nullish(),
-  endCursor: z.string().nullish(),
-});
-
-const lightListSchema = z.object({
-  id: z.string().nullish(),
-  visibility: z.object({ id: z.string().nullish() }).nullish(),
-  titleListItemSearch: z
-    .object({
-      total: z.number().int().nonnegative().nullish(),
-      pageInfo: pageInfoSchema.nullish(),
-      edges: z.array(z.unknown()).nullish(),
-    })
-    .nullish(),
-});
-
-const graphqlErrorsSchema = z
-  .array(
-    z.object({
-      message: z.string().nullish(),
-      extensions: z.object({ code: z.string().nullish() }).nullish(),
-      path: z.array(z.union([z.string(), z.number()])).nullish(),
-    }),
-  )
-  .nullish();
-
-const lightGraphqlResponseSchema = z.object({
-  data: z
-    .object({
-      predefinedList: lightListSchema.nullish(),
-      list: lightListSchema.nullish(),
-    })
-    .nullish(),
-  errors: graphqlErrorsSchema,
-});
-
 const imdbEdgeSchema = z.object({
   node: z.object({ createdDate: z.string().nullish() }).nullish(),
   listItem: titleNodeSchema,
 });
 type ImdbEdge = z.infer<typeof imdbEdgeSchema>;
+
+const pageInfoSchema = z.object({
+  hasNextPage: z.boolean().nullish(),
+  endCursor: z.string().nullish(),
+});
 
 const titleListItemSearchSchema = z.object({
   total: z.number().nullish(),
@@ -387,7 +304,15 @@ const graphqlResponseSchema = z.object({
       titles: z.array(titleNodeSchema.nullable()).nullish(),
     })
     .nullish(),
-  errors: graphqlErrorsSchema,
+  errors: z
+    .array(
+      z.object({
+        message: z.string().nullish(),
+        path: z.array(z.union([z.string(), z.number()])).nullish(),
+        extensions: z.object({ code: z.string().nullish() }).nullish(),
+      }),
+    )
+    .nullish(),
 });
 type GraphQLResponse = z.infer<typeof graphqlResponseSchema>;
 
@@ -516,8 +441,9 @@ function inspectPublicListPayload<
           (path[1] === "id" || path[1] === "visibility"),
       ) &&
       json.errors.some(({ path }) => path?.[1] === "id")
-    )
+    ) {
       return { status: "not_found" } satisfies PublicListInspection<T>;
+    }
     if (
       list === null &&
       json.errors.every(
@@ -527,8 +453,9 @@ function inspectPublicListPayload<
             error.message ?? "",
           ),
       )
-    )
+    ) {
       return { status: "not_found" } satisfies PublicListInspection<T>;
+    }
     return {
       status: "graphql_error",
       errors: json.errors,
@@ -552,11 +479,11 @@ function inspectPublicListPayload<
   return { status: "public", list } satisfies PublicListInspection<T>;
 }
 
-function requestImdb(
+async function queryImdbGraphQL(
   operationName: string,
   query: string,
   variables: Record<string, unknown>,
-  signal?: AbortSignal,
+  signal = currentReadQueue().refreshSignal,
 ) {
   return timeCatalogCall("imdb", async () => {
     const response = await fetch(GRAPHQL_ENDPOINT, {
@@ -568,24 +495,13 @@ function requestImdb(
       },
       body: JSON.stringify({ operationName, query, variables }),
     });
-    if (variables.sort && response.status === 400)
-      throw new ReversePageUnsupportedError();
-    if (!response.ok)
-      throw new HttpError(response.status, "", GRAPHQL_ENDPOINT);
-    const body: unknown = await response.json();
-    return body;
-  });
-}
 
-async function queryImdbGraphQL(
-  operationName: string,
-  query: string,
-  variables: Record<string, unknown>,
-  signal = currentReadQueue().refreshSignal,
-) {
-  return graphqlResponseSchema.parse(
-    await requestImdb(operationName, query, variables, signal),
-  );
+    if (!response.ok) {
+      throw new HttpError(response.status, "", GRAPHQL_ENDPOINT);
+    }
+
+    return graphqlResponseSchema.parse(await response.json());
+  });
 }
 
 type ValidationResult =
@@ -645,12 +561,11 @@ export async function normalizeImdbUserId(input: string) {
   return resolvePHandle(input);
 }
 
-const VALIDATE_QUERY = (includeSize = false) => `
+const VALIDATE_QUERY = `
   query ValidateWatchlist($urConst: ID!) {
     predefinedList(classType: WATCH_LIST, userId: $urConst) {
       id
       visibility { id }
-      ${includeSize ? "titleListItemSearch(first: 1) { total }" : ""}
     }
   }
 `;
@@ -682,10 +597,7 @@ function validationResult(
   }
 }
 
-export async function validateImdbWatchlist(
-  input: string,
-  onTitleCount?: ProviderContext["onTitleCount"],
-) {
+export async function validateImdbWatchlist(input: string) {
   let userId: string;
   try {
     userId = await normalizeImdbUserId(input);
@@ -696,20 +608,14 @@ export async function validateImdbWatchlist(
     throw error;
   }
 
-  const json = await queryImdbGraphQL(
-    "ValidateWatchlist",
-    VALIDATE_QUERY(!!onTitleCount),
-    {
-      urConst: userId,
-    },
-  );
+  const json = await queryImdbGraphQL("ValidateWatchlist", VALIDATE_QUERY, {
+    urConst: userId,
+  });
   const result = validationResult(
     `Watchlist for ${userId}`,
     json,
     json.data?.predefinedList,
   );
-  const total = json.data?.predefinedList?.titleListItemSearch?.total;
-  if (result.valid && total != null) onTitleCount?.(userId, total);
   return result.valid
     ? ({ valid: true, userId } satisfies ValidationResult)
     : result;
@@ -723,14 +629,14 @@ async function readListPages(
     after: string | null,
   ) => Promise<{ json: GraphQLResponse; list: ImdbList }>,
   maxItems = MAX_ITEMS,
-  cursor?: SourcePage,
   requirePublicVisibility = true,
+  firstPage?: { reverse: boolean },
 ) {
   const edges: ImdbEdge[] = [];
-  let after = cursor?.after ?? null;
-  const offset = cursor?.offset ?? 0;
+  let after: string | null = null;
   let targetItems = maxItems;
   let complete = true;
+  let hasMore = false;
   const truncate = () => {
     complete = false;
     console.warn(
@@ -738,12 +644,11 @@ async function readListPages(
     );
   };
 
-  const maxPages = pagesFor(maxItems) + (cursor ? 1 : 0);
-  for (let page = cursor?.index ?? 0; page < maxPages; page++) {
-    const first =
-      cursor?.index === 0
-        ? FIRST_CATALOG_PAGE_SIZE
-        : getPageSize(offset + edges.length, targetItems);
+  const maxPages = firstPage ? 1 : pagesFor(maxItems);
+  for (let page = 0; page < maxPages; page++) {
+    const first = firstPage
+      ? FIRST_CATALOG_PAGE_SIZE
+      : getPageSize(edges.length, targetItems);
     if (first <= 0) break;
 
     const { json, list } = await readPage(first, after);
@@ -756,7 +661,10 @@ async function readListPages(
         case "not_found":
           throw new Error(errors.notFound);
         case "graphql_error":
-          if (cursor?.reverse && !isTransientGraphQLError(inspected.errors)) {
+          if (
+            firstPage?.reverse &&
+            !isTransientGraphQLError(inspected.errors)
+          ) {
             throw new ReversePageUnsupportedError();
           }
           throw new Error(formatImdbGraphQLError(label, inspected.errors));
@@ -795,29 +703,22 @@ async function readListPages(
         `${label} returned an incomplete IMDb response (missing titleListItemSearch edges).`,
       );
     }
-    targetItems = Math.min(search.total ?? maxItems, maxItems);
     const pageInfo = search.pageInfo;
     if (
-      cursor?.reverse &&
+      firstPage?.reverse &&
       (search.total == null ||
         search.total > maxItems ||
         (pageInfo?.hasNextPage
           ? !pageInfo.endCursor || !search.edges.length
-          : offset + search.edges.length < search.total))
-    )
-      throw new ReversePageUnsupportedError();
-    if (
-      cursor?.total !== undefined &&
-      (search.total !== cursor.total ||
-        (!pageInfo?.hasNextPage &&
-          offset + search.edges.length !== cursor.total))
+          : search.edges.length < search.total))
     ) {
-      complete = false;
+      throw new ReversePageUnsupportedError();
     }
-    const pageCapacity = Math.max(targetItems - offset - edges.length, 0);
+    targetItems = Math.min(search.total ?? maxItems, maxItems);
+    const pageCapacity = Math.max(targetItems - edges.length, 0);
     edges.push(...search.edges.slice(0, pageCapacity));
 
-    if (offset + edges.length >= targetItems) {
+    if (edges.length >= targetItems) {
       if (
         (search.total ?? 0) > maxItems ||
         (targetItems === maxItems && pageInfo?.hasNextPage)
@@ -834,29 +735,25 @@ async function readListPages(
         `${label} returned an incomplete IMDb response (incomplete pagination cursor).`,
       );
     }
+    if (firstPage && pageInfo?.hasNextPage) {
+      complete = false;
+      hasMore = true;
+      break;
+    }
     if (!pageInfo?.hasNextPage || !pageInfo.endCursor) break;
     after = pageInfo.endCursor;
 
     if (page === maxPages - 1) truncate();
-    else if (cursor) {
-      return {
-        items: edges,
-        complete: false,
-        nextPage: {
-          ...cursor,
-          total: search.total ?? undefined,
-          after,
-          offset: offset + edges.length,
-          index: page + 1,
-        },
-      };
-    }
   }
 
-  return { items: edges, complete };
+  const items = firstPage?.reverse ? [...edges].reverse() : edges;
+  return { items, complete, hasMore };
 }
 
-export async function getImdbWatchlist(input: string, page?: SourcePage) {
+export async function getImdbWatchlist(
+  input: string,
+  firstPage?: { reverse: boolean },
+) {
   const userId = await normalizeImdbUserId(input);
   return readListPages(
     `Watchlist for ${userId}`,
@@ -866,12 +763,13 @@ export async function getImdbWatchlist(input: string, page?: SourcePage) {
         urConst: userId,
         first,
         after,
-        ...(page?.reverse ? { sort: REVERSE_LIST_ORDER } : {}),
+        ...(firstPage?.reverse ? { sort: REVERSE_LIST_ORDER } : {}),
       });
       return { json, list: json.data?.predefinedList };
     },
     MAX_ITEMS,
-    page,
+    true,
+    firstPage,
   );
 }
 
@@ -1009,8 +907,8 @@ function convertToStremioFormat(items: ProcessedItem[]) {
 }
 
 interface ImdbListData extends CatalogData {
-  nextPage?: SourcePage;
   complete: boolean;
+  hasMore?: boolean;
   addedAt?: Map<string, string>;
 }
 
@@ -1034,11 +932,14 @@ function toMetas(edges: ImdbEdge[], read: string) {
   return metas;
 }
 
-export async function fetchWatchlist(imdbUserId: string, page?: SourcePage) {
+export async function fetchWatchlist(
+  imdbUserId: string,
+  firstPage?: { reverse: boolean },
+) {
   console.log(`Fetching IMDb watchlist for user ${imdbUserId}...`);
-  const { items, complete, nextPage } = await getImdbWatchlist(
+  const { items, complete, hasMore } = await getImdbWatchlist(
     imdbUserId,
-    page,
+    firstPage,
   );
   const metas = toMetas(
     items,
@@ -1047,7 +948,7 @@ export async function fetchWatchlist(imdbUserId: string, page?: SourcePage) {
   const data: ImdbListData = {
     metas,
     complete,
-    ...(nextPage ? { nextPage } : {}),
+    ...(hasMore ? { hasMore: true } : {}),
     addedAt: addedDates(items),
   };
   return data;
@@ -1068,12 +969,16 @@ async function getChartEdges(entry: ChartEntry) {
         );
 
         if (json.errors?.length) {
-          throw new Error("IMDb returned an incomplete chart response.");
+          throw new Error(
+            formatImdbGraphQLError(`Chart ${entry.id}`, json.errors),
+          );
         }
 
         const chart = json.data?.chartTitles;
         if (!chart) {
-          throw new Error("IMDb returned an incomplete chart response.");
+          throw new Error(
+            `Chart ${entry.id} returned an incomplete IMDb response (missing chartTitles).`,
+          );
         }
 
         for (const edge of chart.edges ?? []) {
@@ -1094,12 +999,16 @@ async function getChartEdges(entry: ChartEntry) {
       const json = await queryImdbGraphQL("BoxOffice", BOX_OFFICE_QUERY, {});
 
       if (json.errors?.length) {
-        throw new Error("IMDb returned an incomplete chart response.");
+        throw new Error(
+          formatImdbGraphQLError(`Chart ${entry.id}`, json.errors),
+        );
       }
 
       const releases = json.data?.topGrossingReleases;
       if (!releases) {
-        throw new Error("IMDb returned an incomplete chart response.");
+        throw new Error(
+          `Chart ${entry.id} returned an incomplete IMDb response (missing topGrossingReleases).`,
+        );
       }
 
       const edges: ImdbEdge[] = [];
@@ -1122,12 +1031,16 @@ async function getChartEdges(entry: ChartEntry) {
       });
 
       if (json.errors?.length) {
-        throw new Error("IMDb returned an incomplete chart response.");
+        throw new Error(
+          formatImdbGraphQLError(`Chart ${entry.id}`, json.errors),
+        );
       }
 
       const comingSoon = json.data?.comingSoon;
       if (!comingSoon) {
-        throw new Error("IMDb returned an incomplete chart response.");
+        throw new Error(
+          `Chart ${entry.id} returned an incomplete IMDb response (missing comingSoon).`,
+        );
       }
 
       return (comingSoon.edges ?? []).map((edge) => ({ listItem: edge.node }));
@@ -1148,24 +1061,14 @@ export async function fetchChart(sourceId: string) {
   return data;
 }
 
-export async function validateImdbList(
-  listId: string,
-  onTitleCount?: ProviderContext["onTitleCount"],
-) {
-  const json = await queryImdbGraphQL(
-    "ValidateList",
-    VALIDATE_LIST_QUERY(!!onTitleCount),
-    {
-      listId,
-    },
-  );
-  const result = validationResult(`List ${listId}`, json, json.data?.list);
-  const total = json.data?.list?.titleListItemSearch?.total;
-  if (result.valid && total != null) onTitleCount?.(listId, total);
-  return result;
+export async function validateImdbList(listId: string) {
+  const json = await queryImdbGraphQL("ValidateList", VALIDATE_LIST_QUERY, {
+    listId,
+  });
+  return validationResult(`List ${listId}`, json, json.data?.list);
 }
 
-export function getImdbList(listId: string, page?: SourcePage) {
+export function getImdbList(listId: string, firstPage?: { reverse: boolean }) {
   return readListPages(
     `List ${listId}`,
     { private: ERROR_LIST_PRIVATE, notFound: ERROR_LIST_NOT_FOUND },
@@ -1174,23 +1077,27 @@ export function getImdbList(listId: string, page?: SourcePage) {
         listId,
         first,
         after,
-        ...(page?.reverse ? { sort: REVERSE_LIST_ORDER } : {}),
+        ...(firstPage?.reverse ? { sort: REVERSE_LIST_ORDER } : {}),
       });
       return { json, list: json.data?.list };
     },
     MAX_ITEMS,
-    page,
+    true,
+    firstPage,
   );
 }
 
-export async function fetchList(listId: string, page?: SourcePage) {
+export async function fetchList(
+  listId: string,
+  firstPage?: { reverse: boolean },
+) {
   console.log(`Fetching IMDb list ${listId}...`);
-  const { items, complete, nextPage } = await getImdbList(listId, page);
+  const { items, complete, hasMore } = await getImdbList(listId, firstPage);
   const metas = toMetas(items, `list data received from IMDb for ${listId}`);
   const data: ImdbListData = {
     metas,
     complete,
-    ...(nextPage ? { nextPage } : {}),
+    ...(hasMore ? { hasMore: true } : {}),
     addedAt: addedDates(items),
   };
   return data;
@@ -1223,7 +1130,7 @@ export async function validateImdbRatings(input: string) {
   if (!hasForbiddenError(json.errors)) {
     throw new Error(`IMDb could not check the ratings of ${userId}`);
   }
-  const owner = await queryImdbGraphQL("ValidateWatchlist", VALIDATE_QUERY(), {
+  const owner = await queryImdbGraphQL("ValidateWatchlist", VALIDATE_QUERY, {
     urConst: userId,
   });
   if (owner.errors?.length && !hasForbiddenError(owner.errors)) {
@@ -1285,7 +1192,6 @@ export async function getImdbRatings(input: string) {
       };
     },
     MAX_RATINGS,
-    undefined,
     false,
   );
 }
@@ -1313,150 +1219,27 @@ const TITLES_BY_ID_QUERY = `
   }
 `;
 
-export const IMDB_TITLES_BATCH_SIZE = 250;
-export const IMDB_BULK_TITLE_SLOTS = 5;
-const withBulkTitleSlot = limitConcurrency(IMDB_BULK_TITLE_SLOTS);
-export const IMDB_SHORT_TITLE_SLOTS = 8;
-const withShortTitleSlot = limitConcurrency(IMDB_SHORT_TITLE_SLOTS);
-
-async function fetchRawTitleBatch(ids: string[], signal?: AbortSignal) {
-  if (signal?.aborted) {
-    throw signal.reason ?? new DOMException("Aborted", "AbortError");
-  }
-  const json = await queryImdbGraphQL(
-    "TitlesById",
-    TITLES_BY_ID_QUERY,
-    { ids },
-    signal,
-  );
-  const nodes = (json.data?.titles ?? []).filter(
-    (node): node is TitleNode => !!node?.id && !!node.titleText,
-  );
-  return convertToStremioFormat(
-    processWatchlist(nodes.map((listItem) => ({ listItem }))),
-  );
-}
-
-export async function fetchTitleBatch(
-  ids: string[],
-  options: {
-    bulk?: boolean;
-    priority?: number | (() => number);
-    signal?: AbortSignal;
-  } = {},
-) {
-  if (ids.length === 0) return [];
-  return options.bulk
-    ? withBulkTitleSlot(
-        () => fetchRawTitleBatch(ids, options.signal),
-        options.priority ?? 0,
-      )
-    : withShortTitleSlot(() => fetchRawTitleBatch(ids, options.signal));
-}
+const TITLES_BATCH_SIZE = 250;
 
 /**
- * Fetches the lightweight sorting index of a public IMDb `ls`/`ur` list in a
- * bounded sequence of pages, requesting only `id`,
- * `titleType`, and the specified sort/tie-break fields.
- *
- * Throws `SourceUnavailableError("private" | "not_found")` when IMDb reports a
- * private or missing list. Returns `null` on any truncation, unconfirmed
- * visibility, non-FORBIDDEN error, malformed response, or transport failure so
- * the caller falls back cleanly to the full paginated scraper.
+ * Full Stremio metadata for IMDb IDs, in batches. Used by the shared
+ * enrichment step for Providers that only give IMDb IDs. Unknown IDs and
+ * non-video titles (episodes, games…) are left out of the result.
  */
-export async function fetchImdbListSortIndex(
-  sourceRef: string,
-  signal?: AbortSignal,
-  fields: readonly ImdbSortIndexField[] = [
-    "title",
-    "year",
-    "released",
-    "rating",
-    "runtime",
-  ],
-) {
-  if (!/^(?:ls|ur)\d+$/u.test(sourceRef)) return null;
-  if (signal?.aborted) return null;
-
-  const isList = isListId(sourceRef);
-  const operationName = isList ? "ListSortIndex" : "WatchListSortIndex";
-  const query = buildSortIndexQuery(isList, fields);
-  const target = isList ? { listId: sourceRef } : { urConst: sourceRef };
-  const shape = lightTitleNodeSchema.pick({
-    id: true,
-    titleType: true,
-    ...(fields.includes("title") && { titleText: true }),
-    ...(fields.includes("year") && { releaseYear: true }),
-    ...(fields.includes("released") && { releaseDate: true }),
-    ...(fields.includes("rating") && { ratingsSummary: true }),
-    ...(fields.includes("runtime") && { runtime: true }),
-  });
-  const page = z.array(z.object({ listItem: shape }));
-  const metas: StremioMeta[] = [];
-  const cursors = new Set<string>();
-  let total: number | undefined;
-  let received = 0;
-  let after: string | undefined;
-  while (!signal?.aborted) {
-    const first = Math.min(
-      SORT_INDEX_PAGE_SIZE,
-      (total ?? IMDB_SORT_INDEX_LIMIT) - received,
+export async function fetchTitlesByIds(imdbIds: string[]) {
+  const result = new Map<string, StremioMeta>();
+  for (let start = 0; start < imdbIds.length; start += TITLES_BATCH_SIZE) {
+    const ids = imdbIds.slice(start, start + TITLES_BATCH_SIZE);
+    const json = await queryImdbGraphQL("TitlesById", TITLES_BY_ID_QUERY, {
+      ids,
+    });
+    const nodes = (json.data?.titles ?? []).filter(
+      (node): node is TitleNode => !!node?.id && !!node.titleText,
     );
-    const variables = { ...target, first, after };
-    let body: unknown;
-    try {
-      body = await requestImdb(operationName, query, variables, signal);
-    } catch {
-      return null;
-    }
-
-    const parsed = lightGraphqlResponseSchema.safeParse(body);
-    if (!parsed.success) return null;
-
-    const json = parsed.data;
-    const privateMessage = isList ? ERROR_LIST_PRIVATE : ERROR_PRIVATE;
-    const notFoundMessage = isList ? ERROR_LIST_NOT_FOUND : ERROR_NOT_FOUND;
-
-    const inspected = inspectPublicListPayload(
-      json,
-      isList ? json.data?.list : json.data?.predefinedList,
+    const metas = convertToStremioFormat(
+      processWatchlist(nodes.map((listItem) => ({ listItem }))),
     );
-    if (inspected.status === "private") {
-      throw new SourceUnavailableError("private", privateMessage);
-    }
-    if (inspected.status === "not_found") {
-      throw new SourceUnavailableError("not_found", notFoundMessage);
-    }
-    if (inspected.status !== "public") return null;
-
-    const search = inspected.list.titleListItemSearch;
-
-    if (
-      !search ||
-      search.total == null ||
-      search.total > IMDB_SORT_INDEX_LIMIT ||
-      (total !== undefined && total !== search.total) ||
-      search.pageInfo?.hasNextPage == null ||
-      !search.edges
-    )
-      return null;
-    total = search.total;
-    received += search.edges.length;
-    if (received > total) return null;
-    const parsedEdges = page.safeParse(search.edges);
-    if (!parsedEdges.success) return null;
-    metas.push(...convertToStremioFormat(processWatchlist(parsedEdges.data)));
-
-    if (!search.pageInfo.hasNextPage) return received === total ? metas : null;
-    after = search.pageInfo.endCursor ?? undefined;
-    if (
-      !after ||
-      cursors.has(after) ||
-      received === total ||
-      search.edges.length !== first
-    )
-      return null;
-    cursors.add(after);
+    for (const meta of metas) result.set(meta.id, meta);
   }
-  return null;
+  return result;
 }

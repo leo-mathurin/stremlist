@@ -19,11 +19,7 @@ import {
 } from "../providers/types";
 import type { AccountAccess } from "./accounts";
 import { getConnectionAccess } from "./connections";
-import {
-  forgetPublicImdbSource,
-  rememberImdbSize,
-  warmPublicImdbSource,
-} from "./public-source-reads";
+import { forgetPublicImdbSource } from "./public-source-reads";
 
 const CHECK_WAIT_MS = 10_000;
 
@@ -91,11 +87,7 @@ export async function resolveSourceLink(
     const adapter = getProvider(provider);
     const result = await withReadPriority(
       "interactive",
-      () =>
-        adapter.validateSource(parsed.sourceRef, {
-          connection,
-          onTitleCount: provider === "imdb" ? rememberImdbSize : undefined,
-        }),
+      () => adapter.validateSource(parsed.sourceRef, { connection }),
       readQueue({
         maxWaitMs: CHECK_WAIT_MS,
         answerAtMs: QUEUE_STATE_MIN_MS,
@@ -105,9 +97,6 @@ export async function resolveSourceLink(
     if (!result.ok) return refuse(result.reason);
     if (result.ref.length > SOURCE_REF_MAX_LENGTH) {
       return { ok: false as const, reason: "too_long" as const };
-    }
-    if (provider === "imdb" && !requiresConnection) {
-      warmPublicImdbSource(adapter, result.ref);
     }
     return {
       ok: true as const,

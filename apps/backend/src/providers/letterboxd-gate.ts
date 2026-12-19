@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { scheduleBackgroundTask } from "../lib/background";
 import { sendHeartbeat } from "../lib/heartbeat";
-import { gateStatus, reportOutcome, takeTurn } from "./letterboxd-rpcs";
+import { supabase } from "../lib/supabase";
 import type { LetterboxdRequestDetails } from "./letterboxd-request-log";
 import {
   letterboxdRecordArgs,
@@ -91,7 +91,10 @@ async function heartbeat(failure: string | null) {
 }
 
 async function letterboxdGateStatus() {
-  const { data, error } = await gateStatus(letterboxdTargetRate(), GATE);
+  const { data, error } = await supabase.rpc("letterboxd_gate_status", {
+    p_target: letterboxdTargetRate(),
+    p_gate: GATE,
+  });
   if (error) throw unreadable();
   return statusSchema.parse(data);
 }
@@ -124,7 +127,21 @@ async function report(
     p_probe: probe,
     p_gate: GATE,
   };
-  const { data, error } = await reportOutcome(args, record);
+  let { data, error } = record
+    ? await supabase.rpc("letterboxd_report_and_record", { ...args, ...record })
+    : await supabase.rpc("letterboxd_report", args);
+  if (record && error?.code === "PGRST202") {
+    ({ data, error } = await supabase.rpc("letterboxd_report", args));
+    if (!error) {
+      const { error: logError } = await supabase.rpc(
+        "letterboxd_record",
+        record,
+      );
+      if (logError) {
+        console.error("Logging a Letterboxd request failed:", logError.message);
+      }
+    }
+  }
   if (error) {
     console.error("Recording a Letterboxd request failed:", error.message);
     return;
@@ -257,7 +274,12 @@ export async function withLetterboxdPermit<T>(
   let slot: z.infer<typeof takeSchema>;
   for (;;) {
     queue.refreshSignal?.throwIfAborted();
-    const { data, error } = await takeTurn(target, lane, queue.ticket, GATE);
+    const { data, error } = await supabase.rpc("letterboxd_take_turn", {
+      p_target: target,
+      p_priority: lane,
+      p_ticket: queue.ticket,
+      p_gate: GATE,
+    });
     if (error) throw unreadable();
     slot = takeSchema.parse(data);
     if (lane !== "background") queue.ticket = slot.ticket;

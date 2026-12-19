@@ -1,7 +1,5 @@
 import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
-import { limitConcurrency } from "../lib/concurrency";
 import { LruCache } from "../lib/lru";
-import { postgres, sqlRead } from "../lib/postgres";
 import { supabase } from "../lib/supabase";
 import { isProviderEnabled } from "../providers/kill-switch";
 import type {
@@ -13,7 +11,6 @@ import type {
 const UNRESOLVED_RETRY_MS = 24 * 60 * 60_000;
 const MAX_STRATEGY_ENTRIES_PER_REFRESH = 300;
 const CACHE_QUERY_CHUNK = 200;
-const SQL_QUERY_CHUNK = 500;
 const STRATEGY_CHUNK = 50;
 
 const resolvedIds = new LruCache<string, string>({
@@ -36,10 +33,6 @@ interface ResolvedEntry {
 interface ResolveOptions {
   /** Stop starting new chunks after this long; the rest waits for a refresh. */
   budgetMs: number;
-  /** A large list stays off the short lookup queue even on its first page. */
-  bulk?: boolean;
-  /** Called as chunks of entries gain an IMDb ID so enrichment can overlap. */
-  onResolved?: (entries: ResolvedEntry[]) => void;
 }
 
 interface ResolutionResult {
@@ -58,196 +51,41 @@ function cacheKey(key: ResolutionKey) {
   return `${key.namespace}\u0000${key.externalId}`;
 }
 
-const withBulkLookupSlot = limitConcurrency(1);
-const withShortLookupSlot = limitConcurrency(1);
-
-async function loadSqlRows(namespace: string, ids: string[], bulk: boolean) {
-  const sql = postgres;
-  if (!sql) return null;
-  return sqlRead(
-    sql<CacheRow[]>`
-      select external_id, imdb_id, retry_after::text
-      from public.title_id_map
-      where namespace = ${namespace}
-        and external_id = any(${sql.array(ids, "TEXT")}::text[])
-    `,
-    bulk ? "bulk" : "titles",
-  );
-}
-
-async function loadPostgrestRows(namespace: string, ids: string[]) {
-  const rows: CacheRow[] = [];
-  let size = Math.min(CACHE_QUERY_CHUNK, ids.length);
-  for (let start = 0; start < ids.length;) {
-    const { data, error, status } = await supabase
-      .from("title_id_map")
-      .select("external_id, imdb_id, retry_after")
-      .eq("namespace", namespace)
-      .in("external_id", ids.slice(start, start + size));
-    if (status === 414 && size > 1) {
-      size = Math.floor(size / 2);
-      continue;
-    }
-    if (error)
-      console.error("Failed to read the title ID cache:", error.message);
-    else rows.push(...data);
-    start += size;
-  }
-  return rows;
-}
-
-async function loadRows(namespace: string, ids: string[], bulk: boolean) {
-  if (postgres) {
-    const read = () => loadSqlRows(namespace, ids, bulk);
-    const rows = bulk ? await read() : await withShortLookupSlot(read);
-    if (rows) return rows;
-  }
-  return loadPostgrestRows(namespace, ids);
-}
-
-type ChunkListener = (chunk: { key: string; imdbId: string }[]) => void;
-
-interface ActiveBatch {
-  ids: string[];
-  read: Promise<Map<string, CacheRow>>;
-  listeners: Set<ChunkListener>;
-}
-
-function lookupLane() {
-  return {
-    loading: new Map<string, ActiveBatch>(),
-    batches: new Map<string, ActiveBatch>(),
-  };
-}
-const shortLookups = lookupLane();
-
-async function loadBatch(
-  lane: ReturnType<typeof lookupLane>,
-  namespace: string,
-  ids: string[],
-  listeners: Set<ChunkListener>,
-) {
-  const { loading, batches } = lane;
-  await Promise.resolve();
-  if (batches.get(namespace)?.ids === ids) batches.delete(namespace);
-  const rows = new Map<string, CacheRow>();
-  const size = postgres ? SQL_QUERY_CHUNK : CACHE_QUERY_CHUNK;
-  if (ids.length > size) ids.sort();
-
-  const recordChunk = (chunkRows: CacheRow[]) => {
-    const resolvedChunk: { key: string; imdbId: string }[] = [];
-    for (const row of chunkRows) {
-      const key = cacheKey({ namespace, externalId: row.external_id });
-      rows.set(key, row);
-      if (row.imdb_id) {
-        resolvedIds.set(key, row.imdb_id);
-        if (listeners.size > 0) {
-          resolvedChunk.push({ key, imdbId: row.imdb_id });
-        }
-      }
-    }
-    if (resolvedChunk.length > 0 && listeners.size > 0) {
-      for (const listener of listeners) listener(resolvedChunk);
-    }
-  };
-
-  try {
-    if (postgres && lane !== shortLookups) {
-      let offset = 0;
-      while (offset < ids.length) {
-        await withBulkLookupSlot(
-          async () => {
-            while (offset < ids.length) {
-              const chunk = ids.slice(offset, offset + size);
-              offset += chunk.length;
-              recordChunk(await loadRows(namespace, chunk, true));
-              if (
-                offset < ids.length &&
-                withBulkLookupSlot.hasHigherPriority(ids.length - offset)
-              ) {
-                break;
-              }
-            }
-          },
-          () => ids.length - offset,
-        );
-      }
-    } else {
-      for (let i = 0; i < ids.length; i += size) {
-        recordChunk(await loadRows(namespace, ids.slice(i, i + size), false));
-      }
-    }
-    return rows;
-  } finally {
-    for (const externalId of ids)
-      loading.delete(cacheKey({ namespace, externalId }));
-  }
-}
-
-async function readCache(
-  keys: ResolutionKey[],
-  onChunk?: ChunkListener,
-  bulk = false,
-) {
-  const lane =
-    !bulk && keys.length <= CACHE_QUERY_CHUNK ? shortLookups : lookupLane();
-  const { loading, batches } = lane;
-  const reads = new Map<ActiveBatch, Set<string>>();
+async function readCache(keys: ResolutionKey[]) {
+  const byNamespace = new Map<string, string[]>();
   for (const key of keys) {
-    const id = cacheKey(key);
-    let active = loading.get(id);
-    if (!active) {
-      const { namespace, externalId } = key;
-      let batch = batches.get(namespace);
-      if (!batch) {
-        const ids: string[] = [];
-        const listeners = new Set<ChunkListener>();
-        batch = {
-          ids,
-          listeners,
-          read: loadBatch(lane, namespace, ids, listeners),
-        };
-        batches.set(namespace, batch);
-      }
-      batch.ids.push(externalId);
-      if (lane === shortLookups && batch.ids.length === CACHE_QUERY_CHUNK) {
-        batches.delete(namespace);
-      }
-      active = batch;
-      loading.set(id, active);
-    }
-    let requested = reads.get(active);
-    if (!requested) {
-      requested = new Set();
-      reads.set(active, requested);
-    }
-    requested.add(id);
+    const ids = byNamespace.get(key.namespace);
+    if (ids) ids.push(key.externalId);
+    else byNamespace.set(key.namespace, [key.externalId]);
   }
+
   const rows = new Map<string, CacheRow>();
-  await Promise.all(
-    Array.from(reads, async ([active, requested]) => {
-      let listener: ChunkListener | undefined;
-      if (onChunk) {
-        listener = (chunk) => {
-          const matched: { key: string; imdbId: string }[] = [];
-          for (const item of chunk) {
-            if (requested.has(item.key)) matched.push(item);
-          }
-          if (matched.length > 0) onChunk(matched);
-        };
-        active.listeners.add(listener);
+  for (const [namespace, externalIds] of byNamespace) {
+    const unique = [...new Set(externalIds)];
+    if (unique.length > CACHE_QUERY_CHUNK) unique.sort();
+    let size = Math.min(CACHE_QUERY_CHUNK, unique.length);
+    for (let start = 0; start < unique.length;) {
+      const { data, error, status } = await supabase
+        .from("title_id_map")
+        .select("external_id, imdb_id, retry_after")
+        .eq("namespace", namespace)
+        .in("external_id", unique.slice(start, start + size));
+      if (status === 414 && size > 1) {
+        size = Math.floor(size / 2);
+        continue;
       }
-      try {
-        const batch = await active.read;
-        for (const key of requested) {
-          const row = batch.get(key);
-          if (row) rows.set(key, row);
+      if (error) {
+        console.error("Failed to read the title ID cache:", error.message);
+      } else {
+        for (const row of data) {
+          const id = cacheKey({ namespace, externalId: row.external_id });
+          rows.set(id, row);
+          if (row.imdb_id) resolvedIds.set(id, row.imdb_id);
         }
-      } finally {
-        if (listener) active.listeners.delete(listener);
       }
-    }),
-  );
+      start += size;
+    }
+  }
   return rows;
 }
 
@@ -306,56 +144,16 @@ export async function resolveEntries(
   );
 
   const pending: { index: number; key: ResolutionKey }[] = [];
-  const pendingByKey = options.onResolved
-    ? new Map<string, SourceEntry[]>()
-    : null;
-  const alreadyResolved: ResolvedEntry[] = [];
   entries.forEach((entry, index) => {
-    const existingImdbId = imdbIds[index];
-    if (existingImdbId) {
-      if (options.onResolved) {
-        alreadyResolved.push({ imdbId: existingImdbId, entry });
-      }
-      return;
-    }
+    if (imdbIds[index]) return;
     const key = adapter.resolutionKey?.(entry);
     if (!key) return;
-    const id = cacheKey(key);
-    const known = resolvedIds.get(id);
-    if (known) {
-      imdbIds[index] = known;
-      if (options.onResolved) alreadyResolved.push({ imdbId: known, entry });
-    } else {
-      pending.push({ index, key });
-      if (pendingByKey) {
-        const list = pendingByKey.get(id);
-        if (list) list.push(entry);
-        else pendingByKey.set(id, [entry]);
-      }
-    }
+    const known = resolvedIds.get(cacheKey(key));
+    if (known) imdbIds[index] = known;
+    else pending.push({ index, key });
   });
-  if (alreadyResolved.length > 0) options.onResolved?.(alreadyResolved);
 
-  const onChunk: ChunkListener | undefined =
-    options.onResolved && pendingByKey
-      ? (chunk) => {
-          const matched: ResolvedEntry[] = [];
-          for (const { key, imdbId } of chunk) {
-            const matchedEntries = pendingByKey.get(key);
-            if (!matchedEntries) continue;
-            for (const entry of matchedEntries) {
-              matched.push({ imdbId, entry });
-            }
-          }
-          if (matched.length > 0) options.onResolved?.(matched);
-        }
-      : undefined;
-
-  const cached = await readCache(
-    pending.map(({ key }) => key),
-    onChunk,
-    options.bulk,
-  );
+  const cached = await readCache(pending.map(({ key }) => key));
   const now = Date.now();
   const toResolve: { index: number; key: ResolutionKey }[] = [];
   for (const item of pending) {

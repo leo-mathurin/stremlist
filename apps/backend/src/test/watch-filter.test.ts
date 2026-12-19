@@ -16,6 +16,7 @@ import { deflateSync } from "node:zlib";
 import { http, HttpResponse } from "msw";
 import { beforeEach, afterEach, vi, expect, it } from "vite-plus/test";
 import app from "../index";
+import { invalidateAccountContext } from "../services/account-context";
 import { catalogSettingsSchema } from "../services/catalog-settings";
 import { encryptSecret } from "../lib/crypto";
 import {
@@ -251,12 +252,14 @@ it("hides detections on New titles independently of their source and restores th
     position: 0,
     catalogSettings: { hideWatched: true },
   };
+  invalidateAccountContext(accountId);
   expect(ids(await newTitles())).toEqual([]);
   const source = await app.request(
     "/" + accountId + "/catalog/movie/wl-" + LIST_IDS[0] + "-movie.json",
   );
   expect(ids((await readJson(source, metasBody)).metas)).toEqual([film.id]);
   db.getTable("accounts")[0].new_titles_settings = null;
+  invalidateAccountContext(accountId);
   expect(ids(await newTitles())).toEqual([film.id]);
 });
 
