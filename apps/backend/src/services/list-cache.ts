@@ -194,6 +194,27 @@ const catalogMemoryCache = new LruCache<string, CatalogObject>({
   maxWeight: CATALOG_MEMORY_MAX_WEIGHT,
   ttlMs: MEMORY_CACHE_TTL_MS,
 });
+const pageMetas = new LruCache<string, { source: string; metas: SourceMeta[] }>(
+  {
+    maxEntries: 256,
+    maxWeight: 8 * 1024 * 1024,
+    ttlMs: MEMORY_CACHE_TTL_MS,
+  },
+);
+
+/** Keep first-page metas in memory until deferred R2 publication finishes. */
+export function rememberPageMetas(
+  listId: string,
+  source: CacheSource,
+  metas: SourceMeta[],
+) {
+  if (metas.length === 0) return;
+  pageMetas.set(
+    listId,
+    { source: sourceKey(source), metas },
+    { weight: JSON.stringify(metas).length },
+  );
+}
 interface InFlightManifestRead {
   promise: Promise<CacheManifest | null>;
   invalidate: () => void;
@@ -586,6 +607,12 @@ export interface WriteCachedListOptions {
    * resurrect a deleted list or clobber a different source/connection.
    */
   onlyUpdateExisting?: boolean;
+  /**
+   * Only create a manifest when no manifest or deletion marker exists in R2;
+   * prevents a deferred write from resurrecting a deleted list or clobbering
+   * a newer generation.
+   */
+  createOnly?: boolean;
 }
 
 export async function writeCachedList(
@@ -606,6 +633,10 @@ export async function writeCachedList(
 
   const metas = uniqueMetas(listData.metas);
   if (metas.length === 0) {
+    if (options?.createOnly) {
+      const current = await readManifestFromR2(listId);
+      if (current.manifest !== null || current.etag !== undefined) return null;
+    }
     if (options?.onlyUpdateExisting) {
       const current = await readManifestFromR2(listId);
       if (!matchesExistingPublicSource(current.manifest)) return null;
@@ -636,8 +667,10 @@ export async function writeCachedList(
   for (let attempt = 1; ; attempt++) {
     const current = await readManifestFromR2(listId);
     if (
-      options?.onlyUpdateExisting &&
-      !matchesExistingPublicSource(current.manifest)
+      (options?.createOnly &&
+        (current.manifest !== null || current.etag !== undefined)) ||
+      (options?.onlyUpdateExisting &&
+        !matchesExistingPublicSource(current.manifest))
     ) {
       if (uploaded) {
         await deleteObsoleteGeneration(listId, uploaded.catalogKey);
@@ -729,6 +762,12 @@ export async function writeCachedList(
       });
     } catch (error) {
       if (isPreconditionFailed(error)) {
+        if (options?.createOnly) {
+          if (uploaded) {
+            await deleteObsoleteGeneration(listId, uploaded.catalogKey);
+          }
+          return null;
+        }
         if (attempt < MAX_MANIFEST_WRITE_ATTEMPTS) continue;
         if (uploaded) {
           await deleteObsoleteGeneration(listId, uploaded.catalogKey);
@@ -740,6 +779,7 @@ export async function writeCachedList(
     catalogMemoryCache.set(nextCatalogKey, catalog, {
       weight: catalogJson.length,
     });
+    pageMetas.delete(listId);
     setMemoryManifest(listId, manifest);
 
     if (
@@ -771,8 +811,26 @@ export async function findCachedMeta(
   const target = `${type}:${id}`;
   try {
     const manifest = await readManifest(listId);
+    if (!manifest) {
+      if (
+        isNewCatalog(listId) &&
+        !(
+          source &&
+          isProviderId(source.provider) &&
+          sourceRequiresConnection(source.provider, source.sourceRef)
+        )
+      ) {
+        const staged = pageMetas.get(listId);
+        if (staged && (!source || staged.source === sourceKey(source))) {
+          return (
+            staged.metas.find((item) => item.type === type && item.id === id) ??
+            null
+          );
+        }
+      }
+      return null;
+    }
     if (
-      !manifest ||
       !hasSortedKey(manifest.metaKeys, target) ||
       !(await servesSource(listId, manifest, source, authorizations))
     )
@@ -807,6 +865,7 @@ export async function deleteCachedList(listId: string) {
 }
 
 async function removeCachedList(listId: string, checked?: ManifestRead) {
+  pageMetas.delete(listId);
   for (const listener of deleteListeners) listener(listId);
   let current: ManifestRead;
   try {
@@ -945,5 +1004,6 @@ export function forgetMemoryCache() {
   inFlightManifestReads.clear();
   manifestMemoryCache.clear();
   catalogMemoryCache.clear();
+  pageMetas.clear();
   inFlightCatalogReads.clear();
 }

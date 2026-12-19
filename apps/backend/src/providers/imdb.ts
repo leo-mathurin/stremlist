@@ -17,14 +17,14 @@ import {
 } from "../services/imdb-scraper";
 import { OWN_LIST_FRESHNESS_MS, SHARED_LIST_FRESHNESS_MS } from "./freshness";
 import type { ProviderAdapter } from "./types";
-import { SourceUnavailableError } from "./types";
+import { ReversePageUnsupportedError, SourceUnavailableError } from "./types";
 
-function readSource(ref: string) {
+function readSource(ref: string, firstPage?: { reverse: boolean }) {
   if (isChartId(ref)) return fetchChart(ref);
-  if (isListId(ref)) return fetchList(ref);
+  if (isListId(ref)) return fetchList(ref, firstPage);
   const ratings = IMDB_RATINGS_REF_PATTERN.exec(ref);
   if (ratings) return fetchRatings(ratings[1]);
-  return fetchWatchlist(ref);
+  return fetchWatchlist(ref, firstPage);
 }
 
 /**
@@ -75,18 +75,22 @@ export const imdbProvider: ProviderAdapter = {
     return { ok: false, reason: "not_found" };
   },
 
-  async fetchSource(ref) {
+  async fetchSource(ref, ctx) {
     try {
-      const data = await readSource(ref);
+      const data = await readSource(ref, ctx.firstPage);
       return {
         entries: data.metas.map((meta) => {
           const addedAt = data.addedAt?.get(meta.id);
           return { imdbId: meta.id, meta, ...(addedAt ? { addedAt } : {}) };
         }),
         complete: data.complete,
+        ...(data.hasMore ? { hasMore: true } : {}),
       };
     } catch (error) {
-      if (error instanceof SourceUnavailableError) {
+      if (
+        error instanceof SourceUnavailableError ||
+        error instanceof ReversePageUnsupportedError
+      ) {
         throw error;
       }
       const reason = classifyImdbError(error);

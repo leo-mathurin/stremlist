@@ -98,6 +98,8 @@ export interface SourceSnapshot {
    * read with a Connection gives the whole Source list.
    */
   visitorCapped?: boolean;
+  /** True when a single-page `firstPage` read stopped with more pages left. */
+  hasMore?: boolean;
 }
 
 /** The items of a paginated read, and whether it reached the last page. */
@@ -200,6 +202,14 @@ export class ConnectionExpiredError extends Error {
   }
 }
 
+/** IMDb rejected a reverse first-page sort; callers fall back to a full read. */
+export class ReversePageUnsupportedError extends Error {
+  constructor() {
+    super("IMDb reverse first-page sort is unsupported for this source");
+    this.name = "ReversePageUnsupportedError";
+  }
+}
+
 /** Valid OAuth tokens for one Connection, refreshed when needed. */
 export interface ConnectionAccess {
   /**
@@ -228,6 +238,8 @@ export interface ConnectionAccess {
 export interface ProviderContext {
   /** A user-requested refresh must revalidate cached public Provider pages. */
   forceRefresh?: boolean;
+  /** Read only the first page in added_at order (asc or desc) when supported. */
+  firstPage?: { reverse: boolean };
   /**
    * The Connection to read through, or null. Null for Accounts without a
    * Connection and for requests that come through a Legacy alias.

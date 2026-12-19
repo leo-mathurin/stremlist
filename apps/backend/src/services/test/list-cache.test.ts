@@ -37,6 +37,7 @@ import {
   getCachedList,
   getCachedListSummary,
   markCachedListStale,
+  rememberPageMetas,
   writeCachedList,
 } from "../list-cache";
 
@@ -952,5 +953,56 @@ describe("private cache ownership", () => {
     } finally {
       errorSpy.mockRestore();
     }
+  });
+
+  it("refuses createOnly writes after deletion or concurrent creation and serves staged pageMetas only while new", async () => {
+    const id = watchlistId();
+    const source = { provider: "imdb", sourceRef: "ls123456" };
+
+    expect(await getCachedList(id, source)).toBeNull();
+    rememberPageMetas(id, source, [MOVIE]);
+    expect(await findCachedMeta(id, "movie", MOVIE.id, source)).toEqual(MOVIE);
+
+    await deleteCachedList(id);
+    expect(await findCachedMeta(id, "movie", MOVIE.id, source)).toBeNull();
+    expect(
+      await writeCachedList(
+        id,
+        { metas: [MOVIE] },
+        new Date(),
+        source,
+        undefined,
+        undefined,
+        {
+          createOnly: true,
+        },
+      ),
+    ).toBeNull();
+    expect(await getCachedList(id, source)).toBeNull();
+
+    const otherId = watchlistId();
+    expect(
+      await writeCachedList(
+        otherId,
+        { metas: [MOVIE] },
+        new Date(),
+        source,
+        undefined,
+        undefined,
+        { createOnly: true },
+      ),
+    ).not.toBeNull();
+    expect(
+      await writeCachedList(
+        otherId,
+        { metas: [GODFATHER] },
+        new Date(),
+        source,
+        undefined,
+        undefined,
+        { createOnly: true },
+      ),
+    ).toBeNull();
+    expect((await getCachedList(otherId, source))?.data.metas).toEqual([MOVIE]);
   });
 });

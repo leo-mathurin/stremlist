@@ -9,11 +9,14 @@ import type { ChartEntry } from "@stremlist/shared/imdb-charts";
 import type { StremioMeta, CatalogData } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
 import { HttpError } from "../providers/http";
+import { ReversePageUnsupportedError } from "../providers/types";
 
 const GRAPHQL_ENDPOINT = "https://api.graphql.imdb.com/";
 const GRAPHQL_CLIENT_NAME = "imdb-next-desktop";
 
 const PAGE_SIZE = 750;
+export const FIRST_CATALOG_PAGE_SIZE = 400;
+const REVERSE_LIST_ORDER = { by: "LIST_ORDER", order: "DESC" };
 const IMDB_CURSOR_WINDOW_SIZE = 10_000;
 const MAX_ITEMS = 15_000;
 const MAX_RATINGS = IMDB_CURSOR_WINDOW_SIZE;
@@ -53,11 +56,11 @@ const TITLE_FRAGMENT = `
 `;
 
 const WATCHLIST_QUERY = `
-  query WatchListPage($urConst: ID!, $first: Int!, $after: String) {
+  query WatchListPage($urConst: ID!, $first: Int!, $after: String, $sort: TitleListSearchSort) {
     predefinedList(classType: WATCH_LIST, userId: $urConst) {
       id
       visibility { id }
-      titleListItemSearch(first: $first, after: $after) {
+      titleListItemSearch(first: $first, after: $after, sort: $sort) {
         total
         pageInfo { hasNextPage endCursor }
         edges {
@@ -70,12 +73,12 @@ const WATCHLIST_QUERY = `
 `;
 
 const LIST_QUERY = `
-  query ListPage($listId: ID!, $first: Int!, $after: String) {
+  query ListPage($listId: ID!, $first: Int!, $after: String, $sort: TitleListSearchSort) {
     list(id: $listId) {
       id
       name { originalText }
       visibility { id }
-      titleListItemSearch(first: $first, after: $after) {
+      titleListItemSearch(first: $first, after: $after, sort: $sort) {
         total
         pageInfo { hasNextPage endCursor }
         edges {
@@ -371,6 +374,27 @@ function hasForbiddenError(errors: GraphQLResponse["errors"]) {
   return errors?.some((e) => e.extensions?.code === "FORBIDDEN") ?? false;
 }
 
+const TRANSIENT_GRAPHQL_ERROR_CODES = new Set([
+  "INTERNAL_SERVER_ERROR",
+  "SERVICE_UNAVAILABLE",
+  "SERVICE_UNAVAILABLE_ERROR",
+  "TOO_MANY_REQUESTS",
+  "RATE_LIMITED",
+  "THROTTLED",
+  "TIMEOUT",
+  "GATEWAY_TIMEOUT",
+  "UNAVAILABLE",
+]);
+
+function isTransientGraphQLError(errors: GraphQLResponse["errors"]) {
+  return (
+    errors?.some((e) => {
+      const code = e.extensions?.code;
+      return code != null && TRANSIENT_GRAPHQL_ERROR_CODES.has(code);
+    }) ?? false
+  );
+}
+
 function formatImdbGraphQLError(
   label: string,
   errors: NonNullable<GraphQLResponse["errors"]>,
@@ -606,11 +630,13 @@ async function readListPages(
   ) => Promise<{ json: GraphQLResponse; list: ImdbList }>,
   maxItems = MAX_ITEMS,
   requirePublicVisibility = true,
+  firstPage?: { reverse: boolean },
 ) {
   const edges: ImdbEdge[] = [];
   let after: string | null = null;
   let targetItems = maxItems;
   let complete = true;
+  let hasMore = false;
   const truncate = () => {
     complete = false;
     console.warn(
@@ -618,9 +644,11 @@ async function readListPages(
     );
   };
 
-  const maxPages = pagesFor(maxItems);
+  const maxPages = firstPage ? 1 : pagesFor(maxItems);
   for (let page = 0; page < maxPages; page++) {
-    const first = getPageSize(edges.length, targetItems);
+    const first = firstPage
+      ? FIRST_CATALOG_PAGE_SIZE
+      : getPageSize(edges.length, targetItems);
     if (first <= 0) break;
 
     const { json, list } = await readPage(first, after);
@@ -633,6 +661,12 @@ async function readListPages(
         case "not_found":
           throw new Error(errors.notFound);
         case "graphql_error":
+          if (
+            firstPage?.reverse &&
+            !isTransientGraphQLError(inspected.errors)
+          ) {
+            throw new ReversePageUnsupportedError();
+          }
           throw new Error(formatImdbGraphQLError(label, inspected.errors));
         case "incomplete":
           throw new Error(
@@ -669,8 +703,18 @@ async function readListPages(
         `${label} returned an incomplete IMDb response (missing titleListItemSearch edges).`,
       );
     }
-    targetItems = Math.min(search.total ?? maxItems, maxItems);
     const pageInfo = search.pageInfo;
+    if (
+      firstPage?.reverse &&
+      (search.total == null ||
+        search.total > maxItems ||
+        (pageInfo?.hasNextPage
+          ? !pageInfo.endCursor || !search.edges.length
+          : search.edges.length < search.total))
+    ) {
+      throw new ReversePageUnsupportedError();
+    }
+    targetItems = Math.min(search.total ?? maxItems, maxItems);
     const pageCapacity = Math.max(targetItems - edges.length, 0);
     edges.push(...search.edges.slice(0, pageCapacity));
 
@@ -691,16 +735,25 @@ async function readListPages(
         `${label} returned an incomplete IMDb response (incomplete pagination cursor).`,
       );
     }
+    if (firstPage && pageInfo?.hasNextPage) {
+      complete = false;
+      hasMore = true;
+      break;
+    }
     if (!pageInfo?.hasNextPage || !pageInfo.endCursor) break;
     after = pageInfo.endCursor;
 
     if (page === maxPages - 1) truncate();
   }
 
-  return { items: edges, complete };
+  const items = firstPage?.reverse ? [...edges].reverse() : edges;
+  return { items, complete, hasMore };
 }
 
-export async function getImdbWatchlist(input: string) {
+export async function getImdbWatchlist(
+  input: string,
+  firstPage?: { reverse: boolean },
+) {
   const userId = await normalizeImdbUserId(input);
   return readListPages(
     `Watchlist for ${userId}`,
@@ -710,9 +763,13 @@ export async function getImdbWatchlist(input: string) {
         urConst: userId,
         first,
         after,
+        ...(firstPage?.reverse ? { sort: REVERSE_LIST_ORDER } : {}),
       });
       return { json, list: json.data?.predefinedList };
     },
+    MAX_ITEMS,
+    true,
+    firstPage,
   );
 }
 
@@ -851,6 +908,7 @@ function convertToStremioFormat(items: ProcessedItem[]) {
 
 interface ImdbListData extends CatalogData {
   complete: boolean;
+  hasMore?: boolean;
   addedAt?: Map<string, string>;
 }
 
@@ -874,9 +932,15 @@ function toMetas(edges: ImdbEdge[], read: string) {
   return metas;
 }
 
-export async function fetchWatchlist(imdbUserId: string) {
+export async function fetchWatchlist(
+  imdbUserId: string,
+  firstPage?: { reverse: boolean },
+) {
   console.log(`Fetching IMDb watchlist for user ${imdbUserId}...`);
-  const { items, complete } = await getImdbWatchlist(imdbUserId);
+  const { items, complete, hasMore } = await getImdbWatchlist(
+    imdbUserId,
+    firstPage,
+  );
   const metas = toMetas(
     items,
     `watchlist data received from IMDb for user ${imdbUserId}`,
@@ -884,6 +948,7 @@ export async function fetchWatchlist(imdbUserId: string) {
   const data: ImdbListData = {
     metas,
     complete,
+    ...(hasMore ? { hasMore: true } : {}),
     addedAt: addedDates(items),
   };
   return data;
@@ -1003,7 +1068,7 @@ export async function validateImdbList(listId: string) {
   return validationResult(`List ${listId}`, json, json.data?.list);
 }
 
-export function getImdbList(listId: string) {
+export function getImdbList(listId: string, firstPage?: { reverse: boolean }) {
   return readListPages(
     `List ${listId}`,
     { private: ERROR_LIST_PRIVATE, notFound: ERROR_LIST_NOT_FOUND },
@@ -1012,19 +1077,27 @@ export function getImdbList(listId: string) {
         listId,
         first,
         after,
+        ...(firstPage?.reverse ? { sort: REVERSE_LIST_ORDER } : {}),
       });
       return { json, list: json.data?.list };
     },
+    MAX_ITEMS,
+    true,
+    firstPage,
   );
 }
 
-export async function fetchList(listId: string) {
+export async function fetchList(
+  listId: string,
+  firstPage?: { reverse: boolean },
+) {
   console.log(`Fetching IMDb list ${listId}...`);
-  const { items, complete } = await getImdbList(listId);
+  const { items, complete, hasMore } = await getImdbList(listId, firstPage);
   const metas = toMetas(items, `list data received from IMDb for ${listId}`);
   const data: ImdbListData = {
     metas,
     complete,
+    ...(hasMore ? { hasMore: true } : {}),
     addedAt: addedDates(items),
   };
   return data;

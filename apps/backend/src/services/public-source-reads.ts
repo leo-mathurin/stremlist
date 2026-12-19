@@ -33,19 +33,43 @@ export function sourceAccess(
   return source.kind === "shared_list" ? "optional" : "public";
 }
 
+function snapshotKey(
+  adapterId: ProviderAdapter["id"],
+  ref: string,
+  firstPage?: { reverse: boolean },
+) {
+  const full = `${adapterId}:${ref}`;
+  if (!firstPage) return full;
+  return firstPage.reverse ? `${full}:last` : `${full}:first`;
+}
+
 function publicSnapshot(
   adapter: ProviderAdapter,
   ref: string,
   forceRefresh: boolean,
+  firstPage?: { reverse: boolean },
 ) {
-  const key = `${adapter.id}:${ref}`;
+  const full = `${adapter.id}:${ref}`;
+  const key = snapshotKey(adapter.id, ref, firstPage);
+  if (forceRefresh) {
+    reads.delete(`${full}:first`);
+    reads.delete(`${full}:last`);
+  }
   if (!forceRefresh) {
-    const cached = reads.get(key);
-    if (cached) return cached;
+    const cachedFull = reads.get(full);
+    if (cachedFull) return cachedFull;
+    if (firstPage) {
+      const cachedPage = reads.get(key);
+      if (cachedPage) return cachedPage;
+    }
   }
   const ttlMs = adapter.freshnessFor?.(ref) ?? adapter.freshnessMs;
   const pending = adapter
-    .fetchSource(ref, { connection: null, forceRefresh })
+    .fetchSource(ref, {
+      connection: null,
+      forceRefresh,
+      ...(firstPage ? { firstPage } : {}),
+    })
     .then((snapshot) => ({ ...snapshot, fetchedAt: Date.now() }));
   reads.set(key, pending);
   void pending.then(
@@ -53,11 +77,18 @@ function publicSnapshot(
       if (reads.get(key) !== pending) return;
       if (snapshot.interrupted || snapshot.entries.length === 0)
         reads.delete(key);
-      else
-        reads.set(key, pending, {
-          ttlMs,
-          weight: JSON.stringify(snapshot.entries).length,
-        });
+      else {
+        const weight = JSON.stringify(snapshot.entries).length;
+        reads.set(key, pending, { ttlMs, weight });
+        if (
+          firstPage &&
+          snapshot.complete &&
+          !snapshot.hasMore &&
+          !reads.has(full)
+        ) {
+          reads.set(full, pending, { ttlMs, weight });
+        }
+      }
     },
     (error: unknown) => {
       if (reads.get(key) !== pending) return;
@@ -68,6 +99,7 @@ function publicSnapshot(
       ) {
         refusals.add(pending);
         reads.set(key, pending, { ttlMs });
+        if (firstPage && !reads.has(full)) reads.set(full, pending, { ttlMs });
       } else reads.delete(key);
     },
   );
@@ -98,7 +130,12 @@ export async function readCatalogSource(
   if (access === "direct") return adapter.fetchSource(ref, ctx);
   let snapshot: CatalogSnapshot;
   try {
-    snapshot = await publicSnapshot(adapter, ref, ctx.forceRefresh === true);
+    snapshot = await publicSnapshot(
+      adapter,
+      ref,
+      ctx.forceRefresh === true,
+      ctx.firstPage,
+    );
   } catch (error) {
     if (access !== "optional" || !ctx.connection || !accessDenied(error))
       throw error;
@@ -111,9 +148,11 @@ export async function readCatalogSource(
 
 /** A confirmed refusal invalidates any cached snapshot for this IMDb source. */
 export function forgetPublicImdbSource(ref: string) {
-  const key = `imdb:${ref}`;
-  const current = reads.get(key);
-  if (current && !refusals.has(current)) reads.delete(key);
+  const full = `imdb:${ref}`;
+  for (const key of [full, `${full}:first`, `${full}:last`]) {
+    const current = reads.get(key);
+    if (current && !refusals.has(current)) reads.delete(key);
+  }
 }
 
 /** Clear per-instance public reads when the test Provider data is reset. */

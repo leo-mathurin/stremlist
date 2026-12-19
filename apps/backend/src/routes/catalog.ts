@@ -2,6 +2,7 @@ import { catalogTiming, measureCatalog } from "../lib/catalog-timing";
 import { watchVisibility } from "../services/watch/visibility";
 import { isLocalizedLanguage } from "@stremlist/shared/metadata-language";
 import { lookupSourceOf } from "../services/posters";
+import { countCatalogFilters } from "@stremlist/shared/catalog-settings";
 import type { TitleType } from "@stremlist/shared/constants";
 import { defaultNewTitlesSettings } from "@stremlist/shared/manifest-catalogs";
 import { queuedCatalogCopy } from "@stremlist/shared/provider-queue";
@@ -199,17 +200,39 @@ async function serveCatalog(c: Context) {
     );
 
     const search = extra.get("search");
+    const earlyPage =
+      (requestedType === "movie" || requestedType === "series") &&
+      !skip &&
+      !list.catalogSettings?.hideWatched &&
+      search === null &&
+      selection.filters.every(
+        (settings) => countCatalogFilters(settings) === 0,
+      ) &&
+      !access.account.newTitlesCatalog &&
+      selection.sort.by === "added_at" &&
+      !("tieBreak" in selection.sort)
+        ? {
+            type:
+              requestedType === "movie"
+                ? ("movie" as const)
+                : ("series" as const),
+            reverse: selection.sort.order === "desc",
+          }
+        : undefined;
     const personalize =
       isLocalizedLanguage(access.account.metadataLanguage) ||
       !!lookupSourceOf(access.account);
     let published: Promise<void> | undefined;
     const listData = await getListCatalog(list, {
-      onPublishing: personalize
-        ? (done) => {
-            scheduleBackgroundTask(() => done);
-            published = done;
-          }
-        : undefined,
+      earlyPage,
+      overlapPublish: personalize,
+      onPublishing:
+        personalize || earlyPage
+          ? (done, deferred) => {
+              scheduleBackgroundTask(() => done);
+              if (!deferred) published = done;
+            }
+          : undefined,
       accountId: access.account.id,
       sort: selection.sort,
       allowConnection: access.via === "private",

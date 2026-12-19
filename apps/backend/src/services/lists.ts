@@ -1,4 +1,5 @@
 import { catalogTiming } from "../lib/catalog-timing";
+import type { TitleType } from "@stremlist/shared/constants";
 import type { MergeableList } from "@stremlist/shared/list-merge";
 import type { ProviderId, SourceId } from "@stremlist/shared/providers";
 import {
@@ -23,6 +24,7 @@ import type {
 } from "../providers/types";
 import {
   ConnectionExpiredError,
+  ReversePageUnsupportedError,
   SourceBusyError,
   SourceUnavailableError,
 } from "../providers/types";
@@ -37,7 +39,7 @@ import {
   visibleLists,
 } from "./accounts";
 import { forgetConnectionObjects } from "./actions";
-import { LARGE_CATALOG_SIZE } from "./catalog-pages";
+import { CATALOG_PAGE_SIZE, LARGE_CATALOG_SIZE } from "./catalog-pages";
 import type { CatalogSort } from "./catalog-sort";
 import { sortCatalog } from "./catalog-sort";
 import type { KnownAuthorizations } from "./connection-identity";
@@ -45,6 +47,7 @@ import { isCurrentConnection } from "./connection-identity";
 import { deleteConnection, getConnectionAccess } from "./connections";
 import type { OwnedConnectionAccess } from "./connections";
 import { recordSynchronization } from "./detections";
+import { FIRST_CATALOG_PAGE_SIZE } from "./imdb-scraper";
 import {
   cancelImdbBackgroundRefresh,
   IMDB_STALE_REVALIDATE_MAX_AGE_MS,
@@ -61,6 +64,7 @@ import {
   getCachedListMeta,
   isNewCatalog,
   onCachedListDeleted,
+  rememberPageMetas,
   writeCachedList,
 } from "./list-cache";
 import type { SourceCatalogData, SourceMeta } from "./list-cache";
@@ -160,9 +164,13 @@ const READ_POLICIES: Record<ReadPolicy, ReadRules> = {
   },
 };
 
+const EARLY_PAGE_REFRESH_LIMIT = 24;
+
 /** How a request reads the Lists of an Account. */
 export interface ListRead {
-  onPublishing?: (done: Promise<void>) => void;
+  onPublishing?: (done: Promise<void>, deferred: boolean) => void;
+  earlyPage?: { type: TitleType; reverse: boolean };
+  overlapPublish?: boolean;
   onNewTitles?: (metas: SourceMeta[]) => void;
   accountId: string;
   sort: CatalogSort;
@@ -186,9 +194,11 @@ interface SourceRead extends Omit<ListRead, "sort"> {
   listId: string;
   cacheKey: string;
   priority?: ReadPriority;
+  missingManifest?: boolean;
   queue?: Partial<QueuePolicy>;
   revalidateSource?: boolean;
-  backgroundWrite?: "replace";
+  backgroundWrite?: "create" | "replace";
+  prefetched?: BuiltCatalog;
 }
 
 interface FreshList {
@@ -199,7 +209,10 @@ interface FreshList {
   ticket: string | null;
 }
 
-type PreparedList = FreshList & { publication?: Promise<FreshList> };
+type PreparedList = FreshList & {
+  publication?: Promise<FreshList>;
+  deferred?: boolean;
+};
 
 interface InFlightRefresh {
   prepared: Promise<PreparedList>;
@@ -449,10 +462,11 @@ async function readAndCacheList(
         outcome,
         connection,
         read.policy === "catalog" &&
-          read.priority === "interactive" &&
+          (read.priority === "interactive" ||
+            read.backgroundWrite === "create") &&
           cacheKey === read.listId &&
           !adapter.queuedReads &&
-          !read.backgroundWrite &&
+          read.backgroundWrite !== "replace" &&
           fetchedAt &&
           !connection
           ? { accountId: read.accountId, fetchedAt }
@@ -470,29 +484,35 @@ async function readAndCacheList(
         `${source.provider} is turned off`,
       );
     }
-    const ctx = await providerContext(
-      source,
-      read.allowConnection ? read.accountId : null,
-    );
+    const ctx = read.prefetched
+      ? { connection: null }
+      : await providerContext(
+          source,
+          read.allowConnection ? read.accountId : null,
+        );
     connection = ctx.connection;
-    built = await withReadPriority(
-      read.priority ?? "interactive",
-      () =>
-        buildCatalog(
-          adapter,
-          {
-            ...source,
-            cacheKey,
-            resolveBudgetMs: rules.resolveBudgetMs,
-          },
-          read.policy === "manual" || read.revalidateSource
-            ? { ...ctx, forceRefresh: true }
-            : ctx,
-        ),
-      queue,
-    ).catch((error: unknown) => {
-      throw ctx.connectionError ?? error;
-    });
+    built =
+      read.prefetched ??
+      (await withReadPriority(
+        read.priority ?? "interactive",
+        () =>
+          buildCatalog(
+            adapter,
+            {
+              ...source,
+              cacheKey,
+              resolveBudgetMs: rules.resolveBudgetMs,
+            },
+            read.policy === "manual" || read.revalidateSource
+              ? { ...ctx, forceRefresh: true }
+              : ctx,
+          ),
+        queue,
+      ).catch((error: unknown) => {
+        throw (
+          ("connectionError" in ctx ? ctx.connectionError : undefined) ?? error
+        );
+      }));
   } catch (error) {
     if (!(error instanceof SourceBusyError))
       await record({ kind: "failed", problem: sourceProblemReason(error) });
@@ -515,26 +535,45 @@ async function readAndCacheList(
     );
     storedAt = Math.min(storedAt, cachedAt.getTime() - age);
   }
-  const conditional = read.backgroundWrite === "replace";
+  const earlyDefer =
+    !!read.earlyPage &&
+    !!read.onPublishing &&
+    !!read.missingManifest &&
+    !read.backgroundWrite &&
+    !read.revalidateSource &&
+    read.priority === "interactive" &&
+    !connection &&
+    !interrupted &&
+    built.snapshot.complete &&
+    deferred === 0 &&
+    data.metas.length > 0 &&
+    data.metas.length <= FIRST_CATALOG_PAGE_SIZE &&
+    inFlightRefreshes.size <= EARLY_PAGE_REFRESH_LIMIT;
+  const createOnly = read.backgroundWrite === "create" || earlyDefer;
+  const conditional = read.backgroundWrite === "replace" || createOnly;
   const publish = async () => {
     const syncHistory = async () => {
-      if (!built.snapshot.complete) return;
-      await recordSynchronization(
-        { ...source, accountId: read.accountId, listId: read.listId },
-        adapter,
-        built.snapshot.entries,
-        built.imdbIds,
-        {
-          startedAt,
-          connectionUser: connection?.username ?? null,
-          onAdded: read.onNewTitles
-            ? (ids) =>
-                read.onNewTitles?.(
-                  data.metas.filter((meta) => ids.has(meta.id)),
-                )
-            : undefined,
-        },
-      );
+      if (!signal.aborted && built.snapshot.complete) {
+        await recordSynchronization(
+          { ...source, accountId: read.accountId, listId: read.listId },
+          adapter,
+          built.snapshot.entries,
+          built.imdbIds,
+          {
+            startedAt,
+            connectionUser: connection?.username ?? null,
+            onAdded: read.onNewTitles
+              ? (ids) => {
+                  if (!signal.aborted) {
+                    read.onNewTitles?.(
+                      data.metas.filter((meta) => ids.has(meta.id)),
+                    );
+                  }
+                }
+              : undefined,
+          },
+        );
+      }
     };
     const save = async () => {
       const started = performance.now();
@@ -547,7 +586,10 @@ async function readAndCacheList(
           source,
           connection?.identity,
           startedAt,
-          conditional ? { onlyUpdateExisting: true } : {},
+          {
+            onlyUpdateExisting: read.backgroundWrite === "replace",
+            createOnly,
+          },
         );
       } catch (error) {
         console.error(`Failed to cache list ${cacheKey} in R2:`, error);
@@ -559,6 +601,7 @@ async function readAndCacheList(
             ms: Math.round(performance.now() - started),
             large: data.metas.length >= LARGE_CATALOG_SIZE,
             saved: generation !== null,
+            deferred: createOnly,
           }),
         );
       }
@@ -581,17 +624,32 @@ async function readAndCacheList(
     return { data, cachedAt, generation, ...resume };
   };
 
-  if (
-    read.onPublishing &&
+  const overlap =
+    !!read.overlapPublish &&
+    !!read.onPublishing &&
     !conditional &&
     !connection &&
     built.snapshot.complete &&
-    deferred === 0
-  ) {
+    deferred === 0;
+  if (earlyDefer || overlap) {
+    if (earlyDefer) rememberPageMetas(cacheKey, source, data.metas);
     const publication = publish();
-    return { data, cachedAt, generation: null, ...resume, publication };
+    return {
+      data,
+      cachedAt,
+      generation: null,
+      ...resume,
+      publication,
+      deferred: earlyDefer,
+    };
   }
   return publish();
+}
+
+function refreshKey(
+  read: Pick<SourceRead, "cacheKey" | "source" | "allowConnection">,
+) {
+  return `${read.cacheKey}:${read.source.provider}:${read.source.sourceRef}:${read.allowConnection ? "c" : "p"}`;
 }
 
 function refreshList(
@@ -601,7 +659,7 @@ function refreshList(
     signal,
   }: { supersede?: boolean; signal?: AbortSignal } = {},
 ) {
-  const key = `${read.cacheKey}:${read.source.provider}:${read.source.sourceRef}:${read.allowConnection ? "c" : "p"}`;
+  const key = refreshKey(read);
   const existing = inFlightRefreshes.get(key);
   const revalidate = read.policy === "manual" && existing?.policy !== "manual";
   if (existing && !supersede && !revalidate) {
@@ -652,8 +710,10 @@ function schedulePublicImdbBackgroundRefresh(
     run: async (signal) => {
       if (signal.aborted) return;
       const current = await getCachedListMeta(cacheKey, source);
-      if (!current || current.hasConnection) return;
+      if (current?.hasConnection || (!current && !isNewCatalog(cacheKey)))
+        return;
       if (
+        current &&
         current.cachedAt.getTime() > 0 &&
         Date.now() - current.cachedAt.getTime() < freshnessMs
       ) {
@@ -664,14 +724,65 @@ function schedulePublicImdbBackgroundRefresh(
           ...read,
           authorizations: undefined,
           onPublishing: undefined,
+          earlyPage: undefined,
+          overlapPublish: undefined,
+          prefetched: undefined,
           priority: "background",
-          backgroundWrite: "replace",
+          backgroundWrite: current ? "replace" : "create",
         },
         { signal },
       ).promise;
     },
     onRevoked: () => purgeImdbCatalog(cacheKey, source.sourceRef),
   });
+}
+
+async function readFirstImdbPage(
+  read: SourceRead,
+  adapter: ProviderAdapter,
+  freshnessMs: number,
+) {
+  const firstPage = read.earlyPage;
+  if (!firstPage || !isProviderEnabled(read.source.provider)) return null;
+  let built: BuiltCatalog;
+  try {
+    built = await withReadPriority("interactive", () =>
+      buildCatalog(
+        adapter,
+        {
+          ...read.source,
+          cacheKey: read.cacheKey,
+          resolveBudgetMs: READ_POLICIES[read.policy].resolveBudgetMs,
+        },
+        { connection: null, firstPage: { reverse: firstPage.reverse } },
+      ),
+    );
+  } catch (error) {
+    if (error instanceof ReversePageUnsupportedError) return null;
+    await recordRefreshOutcome(
+      { ...read.source, listId: read.listId },
+      { kind: "failed", problem: sourceProblemReason(error) },
+      null,
+    );
+    throw error;
+  }
+  if (!built.snapshot.hasMore) {
+    return { kind: "complete" as const, built };
+  }
+  const matching = built.data.metas.filter(
+    (meta) => meta.type === firstPage.type,
+  ).length;
+  if (matching < CATALOG_PAGE_SIZE) return null;
+  rememberPageMetas(read.cacheKey, read.source, built.data.metas);
+  schedulePublicImdbBackgroundRefresh(read, freshnessMs);
+  return {
+    kind: "partial" as const,
+    catalog: {
+      data: built.data,
+      generation: read.cacheKey,
+      readAt: null,
+    },
+  };
 }
 
 function continueInBackground(read: SourceRead, refresh: InFlightRefresh) {
@@ -776,13 +887,16 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
   const queued = adapter.queuedReads === true && read.policy === "catalog";
   let servable = false;
   let revalidateSource = false;
+  let missingManifest = false;
+  let publicImdb = false;
   if (!rules.forceFresh) {
     const publicImdbSource = isPublicImdbStaleRefreshSource(source);
-    const publicImdb =
+    publicImdb =
       read.policy === "catalog" && !rules.noCacheFallback && publicImdbSource;
     const manifest = publicImdb
       ? await getCachedListMeta(cacheKey, source, read.authorizations)
       : null;
+    missingManifest = publicImdb && !manifest && isNewCatalog(cacheKey);
     const timing = catalogTiming();
     if (timing && read.cacheKey === read.listId && manifest) {
       const at = manifest.cachedAt.getTime();
@@ -899,22 +1013,39 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
   }
 
   try {
+    let prefetched: BuiltCatalog | undefined;
+    if (
+      publicImdb &&
+      missingManifest &&
+      read.earlyPage &&
+      !servable &&
+      !revalidateSource &&
+      !inFlightRefreshes.has(refreshKey(read))
+    ) {
+      const first = await readFirstImdbPage(read, adapter, freshnessMs);
+      if (first?.kind === "partial") return first.catalog;
+      if (first?.kind === "complete") prefetched = first.built;
+    }
     const refresh = refreshList({
       ...read,
       authorizations: undefined,
       priority: servable ? "background" : "interactive",
       revalidateSource,
+      missingManifest,
+      prefetched,
     });
     if (queued) continueInBackground(read, refresh);
     const fresh: PreparedList = await (read.onPublishing
       ? refresh.prepared
       : refresh.promise);
     if (fresh.publication && read.onPublishing) {
-      const done = refresh.promise.then(({ cachedAt }) =>
-        markAccountFetched(read.accountId, cachedAt, { throttle: true }),
+      const done = refresh.promise.then(({ cachedAt, generation }) =>
+        generation !== null
+          ? markAccountFetched(read.accountId, cachedAt, { throttle: true })
+          : undefined,
       );
       trackCatalogPublication(read.listId, done);
-      read.onPublishing(done);
+      read.onPublishing(done, fresh.deferred === true);
       return { data: fresh.data, generation: cacheKey, readAt: null };
     }
     return {
@@ -1002,6 +1133,14 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
         allowConnection: read.allowConnection,
         policy: read.policy,
         onNewTitles: read.onNewTitles,
+        earlyPage: singleCatalog ? read.earlyPage : undefined,
+        overlapPublish:
+          singleCatalog &&
+          read.overlapPublish &&
+          read.sort.by !== "random" &&
+          read.sort.tieBreak?.by !== "random"
+            ? true
+            : undefined,
         onPublishing:
           singleCatalog &&
           read.sort.by !== "random" &&

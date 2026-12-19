@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { ListSource } from "@stremlist/shared/list-merge";
 import type { ProviderId } from "@stremlist/shared/providers";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
@@ -19,7 +20,11 @@ import {
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
 import { cache } from "../../test/helpers/list-cache.test-utils";
 import { db, resetRpc } from "../../test/helpers/mock-supabase";
-import { FakeImdb, IMDB_GRAPHQL } from "../../test/helpers/imdb.test-utils";
+import {
+  FakeImdb,
+  IMDB_GRAPHQL,
+  imdbTitle,
+} from "../../test/helpers/imdb.test-utils";
 import {
   FakeLetterboxd,
   LETTERBOXD,
@@ -977,4 +982,199 @@ it("limits R2 PutObject and DeleteObject calls across unchanged and changed IMDb
     key.startsWith(`watchlists/${LIST_ID}/generations/`),
   );
   expect(generations).toHaveLength(2);
+});
+
+describe("early first-page response and large IMDb prefix", () => {
+  it("returns early before R2 publication finishes and serves meta immediately, without resurrecting a deleted list", async () => {
+    imdb.lists.set(SOURCE_REF, [MOVIE]);
+    const writeGate = Promise.withResolvers<void>();
+    const writeStarted = Promise.withResolvers<void>();
+    cache.beforeWrite = async (listId) => {
+      if (listId === LIST_ID) {
+        writeStarted.resolve();
+        await writeGate.promise;
+      }
+    };
+
+    let deferredDone: Promise<void> | undefined;
+    let wasDeferred = false;
+    const result = await readList(
+      config({
+        earlyPage: { type: "movie", reverse: false },
+        onPublishing: (done, deferred) => {
+          deferredDone = done;
+          wasDeferred = deferred;
+        },
+      }),
+    );
+
+    expect(wasDeferred).toBe(true);
+    expect(result.metas.map((item) => item.id)).toEqual([MOVIE.id]);
+    expect(
+      await listCache.findCachedMeta(LIST_ID, "movie", MOVIE.id, {
+        provider: "imdb",
+        sourceRef: SOURCE_REF,
+      }),
+    ).toEqual(MOVIE);
+
+    await writeStarted.promise;
+    cache.beforeWrite = null;
+    await listCache.deleteCachedList(LIST_ID);
+    writeGate.resolve();
+    await deferredDone;
+    expect(cache.get(LIST_ID)).toBeNull();
+  });
+
+  it.each(["asc", "desc"] as const)(
+    "serves page 1 of a large cold IMDb list in added_at-%s from a single 400-item GraphQL read and syncs the rest in background",
+    async (order) => {
+      const total = 450;
+      const items = Array.from({ length: total }, (_, i) =>
+        meta(`tt${2000000 + i}`, { name: `Movie ${i}` }),
+      );
+      const calls: Array<{ first: number; reverse: boolean }> = [];
+      server.use(
+        http.post(IMDB_GRAPHQL, async ({ request }) => {
+          const { variables } = z
+            .object({
+              variables: z.object({
+                first: z.number(),
+                after: z.string().nullable(),
+                sort: z
+                  .object({
+                    by: z.literal("LIST_ORDER"),
+                    order: z.literal("DESC"),
+                  })
+                  .optional(),
+              }),
+            })
+            .parse(await request.json());
+          const reverse = Boolean(variables.sort);
+          calls.push({ first: variables.first, reverse });
+          const offset = Number(variables.after ?? 0);
+          const ordered = reverse ? items.toReversed() : items;
+          const page = ordered.slice(offset, offset + variables.first);
+          const end = offset + page.length;
+          return HttpResponse.json({
+            data: {
+              list: {
+                id: SOURCE_REF,
+                visibility: { id: "PUBLIC" },
+                titleListItemSearch: {
+                  total,
+                  pageInfo: {
+                    hasNextPage: end < total,
+                    endCursor: end < total ? String(end) : null,
+                  },
+                  edges: page.map((item) => ({ listItem: imdbTitle(item) })),
+                },
+              },
+            },
+          });
+        }),
+      );
+
+      const first = await readList(
+        config({
+          sort: { by: "added_at", order },
+          earlyPage: { type: "movie", reverse: order === "desc" },
+        }),
+      );
+      expect(calls).toEqual([{ first: 400, reverse: order === "desc" }]);
+      const expected = order === "desc" ? items.toReversed() : items;
+      expect(first.metas.slice(0, 100).map((item) => item.id)).toEqual(
+        expected.slice(0, 100).map((item) => item.id),
+      );
+      expect(
+        await listCache.findCachedMeta(LIST_ID, "movie", expected[0].id, {
+          provider: "imdb",
+          sourceRef: SOURCE_REF,
+        }),
+      ).toMatchObject({ id: expected[0].id });
+
+      await background.settle();
+      expect(cache.get(LIST_ID)?.data.metas).toHaveLength(total);
+    },
+  );
+
+  it("falls back to a full read when IMDb rejects reverse first-page sort or the first 400 items lack 100 of the requested type", async () => {
+    const total = 450;
+    const items = Array.from({ length: total }, (_, i) =>
+      meta(`tt${3000000 + i}`, {
+        type: i >= 410 ? "series" : "movie",
+        name: `Title ${i}`,
+      }),
+    );
+    let reverseAttempts = 0;
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        const { variables } = z
+          .object({
+            variables: z.object({
+              first: z.number(),
+              after: z.string().nullable(),
+              sort: z
+                .object({
+                  by: z.literal("LIST_ORDER"),
+                  order: z.literal("DESC"),
+                })
+                .optional(),
+            }),
+          })
+          .parse(await request.json());
+        if (variables.sort) {
+          reverseAttempts++;
+          return HttpResponse.json({
+            errors: [
+              {
+                message: "Unsupported sort",
+                extensions: { code: "BAD_USER_INPUT" },
+              },
+            ],
+          });
+        }
+        const offset = Number(variables.after ?? 0);
+        const page = items.slice(offset, offset + variables.first);
+        const end = offset + page.length;
+        return HttpResponse.json({
+          data: {
+            list: {
+              id: SOURCE_REF,
+              visibility: { id: "PUBLIC" },
+              titleListItemSearch: {
+                total,
+                pageInfo: {
+                  hasNextPage: end < total,
+                  endCursor: end < total ? String(end) : null,
+                },
+                edges: page.map((item) => ({ listItem: imdbTitle(item) })),
+              },
+            },
+          },
+        });
+      }),
+    );
+
+    const descResult = await readList(
+      config({
+        sort: { by: "added_at", order: "desc" },
+        earlyPage: { type: "movie", reverse: true },
+      }),
+    );
+    expect(reverseAttempts).toBe(1);
+    expect(descResult.metas).toHaveLength(total);
+    expect(descResult.metas[0].id).toBe(items[total - 1].id);
+
+    cache.delete(LIST_ID);
+    listCache.forgetMemoryCache();
+    const seriesResult = await readList(
+      config({
+        sort: { by: "added_at", order: "asc" },
+        earlyPage: { type: "series", reverse: false },
+      }),
+    );
+    expect(seriesResult.metas.filter((m) => m.type === "series")).toHaveLength(
+      40,
+    );
+  });
 });
