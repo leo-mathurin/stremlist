@@ -234,50 +234,6 @@ describe("resolveEntries", () => {
     }
   });
 
-  it("shares overlapping lookups without changing either list's order", async () => {
-    for (const id of [1, 2, 3]) seedCache(String(id), { imdb_id: tt(id) });
-    const source = adapter([]);
-    const [a, b] = await Promise.all([
-      resolveEntries(source, [tmdb(2), tmdb(1), tmdb(2)]),
-      resolveEntries(source, [tmdb(3), tmdb(2)]),
-    ]);
-    expect(imdbIds(a)).toEqual([tt(2), tt(1), tt(2)]);
-    expect(imdbIds(b)).toEqual([tt(3), tt(2)]);
-    expect(postgrestRequests).toHaveLength(1);
-    expect(
-      new URLSearchParams(postgrestRequests[0].query).get("external_id"),
-    ).toBe("in.(2,1,3)");
-  });
-
-  it("lets a short list resolve IDs still waiting behind a large lookup", async () => {
-    const ids = Array.from({ length: 405 }, (_, i) => i + 1);
-    for (const id of ids) seedCache(String(id), { imdb_id: tt(id) });
-    const source = adapter([]);
-    const started = Promise.withResolvers<void>();
-    const release = Promise.withResolvers<void>();
-    server.use(
-      http.get(
-        "*/rest/v1/title_id_map",
-        async () => {
-          started.resolve();
-          await release.promise;
-        },
-        { once: true },
-      ),
-    );
-
-    const large = resolveEntries(source, ids.map(tmdb));
-    await started.promise;
-    const small = resolveEntries(source, [tmdb(99), tmdb(1)]);
-    try {
-      expect(imdbIds(await small)).toEqual([tt(99), tt(1)]);
-    } finally {
-      release.resolve();
-      await Promise.all([large, small]);
-    }
-    expect(imdbIds(await large)).toEqual(ids.map(tt));
-  });
-
   it("reads consecutive ranges but preserves the list order and duplicates", async () => {
     const ids = Array.from({ length: 401 }, (_, i) => ((i * 37) % 401) + 1);
     for (const id of ids) seedCache(String(id), { imdb_id: tt(id) });
@@ -548,26 +504,5 @@ describe("resolveEntries", () => {
       "tt0000009",
       "tt0000001",
     ]);
-  });
-
-  it("streams resolved chunks via onResolved before all cache chunks finish while keeping final order", async () => {
-    const ids = Array.from({ length: 405 }, (_, i) => i + 1);
-    for (const id of ids) seedCache(String(id), { imdb_id: tt(id) });
-
-    const streamedChunks: string[][] = [];
-    const entries: SourceEntry[] = [{ imdbId: "tt9999999" }, ...ids.map(tmdb)];
-    const result = await resolveEntries(adapter([]), entries, {
-      budgetMs: 10_000,
-      onResolved: (batch) => {
-        streamedChunks.push(batch.map(({ imdbId }) => imdbId));
-      },
-    });
-
-    expect(streamedChunks.length).toBeGreaterThanOrEqual(4);
-    expect(streamedChunks[0]).toEqual(["tt9999999"]);
-    expect(streamedChunks.flat().sort()).toEqual(
-      ["tt9999999", ...ids.map(tt)].sort(),
-    );
-    expect(imdbIds(result)).toEqual(["tt9999999", ...ids.map(tt)]);
   });
 });

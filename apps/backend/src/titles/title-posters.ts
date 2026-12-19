@@ -65,7 +65,7 @@ const memory = new LruCache<string, string | null>({
   ttlMs: MEMORY_TTL_MS,
 });
 const pausedUntil: Record<LookupSource, number> = { tmdb: 0, tvdb: 0 };
-const running = new Map<string, () => Promise<void>>();
+const running = new Map<string, Promise<void>>();
 
 const memoryKey = (source: LookupSource, id: string) => `${source}:${id}`;
 
@@ -116,9 +116,9 @@ async function fillPosters(source: LookupSource, titles: PosterTitle[]) {
   const answered: { imdb_id: string; poster: string | null }[] = [];
   const shared: Promise<void>[] = [];
   const fresh = titles.filter(({ id }) => {
-    const join = running.get(memoryKey(source, id));
-    if (join) shared.push(join());
-    return !join;
+    const active = running.get(memoryKey(source, id));
+    if (active) shared.push(active);
+    return !active;
   });
   await mapWithConcurrency(fresh, CONCURRENCY, async (title) => {
     const key = memoryKey(source, title.id);
@@ -126,10 +126,10 @@ async function fillPosters(source: LookupSource, titles: PosterTitle[]) {
       return;
     const active = running.get(key);
     if (active) {
-      shared.push(active());
+      shared.push(active);
       return;
     }
-    const lookup = tmdbLimiter.share(async () => {
+    const lookup = (async () => {
       try {
         const poster = await spec.lookUp(title);
         memory.set(key, poster, {
@@ -152,10 +152,10 @@ async function fillPosters(source: LookupSource, titles: PosterTitle[]) {
         }
         pausedUntil[source] = Date.now() + FAILURE_PAUSE_MS;
       }
-    });
+    })();
     running.set(key, lookup);
     try {
-      await lookup();
+      await lookup;
     } finally {
       if (running.get(key) === lookup) running.delete(key);
     }

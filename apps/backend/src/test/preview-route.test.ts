@@ -8,8 +8,6 @@ import {
   vi,
 } from "vite-plus/test";
 import { z } from "zod";
-import { resetTranslationMemory } from "../titles/title-translations";
-import { resetPosterMemory } from "../titles/title-posters";
 import app from "../index.js";
 import {
   movie,
@@ -19,7 +17,6 @@ import {
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
 import { cinemetaWithoutTitles, FakeImdb } from "./helpers/imdb.test-utils.js";
-import { postJson } from "./helpers/config-api.js";
 import { readJson } from "./helpers/json.js";
 import { cache } from "./helpers/list-cache.test-utils.js";
 import { db, resetRpc, rpcCallsOf } from "./helpers/mock-supabase.js";
@@ -80,8 +77,6 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  resetTranslationMemory();
-  resetPosterMemory();
   vi.unstubAllEnvs();
 });
 
@@ -261,34 +256,6 @@ describe("POST /lists/preview", () => {
         .map((m) => m.id)
         .sort(),
     );
-  });
-
-  it("shares the validated IMDb read with the preview and save", async () => {
-    const list = {
-      provider: "imdb",
-      sourceRef: "ls1000001",
-      catalogTitle: "Movies",
-      sortOption: "title-asc",
-    };
-    imdb.lists.set(list.sourceRef, [TITLE, GODFATHER]);
-    const link = { input: "https://www.imdb.com/list/ls1000001/" };
-    expect(await (await postJson("/links/resolve", link)).json()).toMatchObject(
-      { ok: true },
-    );
-    expect(await (await preview(list)).json()).toMatchObject({
-      ok: true,
-      titleCount: 2,
-    });
-    expect(
-      await (await postJson("/accounts", { lists: [list] })).json(),
-    ).toMatchObject({ ok: true });
-    await background.settle();
-    expect(imdb.requestsOf("ListPage")).toHaveLength(1);
-    imdb.lists.set(list.sourceRef, "private");
-    expect(await (await postJson("/links/resolve", link)).json()).toMatchObject(
-      { ok: false, reason: "private" },
-    );
-    expect(await (await preview(list)).json()).toMatchObject({ ok: false });
   });
 
   it("previews every Source list of a merged List, through the Account's Connection", async () => {

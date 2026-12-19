@@ -306,7 +306,7 @@ describe("POST /links/resolve", () => {
       suggestedTitle: null,
       defaultDisplayMode: null,
     });
-    expect(validate).toHaveBeenCalledWith("p.leo123", expect.any(Function));
+    expect(validate).toHaveBeenCalledWith("p.leo123");
   });
 
   it("reports a private IMDb watchlist", async () => {

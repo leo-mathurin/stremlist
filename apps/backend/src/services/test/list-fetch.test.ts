@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type { ListSource } from "@stremlist/shared/list-merge";
 import type { ProviderId } from "@stremlist/shared/providers";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
@@ -20,11 +19,7 @@ import {
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
 import { cache } from "../../test/helpers/list-cache.test-utils";
 import { db, resetRpc } from "../../test/helpers/mock-supabase";
-import {
-  FakeImdb,
-  IMDB_GRAPHQL,
-  imdbTitle,
-} from "../../test/helpers/imdb.test-utils";
+import { FakeImdb, IMDB_GRAPHQL } from "../../test/helpers/imdb.test-utils";
 import {
   FakeLetterboxd,
   LETTERBOXD,
@@ -200,290 +195,6 @@ afterEach(() => {
 });
 
 describe("getListCatalog", () => {
-  it.each([
-    ["ls123456789", "asc"],
-    ["ls123456789", "desc"],
-    ["ur123456789", "asc"],
-    ["ur123456789", "desc"],
-  ] as const)(
-    "resumes %s in %s order at the IMDb cursor and keeps partial pages out of a full read",
-    async (sourceRef, order) => {
-      const ids = Array.from({ length: 5 }, (_, i) => `tt${1300001 + i}`);
-      const cursors: (string | null)[] = [];
-      const field = sourceRef.startsWith("ls") ? "list" : "predefinedList";
-      server.use(
-        http.post(IMDB_GRAPHQL, async ({ request }) => {
-          const { variables } = z
-            .object({
-              variables: z.object({
-                after: z.string().nullable(),
-                sort: z
-                  .object({
-                    by: z.literal("LIST_ORDER"),
-                    order: z.literal("DESC"),
-                  })
-                  .optional(),
-              }),
-            })
-            .parse(await request.json());
-          cursors.push(variables.after);
-          const offset = variables.after === null ? 0 : Number(variables.after);
-          const page = (variables.sort ? ids.toReversed() : ids).slice(
-            offset,
-            offset + 2,
-          );
-          const end = offset + page.length;
-          return HttpResponse.json({
-            data: {
-              [field]: {
-                id: sourceRef,
-                visibility: { id: "PUBLIC" },
-                titleListItemSearch: {
-                  total: ids.length,
-                  edges: page.map((id) => ({ listItem: imdbTitle(meta(id)) })),
-                  pageInfo: {
-                    hasNextPage: end < ids.length,
-                    endCursor: String(end),
-                  },
-                },
-              },
-            },
-          });
-        }),
-      );
-      const expected = order === "desc" ? ids.toReversed() : ids;
-      const prefix = (limit: number) =>
-        readList(
-          config({
-            sourceRef,
-            sort: { by: "added_at", order },
-            prefix: { type: "movie", limit },
-          }),
-        );
-      expect((await prefix(2)).metas.map((item) => item.id)).toEqual(
-        expected.slice(0, 2),
-      );
-      expect(cursors).toEqual([null]);
-      expect(cache.get(LIST_ID)).toBeNull();
-      expect((await prefix(4)).metas.map((item) => item.id)).toEqual(
-        expected.slice(0, 4),
-      );
-      expect(cursors).toEqual([null, "2"]);
-      expect((await prefix(6)).metas.map((item) => item.id)).toEqual(expected);
-      expect(cursors).toEqual([null, "2", "4"]);
-      expect(cache.get(LIST_ID)?.data.metas.map((item) => item.id)).toEqual(
-        ids,
-      );
-      expect(
-        (await readList(config({ sourceRef, policy: "manual" }))).metas.map(
-          (item) => item.id,
-        ),
-      ).toEqual(ids);
-      expect(cursors).toEqual([null, "2", "4", null, "2", "4"]);
-    },
-  );
-
-  it("keeps concurrent directions independent and counts visible movies across mixed pages", async () => {
-    const sourceRef = "ls88332211";
-    const titles = Array.from({ length: 10 }, (_, i) =>
-      meta(`tt${1300000 + i}`, { type: i % 2 ? "series" : "movie" }),
-    );
-    const directions: boolean[] = [];
-    server.use(
-      http.post(IMDB_GRAPHQL, async ({ request }) => {
-        const { variables } = z
-          .object({
-            variables: z.object({
-              after: z.string().nullable(),
-              sort: z.unknown().optional(),
-            }),
-          })
-          .parse(await request.json());
-        const reverse = !!variables.sort;
-        directions.push(reverse);
-        const offset = Number(variables.after);
-        const page = (reverse ? titles.toReversed() : titles).slice(
-          offset,
-          offset + 3,
-        );
-        return HttpResponse.json({
-          data: {
-            list: {
-              id: sourceRef,
-              visibility: { id: "PUBLIC" },
-              titleListItemSearch: {
-                total: titles.length,
-                edges: page.map((item) => ({ listItem: imdbTitle(item) })),
-                pageInfo: {
-                  hasNextPage: offset + 3 < titles.length,
-                  endCursor: String(offset + 3),
-                },
-              },
-            },
-          },
-        });
-      }),
-    );
-    const first = (order: "asc" | "desc") =>
-      readList(
-        config({
-          sourceRef,
-          sort: { by: "added_at", order },
-          prefix: { type: "movie", limit: 2 },
-        }),
-      );
-    const [asc, desc] = await Promise.all([first("asc"), first("desc")]);
-    expect(asc.metas.map((m) => m.id)).toEqual([titles[0].id, titles[2].id]);
-    expect(desc.metas.map((m) => m.id)).toEqual([titles[8].id, titles[6].id]);
-    expect(directions.filter(Boolean)).toHaveLength(2);
-    expect(directions).toHaveLength(3);
-    expect(cache.get(LIST_ID)).toBeNull();
-  });
-
-  it.each(["capped", "unsupported"])(
-    "falls back to the canonical list for %s reverse reads",
-    async (mode) => {
-      const sourceRef = "ls88332212";
-      const ids = ["tt1111111", "tt2222222", "tt3333333"];
-      const directions: boolean[] = [];
-      server.use(
-        http.post(IMDB_GRAPHQL, async ({ request }) => {
-          const { variables } = z
-            .object({ variables: z.object({ sort: z.unknown().optional() }) })
-            .parse(await request.json());
-          const reverse = !!variables.sort;
-          directions.push(reverse);
-          if (reverse && mode === "unsupported")
-            return new HttpResponse(null, { status: 400 });
-          return HttpResponse.json({
-            data: {
-              list: {
-                id: sourceRef,
-                visibility: { id: "PUBLIC" },
-                titleListItemSearch: {
-                  total: reverse ? 18000 : ids.length,
-                  edges: (reverse ? ["tt9999999"] : ids).map((id) => ({
-                    listItem: imdbTitle(meta(id)),
-                  })),
-                  pageInfo: { hasNextPage: reverse, endCursor: "3" },
-                },
-              },
-            },
-          });
-        }),
-      );
-      const result = await readList(
-        config({
-          sourceRef,
-          sort: { by: "added_at", order: "desc" },
-          prefix: { type: "movie", limit: 1 },
-        }),
-      );
-      expect(result.metas.map((m) => m.id)).toEqual([ids[2]]);
-      expect(directions).toEqual([true, false]);
-    },
-  );
-
-  it("stops at the requested movie after duplicate IDs and series, without publishing an incomplete catalog", async () => {
-    const url = `${LETTERBOXD}/leo/list/weekend/`;
-    const source = {
-      provider: "letterboxd",
-      sourceRef: "users/leo/lists/weekend",
-    } as const;
-    const ids = [
-      "tt1000001",
-      "tt1000002",
-      "tt1000001",
-      "tt1000003",
-      "tt1000004",
-    ];
-    ids.forEach((id, index) => wikidata.link("P6127", `film:${index + 1}`, id));
-    serveTitles(ids);
-    imdb.titles.set(ids[1], meta(ids[1], { type: "series" }));
-    letterboxd.serve(url, letterboxdPage([1, 2], "/leo/list/weekend/page/2/"));
-    letterboxd.serve(
-      `${url}page/2/`,
-      letterboxdPage([2, 3, 4], "/leo/list/weekend/page/3/"),
-    );
-    letterboxd.serve(`${url}page/3/`, letterboxdPage([5]));
-    const request = config({ ...source, prefix: { type: "movie", limit: 2 } });
-    const [page, same] = await Promise.all([
-      readList(request),
-      readList(request),
-    ]);
-    expect(page.metas.map((item) => item.id)).toEqual([ids[0], ids[3]]);
-    expect(page).toEqual(same);
-    expect(letterboxd.urls).toEqual([url, `${url}page/2/`]);
-    expect(cache.get(LIST_ID)).toBeNull();
-    expect(listCache.writeCachedList).not.toHaveBeenCalled();
-    expect(
-      await listCache.findCachedMeta(LIST_ID, "movie", ids[0], source),
-    ).toMatchObject({ id: ids[0] });
-    expect(
-      await listCache.findCachedMeta(LIST_ID, "movie", ids[0], {
-        ...source,
-        sourceRef: "users/other/lists/weekend",
-      }),
-    ).toBeNull();
-    const last = await readList({
-      ...request,
-      prefix: { type: "movie", limit: 4 },
-    });
-    expect(last.metas.map((item) => item.id)).toEqual([ids[0], ids[3], ids[4]]);
-    expect(cache.get(LIST_ID)?.data.metas.map((item) => item.id)).toEqual([
-      ids[0],
-      ids[1],
-      ids[3],
-      ids[4],
-    ]);
-    expect(listCache.writeCachedList).toHaveBeenCalledTimes(1);
-    expect(
-      (
-        await readList({ ...request, sort: { by: "added_at", order: "desc" } })
-      ).metas.map((item) => item.id),
-    ).toEqual([ids[4], ids[3]]);
-  });
-
-  it("does not apply the page limit to a global sort, manual refresh or prewarm", async () => {
-    const ordered = [
-      meta("tt1100001", { name: "B" }),
-      meta("tt1100002", { name: "C" }),
-      meta("tt1100003", { name: "A" }),
-    ];
-    imdb.lists.set(SOURCE_REF, ordered);
-    const request = config({ prefix: { type: "movie", limit: 1 } });
-    expect(
-      (
-        await readList({ ...request, sort: { by: "title", order: "asc" } })
-      ).metas.map((item) => item.name),
-    ).toEqual(["A", "B", "C"]);
-    for (const policy of ["manual", "prewarm"] as const) {
-      cache.delete(LIST_ID);
-      const refreshed = await readList({ ...request, policy });
-      expect(refreshed.metas).toHaveLength(3);
-      expect(cache.get(LIST_ID)?.data.metas).toHaveLength(3);
-    }
-  });
-
-  it("does not cut a watchlist before restoring its canonical order", async () => {
-    const url = `${LETTERBOXD}/leo/watchlist/`;
-    const ids = ["tt1200001", "tt1200002", "tt1200003"];
-    ids.forEach((id, index) => wikidata.link("P6127", `film:${index + 1}`, id));
-    serveTitles(ids);
-    letterboxd.serve(url, letterboxdPage([1, 2], "/leo/watchlist/page/2/"));
-    letterboxd.serve(`${url}page/2/`, letterboxdPage([3]));
-    const first = await readList(
-      config({
-        provider: "letterboxd",
-        sourceRef: "users/leo/watchlist",
-        prefix: { type: "movie", limit: 1 },
-      }),
-    );
-    expect(first.metas.map((item) => item.id)).toEqual([ids[2]]);
-    expect(titleBatches()).toEqual([[ids[2]]]);
-    expect(cache.get(LIST_ID)).toBeNull();
-  });
-
   it.each(["catalog", "prewarm"] as const)(
     "manual refresh waits for a pending %s write and then revalidates",
     async (policy) => {
@@ -551,18 +262,6 @@ describe("getListCatalog", () => {
       fresh.id,
     ]);
   });
-  it("publishes a complete list once when Stremio opens both types at the same time", async () => {
-    const series = meta("tt1100004", { type: "series" });
-    imdb.lists.set(SOURCE_REF, [MOVIE, series]);
-    const [movies, shows] = await Promise.all([
-      readList(config({ prefix: { type: "movie", limit: 100 } })),
-      readList(config({ prefix: { type: "series", limit: 100 } })),
-    ]);
-    expect(movies.metas.map((item) => item.id)).toEqual([MOVIE.id]);
-    expect(shows.metas.map((item) => item.id)).toEqual([series.id]);
-    expect(listCache.writeCachedList).toHaveBeenCalledTimes(1);
-    expect(cache.get(LIST_ID)?.data.metas).toHaveLength(2);
-  });
   it("coalesces concurrent cache misses for the same Source list", async () => {
     imdb.lists.set(SOURCE_REF, [MOVIE]);
     const requested = Promise.withResolvers<void>();
@@ -627,8 +326,12 @@ describe("getListCatalog", () => {
     expect(manual.metas).toEqual([MOVIE]);
     expect(imdb.requestsOf("ListPage")).toHaveLength(3);
     imdb.lists.set(SOURCE_REF, "private");
-    await expect(readList(other)).rejects.toMatchObject(refusal);
+    await expect(
+      readList({ ...other, policy: "prewarm" }),
+    ).rejects.toMatchObject(refusal);
     expect(imdb.requestsOf("ListPage")).toHaveLength(4);
+    await expect(readList(other)).rejects.toMatchObject(refusal);
+    expect(imdb.requestsOf("ListPage")).toHaveLength(5);
   });
 
   it("retries an IMDb read after a temporary failure", async () => {
@@ -1274,26 +977,4 @@ it("limits R2 PutObject and DeleteObject calls across unchanged and changed IMDb
     key.startsWith(`watchlists/${LIST_ID}/generations/`),
   );
   expect(generations).toHaveLength(2);
-});
-
-it("bypasses prepared sorted pages for merged lists and falls back to merging all sources", async () => {
-  const sourceA = { provider: "imdb" as const, sourceRef: "ls111111111" };
-  const sourceB = { provider: "imdb" as const, sourceRef: "ls222222222" };
-  imdb.lists.set(sourceA.sourceRef, [
-    meta("tt0000001", { name: "Zebra", imdbRating: "6.0" }),
-  ]);
-  imdb.lists.set(sourceB.sourceRef, [
-    meta("tt0000002", { name: "Alpha", imdbRating: "9.0" }),
-  ]);
-
-  const result = await readList(
-    config({
-      provider: sourceA.provider,
-      sourceRef: sourceA.sourceRef,
-      mergedSources: [sourceA, sourceB],
-      sort: { by: "title", order: "asc" },
-      prefix: { type: "movie", limit: 100 },
-    }),
-  );
-  expect(result.metas.map((item) => item.name)).toEqual(["Alpha", "Zebra"]);
 });

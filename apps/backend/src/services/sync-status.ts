@@ -11,7 +11,6 @@ import type { ConnectionAccess } from "../providers/types";
 import { noteCatalogFetch, recentlyFetched } from "./accounts";
 import { getCachedListInfo } from "./list-cache";
 import { sourceCaches } from "./merged-lists";
-import { rememberImdbSize } from "./public-source-reads";
 
 /** How one refresh of a List ended. */
 export type RefreshOutcome =
@@ -36,8 +35,6 @@ export async function recordRefreshOutcome(
   catalog?: { accountId: string; fetchedAt: Date },
 ) {
   const problem = outcome.kind === "failed" ? outcome.problem : null;
-  if (source.provider === "imdb" && outcome.kind === "saved")
-    rememberImdbSize(source.sourceRef, outcome.titleCount);
   if (
     catalog &&
     outcome.kind === "saved" &&
@@ -156,16 +153,9 @@ async function sourceStatusesOf(list: ConfigList, rows: StatusRow[]) {
       const status = row ? toStatus(row, source.provider) : null;
       const changedSource =
         caches.length === 1 && rows.some((candidate) => candidate !== row);
-      const current = changedSource
+      return changedSource
         ? status
         : await withCachedSuccess(status, source, cacheKey);
-      if (
-        source.provider === "imdb" &&
-        current?.titleCount != null &&
-        !current.problem
-      )
-        rememberImdbSize(source.sourceRef, current.titleCount);
-      return current;
     }),
   );
 }

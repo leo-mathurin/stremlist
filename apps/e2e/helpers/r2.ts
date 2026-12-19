@@ -117,22 +117,6 @@ export async function getCacheManifest(listId: string) {
   return readJson(`watchlists/${listId}/manifest.json`, "cache manifest");
 }
 
-export async function ageFirstMoviePage(listId: string, ageMs: number) {
-  const Key = `watchlists/${listId}/first-movie.json`;
-  const page = await readJson(Key, "first movie page");
-  if (!isRecord(page) || typeof page.at !== "number") {
-    throw new Error("Missing first page timestamp");
-  }
-  await r2.send(
-    new PutObjectCommand({
-      Bucket: R2_BUCKET,
-      Key,
-      Body: JSON.stringify({ ...page, at: page.at - ageMs }),
-      ContentType: "application/json",
-    }),
-  );
-}
-
 async function deletePrefixes(prefixes: string[]) {
   const keys = (
     await Promise.all([...new Set(prefixes)].map((prefix) => listKeys(prefix)))

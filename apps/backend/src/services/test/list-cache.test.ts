@@ -31,15 +31,11 @@ import { encryptSecret } from "../../lib/crypto";
 import { getConnectionAccess, saveConnection } from "../connections";
 import {
   deleteCachedList,
-  readFirstPage,
-  storeFirstPage,
-  clearFirstPages,
   findCachedMeta,
   forgetMemoryCache,
   GENERATION_MAX_REUSE_AGE_MS,
   getCachedList,
   getCachedListSummary,
-  getCachedSortedPage,
   markCachedListStale,
   writeCachedList,
 } from "../list-cache";
@@ -154,44 +150,6 @@ afterEach(() => {
 });
 
 describe("R2 watchlist cache", () => {
-  it("keeps prepared pages separate and rejects expired, obsolete, malformed or changed sources", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const id = watchlistId();
-    const source = { provider: "imdb", sourceRef: "ls12345" } as const;
-    const at = Date.now();
-    const read = () => readFirstPage(id, source, "movie", 60000, 0);
-    await storeFirstPage(id, source, "movie", at, [MOVIE]);
-    expect(await getCachedList(id, source)).toBeNull();
-    expect((await read())?.metas).toEqual([MOVIE]);
-    expect(await readFirstPage(id, source, "movie", 60000, 0, true)).toBeNull();
-    await storeFirstPage(id, source, "movie", at, [MOVIE], { reverse: true });
-    expect(await read()).toBeNull();
-    expect(
-      (await readFirstPage(id, source, "movie", 60000, 0, true))?.metas,
-    ).toEqual([MOVIE]);
-    await storeFirstPage(id, source, "movie", at, [MOVIE]);
-    expect(
-      await readFirstPage(
-        id,
-        { ...source, sourceRef: "ls67890" },
-        "movie",
-        60000,
-        0,
-      ),
-    ).toBeNull();
-    expect(await readFirstPage(id, source, "movie", 60000, at)).toBeNull();
-    expect(await readFirstPage(id, source, "series", 60000, 0)).toBeNull();
-    vi.setSystemTime(at + 60000);
-    expect(await read()).toBeNull();
-    await storeFirstPage(id, source, "movie", Date.now(), [
-      { ...MOVIE, type: "series" },
-    ]);
-    expect(await read()).toBeNull();
-    await storeFirstPage(id, source, "movie", Date.now(), [MOVIE]);
-    await clearFirstPages(id);
-    expect(await read()).toBeNull();
-  });
-
   it("round-trips a compressed catalog and de-duplicates repeated items", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const id = watchlistId();
@@ -994,15 +952,5 @@ describe("private cache ownership", () => {
     } finally {
       errorSpy.mockRestore();
     }
-  });
-
-  it("skips sorted-pages reads cleanly for small lists with zero extra R2 GETs", async () => {
-    const id = watchlistId();
-    await writeCachedList(id, { metas: [MOVIE] });
-    forgetMemoryCache();
-    sent.length = 0;
-
-    expect(await getCachedSortedPage(id, "movie", "title-asc")).toBeNull();
-    expectOnlyManifestRead(id);
   });
 });

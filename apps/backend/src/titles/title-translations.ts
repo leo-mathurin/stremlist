@@ -3,13 +3,10 @@ import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
 import type { LocalizedMetadataLanguage } from "@stremlist/shared/metadata-language";
 import { z } from "zod";
 import { scheduleBackgroundTask } from "../lib/background";
-import { limitConcurrency, mapWithConcurrency } from "../lib/concurrency";
+import { mapWithConcurrency } from "../lib/concurrency";
 import { LruCache } from "../lib/lru";
 import { supabase } from "../lib/supabase";
-import {
-  currentReadPriority,
-  withReadPriority,
-} from "../providers/read-priority";
+import { withReadPriority } from "../providers/read-priority";
 import { isTmdbThrottle, tmdbLimiter } from "./tmdb-limiter";
 import {
   findTmdbTranslation,
@@ -25,8 +22,6 @@ const FAILURE_PAUSE_MS = 60_000;
 const LOOKUP_BATCH_SIZE = 100;
 const CONCURRENCY = 6;
 const DB_CHUNK = 200;
-const SEARCH_READ_CONCURRENCY = 4;
-const withSearchReadSlot = limitConcurrency(16);
 
 export interface TranslatableTitle {
   id: string;
@@ -44,12 +39,8 @@ const memory = new LruCache<string, TitleTranslation>({
   maxEntries: 40_000,
   ttlMs: MEMORY_TTL_MS,
 });
-const searchNames = new LruCache<string, string | null>({
-  maxEntries: 40_000,
-  ttlMs: MEMORY_TTL_MS,
-});
 let pausedUntil = 0;
-const inFlight = new Map<string, () => Promise<TitleTranslation | null>>();
+const inFlight = new Map<string, Promise<TitleTranslation | null>>();
 
 const memoryKey = (language: LocalizedMetadataLanguage, id: string) =>
   `${language}:${id}`;
@@ -70,21 +61,16 @@ async function readStored(
   ids: string[],
   resolved: Map<string, TitleTranslation>,
   stale: Set<string>,
-  namesOnly: boolean,
 ) {
-  const readBatch = async (batch: string[]) => {
+  for (let start = 0; start < ids.length; start += DB_CHUNK) {
     const { data, error } = await supabase
       .from("title_translations")
-      .select(
-        namesOnly
-          ? "imdb_id,title,checked_at"
-          : "imdb_id,title,description,poster_path,checked_at",
-      )
+      .select("imdb_id,title,description,poster_path,checked_at")
       .eq("language", language)
-      .in("imdb_id", batch);
+      .in("imdb_id", ids.slice(start, start + DB_CHUNK));
     if (error) {
       console.error("Failed to read the translation cache:", error.message);
-      return;
+      continue;
     }
     for (const row of z.array(storedRowSchema).parse(data)) {
       const posterPath =
@@ -99,12 +85,7 @@ async function readStored(
       const age = Date.now() - Date.parse(row.checked_at);
       const ttl = hasTranslation(entry) ? FOUND_TTL_MS : MISSING_TTL_MS;
       if (age >= 0 && age < ttl) {
-        const key = memoryKey(language, row.imdb_id);
-        if (namesOnly) searchNames.set(key, entry.title);
-        else {
-          searchNames.delete(key);
-          memory.set(key, entry);
-        }
+        memory.set(memoryKey(language, row.imdb_id), entry);
         resolved.set(row.imdb_id, entry);
       } else if (
         hasTranslation(entry) &&
@@ -115,19 +96,6 @@ async function readStored(
         resolved.set(row.imdb_id, entry);
       }
     }
-  };
-  if (ids.length <= DB_CHUNK) {
-    await readBatch(ids);
-  } else {
-    const batches = Array.from(
-      { length: Math.ceil(ids.length / DB_CHUNK) },
-      (_, i) => ids.slice(i * DB_CHUNK, (i + 1) * DB_CHUNK),
-    );
-    const concurrency =
-      currentReadPriority() === "background" ? 1 : SEARCH_READ_CONCURRENCY;
-    await mapWithConcurrency(batches, concurrency, (batch) =>
-      withSearchReadSlot(() => readBatch(batch)),
-    );
   }
 }
 
@@ -136,7 +104,7 @@ async function lookUpAll(
   titles: TranslatableTitle[],
   resolved: Map<string, TitleTranslation>,
 ) {
-  if (titles.length === 0 || Date.now() < pausedUntil) return;
+  if (titles.length === 0 || Date.now() < pausedUntil) return true;
   let throttled = false;
   const answered: {
     imdb_id: string;
@@ -156,7 +124,7 @@ async function lookUpAll(
     const active = inFlight.get(key);
     if (active) {
       shared.push(
-        active().then((entry) => {
+        active.then((entry) => {
           if (entry) resolved.set(title.id, entry);
         }),
       );
@@ -175,16 +143,15 @@ async function lookUpAll(
     const active = inFlight.get(key);
     if (active) {
       shared.push(
-        active().then((entry) => {
+        active.then((entry) => {
           if (entry) resolved.set(title.id, entry);
         }),
       );
       return;
     }
-    const lookup = tmdbLimiter.share(async () => {
+    const lookup = (async () => {
       try {
         const entry = await findTmdbTranslation(title, language);
-        searchNames.delete(key);
         memory.set(key, entry, {
           ttlMs: Math.min(
             MEMORY_TTL_MS,
@@ -213,10 +180,10 @@ async function lookUpAll(
         pausedUntil = Date.now() + FAILURE_PAUSE_MS;
         return null;
       }
-    });
+    })();
     inFlight.set(key, lookup);
     try {
-      await lookup();
+      await lookup;
     } finally {
       if (inFlight.get(key) === lookup) inFlight.delete(key);
     }
@@ -239,18 +206,12 @@ async function lookUpAll(
  * The TMDB localized title and plot summary in `language` for each Title that
  * has one. Translations in memory answer at once. Stored and new lookups get
  * a shared budget. The same lookup also returns the localized poster.
- * A save prepares all missing titles. Search fills at most two batches.
- * A preview only fills a bounded number of misses, without renewing stale entries.
  * Slow lookups continue in the background. Missing translations keep English.
  */
 export async function findTranslations(
   language: LocalizedMetadataLanguage,
   titles: TranslatableTitle[],
-  {
-    budgetMs,
-    search = false,
-    previewLimit,
-  }: { budgetMs: number; search?: boolean; previewLimit?: number },
+  { budgetMs, previewLimit }: { budgetMs: number; previewLimit?: number },
 ) {
   const unique = new Map<string, TranslatableTitle>();
   for (const title of titles) {
@@ -262,24 +223,12 @@ export async function findTranslations(
     return new Map<string, TitleTranslation>();
   }
 
-  const namesOnly = search && unique.size > DB_CHUNK;
   const resolved = new Map<string, TitleTranslation>();
   const unknown: TranslatableTitle[] = [];
   for (const title of unique.values()) {
-    const key = memoryKey(language, title.id);
-    const cached = memory.get(key);
-    if (cached) {
-      resolved.set(title.id, cached);
-      continue;
-    }
-    const name = namesOnly ? searchNames.get(key) : undefined;
-    if (name === undefined) unknown.push(title);
-    else
-      resolved.set(title.id, {
-        title: name,
-        description: null,
-        posterPath: null,
-      });
+    const cached = memory.get(memoryKey(language, title.id));
+    if (cached) resolved.set(title.id, cached);
+    else unknown.push(title);
   }
   if (unknown.length > 0) {
     await tmdbLimiter.withinBudget(budgetMs, async () => {
@@ -290,7 +239,6 @@ export async function findTranslations(
           unknown.map(({ id }) => id),
           resolved,
           stale,
-          namesOnly,
         );
         if (Date.now() < pausedUntil) return;
         const missing = unknown.filter(({ id }) => !resolved.has(id));
@@ -331,7 +279,6 @@ export async function findTranslations(
 /** For tests: forget the in-memory translation cache and any failure pause. */
 export function resetTranslationMemory() {
   memory.clear();
-  searchNames.clear();
   inFlight.clear();
   pausedUntil = 0;
 }

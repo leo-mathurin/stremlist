@@ -42,13 +42,7 @@ import { filterCatalog, resolveCatalogSelection } from "./catalog-filters";
 import { sortCatalog } from "./catalog-sort";
 import { getDetectedMetas, selectNewTitlesCatalog } from "./detections";
 import type { BuiltCatalog } from "./lists";
-import { imdbLinkWarm, readCatalogSource } from "./public-source-reads";
-import {
-  buildCatalog,
-  buildSnapshot,
-  providerContext,
-  sourceProblemReason,
-} from "./lists";
+import { buildCatalog, providerContext, sourceProblemReason } from "./lists";
 import { mergeListCatalogs } from "./merged-lists";
 import { imdbThumbnail } from "./posters";
 import { queuedAnswer } from "./source-links";
@@ -87,7 +81,6 @@ type NewTitlesPreview = Pick<
 > & { sources?: SourceId[] };
 
 interface Reading {
-  warm?: ReturnType<typeof imdbLinkWarm>;
   built: Promise<BuiltCatalog>;
   expiresAt: number;
 }
@@ -95,6 +88,7 @@ interface Reading {
 const readings = new LruCache<string, Reading>({
   maxEntries: MAX_READINGS,
   maxWeight: MAX_READINGS_WEIGHT,
+  ttlMs: READING_TTL_MS,
 });
 
 function readingWeight(built: BuiltCatalog) {
@@ -158,30 +152,16 @@ async function sharedPreview(
   const scope = connection ? await connectionScope(connection) : "public";
   const key = `${scope}:${request.provider}:${request.sourceRef}`;
 
-  const warm =
-    !connection && request.provider === "imdb"
-      ? imdbLinkWarm(request.sourceRef)
-      : undefined;
   const cached = readings.get(key);
-  if (cached && cached.warm === warm) return cached.built;
+  if (cached) return cached.built;
   const adapter = getProvider(request.provider);
 
   const built = withReadPriority(
     "interactive",
-    async () =>
-      warm
-        ? buildSnapshot(
-            adapter,
-            request,
-            await readCatalogSource(adapter, request.sourceRef, {
-              connection: null,
-            }),
-          )
-        : buildCatalog(adapter, request, { connection }),
+    () => buildCatalog(adapter, request, { connection }),
     queue,
   );
   const reading: Reading = {
-    warm,
     built,
     expiresAt: Date.now() + READING_TTL_MS,
   };

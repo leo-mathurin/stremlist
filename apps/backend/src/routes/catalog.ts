@@ -2,7 +2,6 @@ import { catalogTiming, measureCatalog } from "../lib/catalog-timing";
 import { watchVisibility } from "../services/watch/visibility";
 import { isLocalizedLanguage } from "@stremlist/shared/metadata-language";
 import { lookupSourceOf } from "../services/posters";
-import { countCatalogFilters } from "@stremlist/shared/catalog-settings";
 import type { TitleType } from "@stremlist/shared/constants";
 import { defaultNewTitlesSettings } from "@stremlist/shared/manifest-catalogs";
 import { queuedCatalogCopy } from "@stremlist/shared/provider-queue";
@@ -200,38 +199,15 @@ async function serveCatalog(c: Context) {
     );
 
     const search = extra.get("search");
-    const plain =
-      requestedType !== "mixed" &&
-      !list.catalogSettings?.hideWatched &&
-      search === null &&
-      selection.filters.every(
-        (settings) => countCatalogFilters(settings) === 0,
-      );
-    const early =
-      plain &&
-      !skip &&
-      !access.account.newTitlesCatalog &&
-      selection.sort.by === "added_at" &&
-      !("tieBreak" in selection.sort);
     const personalize =
       isLocalizedLanguage(access.account.metadataLanguage) ||
       !!lookupSourceOf(access.account);
     let published: Promise<void> | undefined;
     const listData = await getListCatalog(list, {
-      earlyPage: early,
-      ensureHistory: !!access.account.newTitlesCatalog,
-      onPublishing:
-        early || personalize
-          ? (done) => {
-              scheduleBackgroundTask(() => done);
-              if (!early) published = done;
-            }
-          : undefined,
-      prefix: plain
-        ? {
-            type: requestedType,
-            limit: skip + CATALOG_PAGE_SIZE,
-            transient: list.sortOption !== `added_at-${selection.sort.order}`,
+      onPublishing: personalize
+        ? (done) => {
+            scheduleBackgroundTask(() => done);
+            published = done;
           }
         : undefined,
       accountId: access.account.id,

@@ -16,15 +16,15 @@ import {
   validateImdbWatchlist,
 } from "../services/imdb-scraper";
 import { OWN_LIST_FRESHNESS_MS, SHARED_LIST_FRESHNESS_MS } from "./freshness";
-import type { ProviderAdapter, SourcePage } from "./types";
+import type { ProviderAdapter } from "./types";
 import { SourceUnavailableError } from "./types";
 
-function readSource(ref: string, page?: SourcePage) {
+function readSource(ref: string) {
   if (isChartId(ref)) return fetchChart(ref);
-  if (isListId(ref)) return fetchList(ref, page);
+  if (isListId(ref)) return fetchList(ref);
   const ratings = IMDB_RATINGS_REF_PATTERN.exec(ref);
   if (ratings) return fetchRatings(ratings[1]);
-  return fetchWatchlist(ref, page);
+  return fetchWatchlist(ref);
 }
 
 /**
@@ -41,7 +41,7 @@ export const imdbProvider: ProviderAdapter = {
     return isChartId(ref) ? SHARED_LIST_FRESHNESS_MS : OWN_LIST_FRESHNESS_MS;
   },
 
-  async validateSource(ref, { onTitleCount }) {
+  async validateSource(ref) {
     if (isChartId(ref)) {
       const chart = CHART_BY_ID.get(ref);
       return chart
@@ -54,7 +54,7 @@ export const imdbProvider: ProviderAdapter = {
         : { ok: false, reason: "not_found" };
     }
     if (IMDB_LIST_ID_PATTERN.test(ref)) {
-      const result = await validateImdbList(ref, onTitleCount);
+      const result = await validateImdbList(ref);
       return result.valid
         ? { ok: true, ref }
         : { ok: false, reason: result.reason };
@@ -67,7 +67,7 @@ export const imdbProvider: ProviderAdapter = {
         : { ok: false, reason: result.reason };
     }
     if (IMDB_USER_ID_PATTERN.test(ref)) {
-      const result = await validateImdbWatchlist(ref, onTitleCount);
+      const result = await validateImdbWatchlist(ref);
       return result.valid
         ? { ok: true, ref: result.userId }
         : { ok: false, reason: result.reason };
@@ -75,16 +75,15 @@ export const imdbProvider: ProviderAdapter = {
     return { ok: false, reason: "not_found" };
   },
 
-  async fetchSource(ref, ctx) {
+  async fetchSource(ref) {
     try {
-      const data = await readSource(ref, ctx.page);
+      const data = await readSource(ref);
       return {
         entries: data.metas.map((meta) => {
           const addedAt = data.addedAt?.get(meta.id);
           return { imdbId: meta.id, meta, ...(addedAt ? { addedAt } : {}) };
         }),
         complete: data.complete,
-        ...(data.nextPage ? { nextPage: data.nextPage } : {}),
       };
     } catch (error) {
       if (error instanceof SourceUnavailableError) {
