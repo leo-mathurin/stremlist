@@ -24,7 +24,10 @@ import {
   getDetectedMetas,
   selectNewTitlesCatalog,
 } from "../services/detections";
-import { CATALOG_PAGE_SIZE } from "../services/catalog-pages";
+import {
+  CATALOG_PAGE_SIZE,
+  LARGE_CATALOG_SIZE,
+} from "../services/catalog-pages";
 import { warmNewTitles } from "../services/list-prewarm";
 import { getListCatalog, ListUnavailableError } from "../services/lists";
 import { toStremioMeta } from "../services/merged-lists";
@@ -198,7 +201,15 @@ async function serveCatalog(c: Context) {
         settings.catalogSettings?.hideWatched,
         metas,
       );
-      if (timing) timing.result = "ok";
+      if (timing) {
+        timing.result = "ok";
+        timing.cache = "ready";
+        timing.cacheDetail = "ready";
+        timing.provider = "new";
+        timing.merged = false;
+        timing.shared = false;
+        timing.large = metas.length >= LARGE_CATALOG_SIZE;
+      }
       return c.json({
         metas: await withAccountDisplay(
           metas

@@ -6,10 +6,16 @@ import type { ProviderAdapter } from "../providers/types";
 import { SourceUnavailableError } from "../providers/types";
 
 /**
- * Maximum age of a synchronized public IMDb (`ls`/`ur`) R2 generation eligible
- * for bounded stale-while-revalidate.
+ * Maximum age of an expired public IMDb (`ls`/`ur`) copy that may still be
+ * served as a fallback when IMDb visibility validation is uncertain.
  */
-export const IMDB_STALE_REVALIDATE_MAX_AGE_MS = 24 * 60 * 60_000;
+export const IMDB_STALE_FALLBACK_MAX_AGE_MS = 24 * 60 * 60_000;
+
+/**
+ * Maximum age of a synchronized public IMDb (`ls`/`ur`) R2 generation eligible
+ * for bounded stale-while-revalidate after confirmed public access.
+ */
+export const IMDB_STALE_REVALIDATE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 
 /** Maximum concurrent full IMDb background refreshes per instance. */
 export const IMDB_BACKGROUND_REFRESH_CONCURRENCY = 2;

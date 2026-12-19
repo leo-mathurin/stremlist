@@ -11,11 +11,26 @@ import { SourceUnavailableError } from "../providers/types";
 type CatalogSnapshot = SourceSnapshot & { fetchedAt?: number };
 
 const refusals = new WeakSet<Promise<CatalogSnapshot>>();
+const activeReads = new Set<string>();
 const reads = new LruCache<string, Promise<CatalogSnapshot>>({
   maxEntries: 2048,
   maxWeight: 64 * 1024 * 1024,
   ttlMs: Infinity,
 });
+
+/** True while an anonymous Provider read for this source is actively in flight. */
+export function isPublicReadInFlight(
+  adapterId: ProviderAdapter["id"],
+  ref: string,
+  firstPage?: { reverse: boolean },
+) {
+  const full = `${adapterId}:${ref}`;
+  return (
+    activeReads.has(full) ||
+    (firstPage !== undefined &&
+      activeReads.has(snapshotKey(adapterId, ref, firstPage)))
+  );
+}
 
 const anonymousProviders = ["imdb", "senscritique", "justwatch"];
 
@@ -64,13 +79,17 @@ function publicSnapshot(
     }
   }
   const ttlMs = adapter.freshnessFor?.(ref) ?? adapter.freshnessMs;
+  activeReads.add(key);
   const pending = adapter
     .fetchSource(ref, {
       connection: null,
       forceRefresh,
       ...(firstPage ? { firstPage } : {}),
     })
-    .then((snapshot) => ({ ...snapshot, fetchedAt: Date.now() }));
+    .then((snapshot) => ({ ...snapshot, fetchedAt: Date.now() }))
+    .finally(() => {
+      activeReads.delete(key);
+    });
   reads.set(key, pending);
   void pending.then(
     (snapshot) => {
@@ -158,4 +177,5 @@ export function forgetPublicImdbSource(ref: string) {
 /** Clear per-instance public reads when the test Provider data is reset. */
 export function clearPublicSourceReads() {
   reads.clear();
+  activeReads.clear();
 }

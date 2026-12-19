@@ -9,10 +9,17 @@ in the production dashboard.
 ## Catalog timings
 
 The backend logs one `catalog_timing` event per request. Group `ms` by
-`mode`, `result`, `cache` and `large`. An unknown cache state or missing
-size means the backend could not classify that path. The threshold for
-a large list is 1,000 titles. Count queued and unavailable responses
-separately, even when the HTTP status is 200.
+`mode`, `result`, `cache` and `large` (all existing fields stay compatible).
+Each served list or New titles request also records aggregatable low-cardinality
+fields at the actual cache decision point: `provider` (or `"mixed"` for
+cross-provider merged lists, `"new"` for New titles), `merged`, `cacheDetail`
+(`ready`, `stale_served`, `first_page`, `expired_blocking`, `invalidated`,
+`cold`), `ageBucket` (`fresh`, `stale_24h`, `stale_7d`, `stale_over_7d`),
+`shared` (joined an active in-flight refresh or public read), and
+`blockingReason` (`cold`, `invalidated`, `over_7d`, `validation_uncertain`,
+`provider_sync`, `first_page_fallback`, `deleted_or_missing`). The threshold for
+a large list is 1,000 titles. Count queued and unavailable responses separately,
+even when the HTTP status is 200.
 
 The `imdb`, `tmdb`, `r2Read`, `r2Write` and `supabase` fields measure
 milliseconds spent in calls started by this request, up to the response.
@@ -24,13 +31,23 @@ the request. These events contain no list names, access keys or search text.
 
 ## Refreshing public catalogs
 
-For a public IMDb list or watchlist, the backend checks visibility on
-each visit when the cached catalog has expired and the last synchronization
-was at most 24 hours ago. If the check succeeds, the backend serves
-the saved catalog and refreshes it in the background. Each instance
-handles up to two concurrent refreshes and 16 waiting refreshes. When the
-queue is full, the next visit can try again. A confirmed removal or privacy
-change invalidates the cache. A temporary outage preserves the last copy.
+For a public IMDb list or watchlist, normal freshness TTLs remain unchanged
+(10 minutes for watchlists, 6 hours for lists). When the cached catalog has
+expired and the last synchronization was at most 7 days ago, the backend checks
+public visibility on the visit. If public access is confirmed, the backend
+serves the saved catalog immediately without blocking on a full rebuild and
+schedules a bounded background refresh. Freshness trade-off: the first reopen
+after expiry (up to 7 days) displays the last synchronized copy while the
+background refresh updates R2 for the next visit. Each instance handles up to
+two concurrent refreshes and 16 waiting refreshes, deduplicated per cache key.
+When the queue is full, the next visit tries again.
+
+A confirmed removal or privacy change immediately invalidates the cache. A
+temporary outage (uncertain visibility check) only preserves and serves a
+cached copy up to 24 hours old; copies older than 24 hours are never served
+without confirmed public access. Manual refreshes, explicit invalidations
+(`markCachedListStale`), source changes, deletions, and private/connected lists
+always bypass this stale-while-revalidate window.
 
 ## TMDB posters and translations
 

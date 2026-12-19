@@ -8,6 +8,8 @@ import {
   it,
   vi,
 } from "vite-plus/test";
+import { z } from "zod";
+import app from "../../index";
 import {
   movie,
   seedAccount,
@@ -24,6 +26,7 @@ import {
   cancelImdbBackgroundRefresh,
   IMDB_BACKGROUND_REFRESH_CONCURRENCY,
   IMDB_BACKGROUND_REFRESH_MAX_PENDING,
+  IMDB_STALE_FALLBACK_MAX_AGE_MS,
   IMDB_STALE_REVALIDATE_MAX_AGE_MS,
   isPublicImdbStaleRefreshSource,
   isWithinImdbStaleWindow,
@@ -343,7 +346,107 @@ describe("public IMDb stale-while-revalidate lifecycle", () => {
     );
   });
 
-  it("refreshes synchronously after markCachedListStale (cachedAt = 0) or past 24h", async () => {
+  it("serves expired 3-day-old cache immediately after confirmed public access, but refuses > 24h on uncertain access", async () => {
+    const { accountId, listId, source, list } = seedImdbList("ls9500007");
+    const oldMovie = movie("tt0111161", { name: "Old 3d" });
+    const newMovie = movie("tt0068646", { name: "Fresh 3d" });
+    const threeDaysAgo = new Date(Date.now() - 3 * 24 * 60 * 60_000);
+
+    await writeCachedList(listId, { metas: [oldMovie] }, threeDaysAgo, source);
+    forgetMemoryCache();
+    imdb.lists.set(source.sourceRef, [newMovie]);
+
+    server.use(
+      http.post(
+        IMDB_GRAPHQL,
+        () => new HttpResponse("Unavailable", { status: 503 }),
+      ),
+    );
+    await expect(
+      getListCatalog(list, {
+        accountId,
+        sort: DEFAULT_SORT,
+        allowConnection: false,
+        policy: "catalog",
+      }),
+    ).rejects.toMatchObject({
+      name: ListUnavailableError.name,
+      reason: "unavailable",
+    });
+    expect((await getCachedList(listId, source))?.data.metas[0]?.id).toBe(
+      oldMovie.id,
+    );
+
+    server.use(imdb.handler);
+    forgetMemoryCache();
+    const served = await getListCatalog(list, {
+      accountId,
+      sort: DEFAULT_SORT,
+      allowConnection: false,
+      policy: "catalog",
+    });
+    expect(served.metas.map((m) => m.id)).toEqual([oldMovie.id]);
+    expect(imdb.requestsOf("ValidateList")).toHaveLength(1);
+    await background.settle();
+    expect(imdb.requestsOf("ListPage")).toHaveLength(1);
+    expect((await getCachedList(listId, source))?.data.metas[0]?.id).toBe(
+      newMovie.id,
+    );
+  });
+
+  it("refreshes synchronously past 7d and keeps the 8s catalog deadline armed while awaiting the rebuild", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+    const now = Date.parse("2026-12-10T12:00:00.000Z");
+    vi.setSystemTime(now);
+    expect(IMDB_STALE_FALLBACK_MAX_AGE_MS).toBe(24 * 60 * 60_000);
+    expect(IMDB_STALE_REVALIDATE_MAX_AGE_MS).toBe(7 * 24 * 60 * 60_000);
+
+    const { accountId, listId, source, list } = seedImdbList("ls9500008");
+    const oldMovie = movie("tt0111161", { name: "Eight Days Old" });
+    const freshMovie = movie("tt0068646", { name: "Rebuilt" });
+    const eightDaysAgo = new Date(
+      now - IMDB_STALE_REVALIDATE_MAX_AGE_MS - 60_000,
+    );
+    await writeCachedList(listId, { metas: [oldMovie] }, eightDaysAgo, source);
+    forgetMemoryCache();
+    imdb.lists.set(source.sourceRef, [freshMovie]);
+
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        started.resolve();
+        await release.promise;
+        return imdb.answer(request);
+      }),
+    );
+
+    let caught: unknown;
+    const pending = getListCatalog(list, {
+      accountId,
+      sort: DEFAULT_SORT,
+      allowConnection: false,
+      policy: "catalog",
+    }).catch((error: unknown) => {
+      caught = error;
+    });
+
+    await started.promise;
+    await vi.advanceTimersByTimeAsync(8_001);
+    await pending;
+    expect(caught).toMatchObject({
+      name: ListUnavailableError.name,
+      queued: true,
+    });
+
+    release.resolve();
+    await background.settle();
+    expect((await getCachedList(listId, source))?.data.metas[0]?.id).toBe(
+      freshMovie.id,
+    );
+  });
+
+  it("refreshes synchronously after markCachedListStale (cachedAt = 0) or manual refresh", async () => {
     const { accountId, listId, source, list } = seedImdbList("ls9500005");
     const oldMovie: StremioMeta = movie("tt0111161", { name: "Old" });
     const freshMovie: StremioMeta = movie("tt0068646", { name: "Fresh" });
@@ -397,5 +500,123 @@ describe("public IMDb stale-while-revalidate lifecycle", () => {
     await background.settle();
 
     expect(await getCachedList(listId, source)).toBeNull();
+  });
+
+  it("emits complete catalog_timing classification for SWR, invalidated, shared blocking, and merged catalogs", async () => {
+    const account = seedAccount();
+    const list1 = seedList(account.id, {
+      provider: "imdb",
+      source_ref: "ls9500010",
+    });
+    const list2 = seedList(account.id, {
+      provider: "imdb",
+      source_ref: "ls9500011",
+      merged_sources: [{ provider: "imdb", source_ref: "ls9500012" }],
+    });
+    const film = movie("tt0111161", { name: "Film" });
+    imdb.lists.set("ls9500010", [film]);
+    imdb.lists.set("ls9500011", [film]);
+    imdb.lists.set("ls9500012", [movie("tt0068646", { name: "Film 2" })]);
+
+    const timingEvent = z.record(z.string(), z.unknown());
+    const log = vi.spyOn(console, "log");
+    const lastTiming = () => {
+      const entry = [...log.mock.calls]
+        .reverse()
+        .find(([tag]) => tag === "catalog_timing");
+      return entry ? timingEvent.parse(JSON.parse(String(entry[1]))) : null;
+    };
+    try {
+      await writeCachedList(
+        list1.id,
+        { metas: [film] },
+        new Date(Date.now() - 3 * 24 * 60 * 60_000),
+        { provider: "imdb", sourceRef: "ls9500010" },
+      );
+      forgetMemoryCache();
+      await app.request(
+        `/${account.id}/catalog/movie/wl-${list1.id}-movie.json`,
+      );
+      expect(lastTiming()).toMatchObject({
+        mode: "first",
+        result: "ok",
+        cache: "expired",
+        cacheDetail: "stale_served",
+        ageBucket: "stale_7d",
+        provider: "imdb",
+        merged: false,
+        shared: false,
+        large: false,
+      });
+      await background.settle();
+
+      await markCachedListStale(list1.id);
+      forgetMemoryCache();
+      await app.request(
+        `/${account.id}/catalog/movie/wl-${list1.id}-movie.json`,
+      );
+      expect(lastTiming()).toMatchObject({
+        cache: "expired",
+        cacheDetail: "invalidated",
+        blockingReason: "invalidated",
+        shared: false,
+        large: false,
+      });
+
+      await writeCachedList(
+        list1.id,
+        { metas: [film] },
+        new Date(Date.now() - 8 * 24 * 60 * 60_000),
+        { provider: "imdb", sourceRef: "ls9500010" },
+      );
+      forgetMemoryCache();
+      clearPublicSourceReads();
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      server.use(
+        http.post(IMDB_GRAPHQL, async ({ request }) => {
+          started.resolve();
+          await release.promise;
+          return imdb.answer(request);
+        }),
+      );
+      const firstReq = app.request(
+        `/${account.id}/catalog/movie/wl-${list1.id}-movie.json`,
+      );
+      await started.promise;
+      const secondReq = app.request(
+        `/${account.id}/catalog/movie/wl-${list1.id}-movie.json`,
+      );
+      await Promise.resolve();
+      await Promise.resolve();
+      release.resolve();
+      await Promise.all([firstReq, secondReq]);
+      const timingCalls = log.mock.calls
+        .filter(([tag]) => tag === "catalog_timing")
+        .slice(-2)
+        .map((call) => timingEvent.parse(JSON.parse(String(call[1]))));
+      expect(
+        timingCalls.some(
+          (t) =>
+            t.shared === true &&
+            t.blockingReason === "over_7d" &&
+            t.ageBucket === "stale_over_7d",
+        ),
+      ).toBe(true);
+
+      server.use(imdb.handler);
+      await app.request(
+        `/${account.id}/catalog/movie/wl-${list2.id}-movie.json`,
+      );
+      expect(lastTiming()).toMatchObject({
+        result: "ok",
+        cache: "cold",
+        merged: true,
+        provider: "imdb",
+        large: false,
+      });
+    } finally {
+      log.mockRestore();
+    }
   });
 });

@@ -1,4 +1,13 @@
-import { catalogTiming } from "../lib/catalog-timing";
+import type {
+  CatalogBlockingReason,
+  CatalogCacheDetail,
+  SourceTimingDecision,
+} from "../lib/catalog-timing";
+import {
+  catalogAgeBucket,
+  catalogTiming,
+  recordCatalogDecisions,
+} from "../lib/catalog-timing";
 import type { TitleType } from "@stremlist/shared/constants";
 import type { MergeableList } from "@stremlist/shared/list-merge";
 import type { ProviderId, SourceId } from "@stremlist/shared/providers";
@@ -50,6 +59,7 @@ import { recordSynchronization } from "./detections";
 import { FIRST_CATALOG_PAGE_SIZE } from "./imdb-scraper";
 import {
   cancelImdbBackgroundRefresh,
+  IMDB_STALE_FALLBACK_MAX_AGE_MS,
   IMDB_STALE_REVALIDATE_MAX_AGE_MS,
   isPublicImdbStaleRefreshSource,
   isWithinImdbStaleWindow,
@@ -78,6 +88,7 @@ import {
 } from "./merged-lists";
 import {
   forgetPublicImdbSource,
+  isPublicReadInFlight,
   readCatalogSource,
   sourceAccess,
 } from "./public-source-reads";
@@ -666,7 +677,7 @@ function refreshList(
   const revalidate = read.policy === "manual" && existing?.policy !== "manual";
   if (existing && !supersede && !revalidate) {
     if (!read.backgroundWrite) existing.sharedByForeground = true;
-    return existing;
+    return { ...existing, joined: true };
   }
   existing?.controller.abort();
 
@@ -698,7 +709,7 @@ function refreshList(
     if (inFlightRefreshes.get(key) === refresh) inFlightRefreshes.delete(key);
   };
   void refresh.promise.then(clear, clear);
-  return refresh;
+  return { ...refresh, joined: false };
 }
 
 function schedulePublicImdbBackgroundRefresh(
@@ -848,21 +859,30 @@ interface SourceCatalog {
   readAt: Date | null;
 }
 
-async function readSourceCatalog(read: SourceRead) {
-  if (read.policy !== "catalog") return loadSourceCatalog(read);
+async function readSourceCatalog(
+  read: SourceRead,
+  onDecision?: (decision: SourceTimingDecision) => void,
+) {
+  if (read.policy !== "catalog") return loadSourceCatalog(read, { onDecision });
   const wait = getProvider(read.source.provider).queuedReads
     ? QUEUED_CATALOG_WAIT_MS
     : CATALOG_WAIT_MS;
   const deadline = Promise.withResolvers<null>();
   const timer = setTimeout(deadline.resolve, wait, null);
-  const work = loadSourceCatalog(read, () => clearTimeout(timer));
+  const work = loadSourceCatalog(read, {
+    onServable: () => clearTimeout(timer),
+    onDecision,
+  });
   try {
     const catalog = await Promise.race([work, deadline.promise]);
     if (catalog) return catalog;
     scheduleBackgroundTask(async () => {
-      const { readAt } = await work;
-      if (readAt)
-        await markAccountFetched(read.accountId, readAt, { throttle: true });
+      const done = await work.catch(() => null);
+      if (done?.readAt) {
+        await markAccountFetched(read.accountId, done.readAt, {
+          throttle: true,
+        });
+      }
     });
     throw new ListUnavailableError(
       read.source,
@@ -884,16 +904,28 @@ async function purgeImdbCatalog(cacheKey: string, ref: string) {
 
 const imdbFailureReports = new WeakMap<object, Map<string, Promise<void>>>();
 
-async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
+async function loadSourceCatalog(
+  read: SourceRead,
+  hooks?: {
+    onServable?: () => void;
+    onDecision?: (decision: SourceTimingDecision) => void;
+  },
+) {
   const { source, cacheKey } = read;
   const rules = READ_POLICIES[read.policy];
   const adapter = getProvider(source.provider);
   const freshnessMs = freshnessOf(adapter, source.sourceRef);
   const queued = adapter.queuedReads === true && read.policy === "catalog";
+  const report = (decision: SourceTimingDecision) => {
+    hooks?.onDecision?.(decision);
+  };
   let servable = false;
   let revalidateSource = false;
   let missingManifest = false;
   let publicImdb = false;
+  let explicitlyInvalidated = false;
+  let cachedCount: number | undefined;
+  let ageBucket: SourceTimingDecision["ageBucket"];
   if (!rules.forceFresh) {
     const publicImdbSource = isPublicImdbStaleRefreshSource(source);
     publicImdb =
@@ -902,13 +934,6 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
       ? await getCachedListMeta(cacheKey, source, read.authorizations)
       : null;
     missingManifest = publicImdb && !manifest && isNewCatalog(cacheKey);
-    const timing = catalogTiming();
-    if (timing && read.cacheKey === read.listId && manifest) {
-      const at = manifest.cachedAt.getTime();
-      timing.cache =
-        !at || Date.now() - at >= freshnessMs ? "expired" : "ready";
-      timing.large = manifest.metaCount >= LARGE_CATALOG_SIZE;
-    }
 
     const validate =
       publicImdb &&
@@ -941,38 +966,69 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
         imdbFailureReports.set(validation, reports);
       }
       await pending;
-      if (revoked)
+      if (revoked) {
+        report({
+          provider: source.provider,
+          cache: "expired",
+          cacheDetail: "expired_blocking",
+          ageBucket: manifest
+            ? catalogAgeBucket(manifest.cachedAt.getTime(), freshnessMs)
+            : undefined,
+          shared: false,
+          blockingReason: "validation_uncertain",
+          metaCount: manifest?.metaCount,
+        });
         throw new ListUnavailableError(source, reason, "IMDb access revoked");
+      }
     }
 
     const cached = await (loading ??
       getCachedList(cacheKey, source, read.authorizations));
-    if (timing && read.cacheKey === read.listId && timing.cache === "unknown") {
-      if (cached) {
-        const at = cached.cachedAt.getTime();
-        timing.cache =
-          !at || Date.now() - at >= freshnessMs ? "expired" : "ready";
-        timing.large = cached.data.metas.length >= LARGE_CATALOG_SIZE;
-      } else {
-        timing.cache = "cold";
-      }
-    }
+    const now = Date.now();
+    const cachedAtMs =
+      cached?.cachedAt.getTime() ?? manifest?.cachedAt.getTime();
+    explicitlyInvalidated = cachedAtMs === 0;
+    ageBucket =
+      cachedAtMs !== undefined
+        ? catalogAgeBucket(cachedAtMs, freshnessMs, now)
+        : undefined;
+    cachedCount = cached?.data.metas.length ?? manifest?.metaCount;
     revalidateSource =
-      cached?.cachedAt.getTime() === 0 ||
+      explicitlyInvalidated ||
       (publicImdbSource && !cached && !manifest && !isNewCatalog(cacheKey));
     servable = !rules.noCacheFallback && (cached?.data.metas.length ?? 0) > 0;
     if (cached && cached.data.metas.length > 0 && !revalidateSource) {
-      const age = Date.now() - cached.cachedAt.getTime();
+      const age = now - cached.cachedAt.getTime();
       if (age < freshnessMs) {
-        onServable?.();
+        report({
+          provider: source.provider,
+          cache: "ready",
+          cacheDetail: "ready",
+          ageBucket: "fresh",
+          shared: false,
+          metaCount: cached.data.metas.length,
+        });
+        hooks?.onServable?.();
         return {
           data: cached.data,
           generation: cached.generation,
           readAt: null,
         };
       }
-      if (validation && age <= IMDB_STALE_REVALIDATE_MAX_AGE_MS) {
-        onServable?.();
+      const maxAllowedStaleAge =
+        validation?.status === "public"
+          ? IMDB_STALE_REVALIDATE_MAX_AGE_MS
+          : IMDB_STALE_FALLBACK_MAX_AGE_MS;
+      if (validation && age <= maxAllowedStaleAge) {
+        report({
+          provider: source.provider,
+          cache: "expired",
+          cacheDetail: "stale_served",
+          ageBucket,
+          shared: false,
+          metaCount: cached.data.metas.length,
+        });
+        hooks?.onServable?.();
         if (validation.status === "public") {
           schedulePublicImdbBackgroundRefresh(read, freshnessMs);
         }
@@ -983,7 +1039,15 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
         };
       }
       if (servable && queued) {
-        onServable?.();
+        report({
+          provider: source.provider,
+          cache: "expired",
+          cacheDetail: "stale_served",
+          ageBucket,
+          shared: false,
+          metaCount: cached.data.metas.length,
+        });
+        hooks?.onServable?.();
         const refresh = refreshList({
           ...read,
           authorizations: undefined,
@@ -1008,17 +1072,29 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
       }
     }
     if (validation?.status === "unavailable") {
+      report({
+        provider: source.provider,
+        cache: cached ? "expired" : "cold",
+        cacheDetail: cached ? "expired_blocking" : "cold",
+        ageBucket,
+        shared: false,
+        blockingReason: cached ? "validation_uncertain" : "cold",
+        metaCount: cachedCount,
+      });
       throw new ListUnavailableError(
         source,
         "unavailable",
-        "IMDb is unavailable and the cache is missing",
+        cached
+          ? "IMDb is unavailable and the cache is older than 24 hours"
+          : "IMDb is unavailable and the cache is missing",
       );
     }
-    if (servable) onServable?.();
   }
 
   try {
     let prefetched: BuiltCatalog | undefined;
+    let firstPageFallback = false;
+    let sharedFirstPage = false;
     if (
       publicImdb &&
       missingManifest &&
@@ -1027,22 +1103,78 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
       !revalidateSource &&
       !inFlightRefreshes.has(refreshKey(read))
     ) {
+      sharedFirstPage = isPublicReadInFlight(
+        source.provider,
+        source.sourceRef,
+        { reverse: read.earlyPage.reverse },
+      );
       const first = await readFirstImdbPage(read, adapter, freshnessMs);
-      if (first?.kind === "partial") return first.catalog;
+      if (first?.kind === "partial") {
+        report({
+          provider: source.provider,
+          cache: "cold",
+          cacheDetail: "first_page",
+          shared: sharedFirstPage,
+          metaCount: first.catalog.data.metas.length,
+        });
+        hooks?.onServable?.();
+        return first.catalog;
+      }
       if (first?.kind === "complete") prefetched = first.built;
+      else firstPageFallback = true;
     }
+    const sharedPublic =
+      !prefetched &&
+      !revalidateSource &&
+      isPublicReadInFlight(source.provider, source.sourceRef);
     const refresh = refreshList({
       ...read,
       authorizations: undefined,
-      priority: servable ? "background" : "interactive",
+      priority: "interactive",
       revalidateSource,
       missingManifest,
       prefetched,
+    });
+    const shared = refresh.joined || sharedPublic || sharedFirstPage;
+    const cacheState = servable || explicitlyInvalidated ? "expired" : "cold";
+    const cacheDetail: CatalogCacheDetail = explicitlyInvalidated
+      ? "invalidated"
+      : servable
+        ? "expired_blocking"
+        : "cold";
+    const blockingReason: CatalogBlockingReason = explicitlyInvalidated
+      ? "invalidated"
+      : firstPageFallback
+        ? "first_page_fallback"
+        : revalidateSource && !servable
+          ? "deleted_or_missing"
+          : !servable
+            ? "cold"
+            : publicImdb && ageBucket === "stale_over_7d"
+              ? "over_7d"
+              : "provider_sync";
+    report({
+      provider: source.provider,
+      cache: cacheState,
+      cacheDetail,
+      ageBucket,
+      shared,
+      blockingReason,
+      metaCount: cachedCount,
     });
     if (queued) continueInBackground(read, refresh);
     const fresh: PreparedList = await (read.onPublishing
       ? refresh.prepared
       : refresh.promise);
+    report({
+      provider: source.provider,
+      cache: cacheState,
+      cacheDetail,
+      ageBucket,
+      shared,
+      blockingReason,
+      metaCount: fresh.data.metas.length,
+    });
     if (fresh.publication && read.onPublishing) {
       const done = refresh.promise.then(({ cachedAt, generation }) =>
         generation !== null
@@ -1072,7 +1204,22 @@ async function loadSourceCatalog(read: SourceRead, onServable?: () => void) {
       error instanceof SourceBusyError && read.policy === "catalog";
     if (!rules.noCacheFallback && !providerDropped && !waiting) {
       const cached = await getCachedList(cacheKey, source);
-      if (cached && cached.data.metas.length > 0) {
+      const cachedAtMs = cached?.cachedAt.getTime() ?? 0;
+      const allowFallback =
+        cached &&
+        cached.data.metas.length > 0 &&
+        (!publicImdb ||
+          cachedAtMs === 0 ||
+          Date.now() - cachedAtMs <= IMDB_STALE_FALLBACK_MAX_AGE_MS);
+      if (allowFallback) {
+        report({
+          provider: source.provider,
+          cache: "expired",
+          cacheDetail: cachedAtMs === 0 ? "invalidated" : "stale_served",
+          ageBucket: catalogAgeBucket(cachedAtMs, freshnessMs),
+          shared: false,
+          metaCount: cached.data.metas.length,
+        });
         return {
           data: cached.data,
           generation: cached.generation,
@@ -1131,34 +1278,48 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
   const rules = READ_POLICIES[read.policy];
   const sources = sourceCaches(list);
   const singleCatalog = read.policy === "catalog" && sources.length === 1;
+  const timing = read.policy === "catalog" ? catalogTiming() : undefined;
+  const decisions: (SourceTimingDecision | undefined)[] = Array.from({
+    length: sources.length,
+  });
   const results = await Promise.allSettled(
-    sources.map(({ source, cacheKey }) =>
-      readSourceCatalog({
-        accountId: read.accountId,
-        allowConnection: read.allowConnection,
-        policy: read.policy,
-        onNewTitles: read.onNewTitles,
-        earlyPage: singleCatalog ? read.earlyPage : undefined,
-        overlapPublish:
-          singleCatalog &&
-          read.overlapPublish &&
-          read.sort.by !== "random" &&
-          read.sort.tieBreak?.by !== "random"
-            ? true
-            : undefined,
-        onPublishing:
-          singleCatalog &&
-          read.sort.by !== "random" &&
-          read.sort.tieBreak?.by !== "random"
-            ? read.onPublishing
-            : undefined,
-        listId: list.id,
-        source: { provider: source.provider, sourceRef: source.sourceRef },
-        cacheKey,
-        queueDeadline: read.queueDeadline,
-        authorizations: read.authorizations,
-      }),
+    sources.map(({ source, cacheKey }, index) =>
+      readSourceCatalog(
+        {
+          accountId: read.accountId,
+          allowConnection: read.allowConnection,
+          policy: read.policy,
+          onNewTitles: read.onNewTitles,
+          earlyPage: singleCatalog ? read.earlyPage : undefined,
+          overlapPublish:
+            singleCatalog &&
+            read.overlapPublish &&
+            read.sort.by !== "random" &&
+            read.sort.tieBreak?.by !== "random"
+              ? true
+              : undefined,
+          onPublishing:
+            singleCatalog &&
+            read.sort.by !== "random" &&
+            read.sort.tieBreak?.by !== "random"
+              ? read.onPublishing
+              : undefined,
+          listId: list.id,
+          source: { provider: source.provider, sourceRef: source.sourceRef },
+          cacheKey,
+          queueDeadline: read.queueDeadline,
+          authorizations: read.authorizations,
+        },
+        timing
+          ? (decision) => {
+              decisions[index] = decision;
+            }
+          : undefined,
+      ),
     ),
+  );
+  const collected = decisions.filter(
+    (decision): decision is SourceTimingDecision => decision !== undefined,
   );
   const catalogs: SourceCatalog[] = [];
   const failures: unknown[] = [];
@@ -1167,6 +1328,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
     else failures.push(result.reason);
   }
   if (read.policy === "catalog" && catalogs.length === 0) {
+    recordCatalogDecisions(timing, collected, LARGE_CATALOG_SIZE);
     throw (
       failures.find(
         (error) =>
@@ -1175,6 +1337,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
     );
   }
   if (catalogs.length === 0 || (rules.noCacheFallback && failures.length > 0)) {
+    recordCatalogDecisions(timing, collected, LARGE_CATALOG_SIZE);
     throw failures[0];
   }
   if (failures.length > 0) {
@@ -1191,13 +1354,18 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
   if (readAt && rules.marksAccount) {
     await markAccountFetched(read.accountId, readAt, { throttle: true });
   }
+  const mergedMetas = mergeListCatalogs(
+    list,
+    catalogs.map((catalog) => catalog.data.metas),
+  );
+  recordCatalogDecisions(
+    timing,
+    collected,
+    LARGE_CATALOG_SIZE,
+    mergedMetas.length,
+  );
   return present(
-    {
-      metas: mergeListCatalogs(
-        list,
-        catalogs.map((catalog) => catalog.data.metas),
-      ),
-    },
+    { metas: mergedMetas },
     read.sort,
     catalogs.map((catalog) => catalog.generation).join("|"),
     read.keepSourceDates,
