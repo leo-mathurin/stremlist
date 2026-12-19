@@ -21,7 +21,9 @@ stream.get("/:accountKey/stream/:type/:id.json", async (c) => {
   if (!target) return c.json(empty);
 
   try {
-    const context = await getAccountContext(c.req.param("accountKey"));
+    const context = await getAccountContext(c.req.param("accountKey"), {
+      revalidate: true,
+    });
     if (context?.access.via !== "private") return c.json(empty);
     const accountId = context.access.account.id;
     if (context.tracked) {

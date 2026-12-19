@@ -26,10 +26,10 @@ manifest.get("/:accountKey/manifest.json", async (c) => {
   }
 
   try {
-    let context = await getAccountContext(key);
+    let context = await getAccountContext(key, { revalidate: true });
     if (!context && IMDB_USER_ID_PATTERN.test(key)) {
       await ensureLegacyAccount(key);
-      context = await getAccountContext(key);
+      context = await getAccountContext(key, { revalidate: true });
     }
     if (!context) return c.json(configurationRequired());
 

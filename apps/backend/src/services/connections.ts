@@ -4,6 +4,7 @@ import { CONNECTION_SOURCES, isProviderId } from "@stremlist/shared/providers";
 import { randomUUID } from "node:crypto";
 import { decryptSecret, encryptSecret, encryptStable } from "../lib/crypto";
 import { supabase } from "../lib/supabase";
+import { invalidateAccountContext } from "./account-context";
 import { revokePendingPlexGrants } from "./plex-grants";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type { ConnectionAccess } from "../providers/types";
@@ -162,6 +163,7 @@ export async function saveConnection(
     )
       throw error;
   }
+  invalidateAccountContext(accountId);
   if (provider === "plex") await revokePendingPlexGrants(accountId);
 }
 
@@ -243,6 +245,7 @@ export async function deleteConnection(
     p_source_refs: sources.map((source) => source.sourceRef),
   });
   if (error) throw error;
+  invalidateAccountContext(accountId);
   if (provider === "plex") await revokePendingPlexGrants(accountId);
 }
 

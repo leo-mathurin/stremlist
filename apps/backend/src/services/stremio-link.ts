@@ -8,6 +8,7 @@ import {
   signValue,
 } from "../lib/crypto";
 import { supabase } from "../lib/supabase";
+import { invalidateAccountContext } from "./account-context";
 import { resolveAccountKey } from "./accounts";
 import { buildAccountManifest } from "./addon-manifest";
 import {
@@ -67,6 +68,7 @@ async function forgetStremioLink(accountId: string, sealed?: string) {
   if (sealed) query = query.eq("auth_key", sealed);
   const { error } = await query;
   if (error) throw error;
+  invalidateAccountContext(accountId);
 }
 
 const LINK_TOKEN_PURPOSE = "stremio-link";
@@ -135,6 +137,7 @@ export async function linkWithToken(accountId: string, token: string) {
     { onConflict: "account_id" },
   );
   if (error) throw new StremioUnavailableError("Cannot save the Stremio link.");
+  invalidateAccountContext(accountId);
   if (tracked) scheduleBackgroundTask(() => retakeWatchBaseline(accountId));
   return { email };
 }

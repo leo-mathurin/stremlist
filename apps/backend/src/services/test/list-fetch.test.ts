@@ -1177,4 +1177,72 @@ describe("early first-page response and large IMDb prefix", () => {
       40,
     );
   });
+
+  it.each(["asc", "desc"] as const)(
+    "serves page 1 of a mixed large cold IMDb list in added_at-%s from a single 400-item GraphQL read",
+    async (order) => {
+      const total = 450;
+      const items = Array.from({ length: total }, (_, i) =>
+        meta(`tt${4000000 + i}`, {
+          type: i % 2 === 0 ? "movie" : "series",
+          name: `Mixed ${i}`,
+        }),
+      );
+      const calls: { first: number; reverse: boolean }[] = [];
+      server.use(
+        http.post(IMDB_GRAPHQL, async ({ request }) => {
+          const { variables } = z
+            .object({
+              variables: z.object({
+                first: z.number(),
+                after: z.string().nullable(),
+                sort: z
+                  .object({
+                    by: z.literal("LIST_ORDER"),
+                    order: z.literal("DESC"),
+                  })
+                  .optional(),
+              }),
+            })
+            .parse(await request.json());
+          calls.push({ first: variables.first, reverse: !!variables.sort });
+          const ordered = variables.sort ? items.toReversed() : items;
+          const offset = Number(variables.after ?? 0);
+          const page = ordered.slice(offset, offset + variables.first);
+          const end = offset + page.length;
+          return HttpResponse.json({
+            data: {
+              list: {
+                id: SOURCE_REF,
+                visibility: { id: "PUBLIC" },
+                titleListItemSearch: {
+                  total,
+                  pageInfo: {
+                    hasNextPage: end < total,
+                    endCursor: end < total ? String(end) : null,
+                  },
+                  edges: page.map((item) => ({ listItem: imdbTitle(item) })),
+                },
+              },
+            },
+          });
+        }),
+      );
+
+      const first = await readList(
+        config({
+          sort: { by: "added_at", order },
+          earlyPage: { type: "mixed", reverse: order === "desc" },
+        }),
+      );
+      expect(calls).toEqual([{ first: 400, reverse: order === "desc" }]);
+      const expected = order === "desc" ? items.toReversed() : items;
+      expect(first.metas.slice(0, 100).map((item) => item.id)).toEqual(
+        expected.slice(0, 100).map((item) => item.id),
+      );
+
+      await background.settle();
+      expect(cache.get(LIST_ID)?.data.metas).toHaveLength(total);
+    },
+  );
 });

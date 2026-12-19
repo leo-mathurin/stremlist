@@ -32,7 +32,10 @@ const gunzipAsync = promisify(gunzip);
 const CACHE_FORMAT_VERSION = 1;
 const MEMORY_CACHE_TTL_MS = 60_000;
 const MEMORY_CACHE_MAX_ENTRIES = 100;
+const MANIFEST_MEMORY_MAX_ENTRIES = 2_000;
+const MANIFEST_MEMORY_MAX_WEIGHT = 16 * 1024 * 1024;
 const CATALOG_MEMORY_MAX_WEIGHT = 24 * 1024 * 1024;
+const ESTIMATED_META_BYTES = 1_200;
 /**
  * Reuse an unchanged catalog blob for at most one day. The 30-day R2 lifecycle
  * rule (`expire-inactive-cache`) counts from the upload, so a short window
@@ -41,28 +44,6 @@ const CATALOG_MEMORY_MAX_WEIGHT = 24 * 1024 * 1024;
  */
 export const GENERATION_MAX_REUSE_AGE_MS = 24 * 60 * 60_000;
 const MAX_MANIFEST_WRITE_ATTEMPTS = 4;
-
-const stremioMetaSchema = z.object({
-  id: z.string(),
-  name: z.string(),
-  poster: z.string().nullable(),
-  posterShape: z.enum(["poster", "square", "landscape"]),
-  type: z.enum(["movie", "series"]),
-  genres: z.array(z.string()),
-  description: z.string(),
-  imdbRating: z.string().optional(),
-  releaseInfo: z.string().optional(),
-  director: z.array(z.string()).optional(),
-  cast: z.array(z.string()).optional(),
-  runtime: z.string().optional(),
-  released: z.iso.datetime().optional(),
-  addedAt: z.iso.datetime().optional(),
-  latestEpisodeAt: z.iso.datetime().optional(),
-  nextEpisodeRuntimeMinutes: z.number().int().positive().optional(),
-  enrichedAt: z.iso.datetime().optional(),
-  digitalReleased: z.iso.datetime().optional(),
-  digitalCheckedAt: z.iso.datetime().optional(),
-});
 
 /**
  * A Title as the cache keeps it: its meta, when it joined its Source list
@@ -82,10 +63,82 @@ export interface SourceCatalogData {
   metas: SourceMeta[];
 }
 
+function isStringArray(value: unknown) {
+  return (
+    Array.isArray(value) && value.every((entry) => typeof entry === "string")
+  );
+}
+
+function isOptionalString(value: unknown) {
+  return value === undefined || typeof value === "string";
+}
+
+function isValidCatalogMeta(value: unknown) {
+  if (typeof value !== "object" || value === null) return false;
+  if (
+    !("id" in value && typeof value.id === "string") ||
+    !("name" in value && typeof value.name === "string") ||
+    !("type" in value && (value.type === "movie" || value.type === "series")) ||
+    !("description" in value && typeof value.description === "string") ||
+    !(
+      "poster" in value &&
+      (value.poster === null || typeof value.poster === "string")
+    ) ||
+    !(
+      "posterShape" in value &&
+      (value.posterShape === "poster" ||
+        value.posterShape === "square" ||
+        value.posterShape === "landscape")
+    ) ||
+    !("genres" in value && isStringArray(value.genres))
+  ) {
+    return false;
+  }
+  if (
+    ("imdbRating" in value && !isOptionalString(value.imdbRating)) ||
+    ("releaseInfo" in value && !isOptionalString(value.releaseInfo)) ||
+    ("runtime" in value && !isOptionalString(value.runtime)) ||
+    ("released" in value && !isOptionalString(value.released)) ||
+    ("addedAt" in value && !isOptionalString(value.addedAt)) ||
+    ("latestEpisodeAt" in value && !isOptionalString(value.latestEpisodeAt)) ||
+    ("enrichedAt" in value && !isOptionalString(value.enrichedAt)) ||
+    ("digitalReleased" in value && !isOptionalString(value.digitalReleased)) ||
+    ("digitalCheckedAt" in value && !isOptionalString(value.digitalCheckedAt))
+  ) {
+    return false;
+  }
+  if (
+    "director" in value &&
+    value.director !== undefined &&
+    !isStringArray(value.director)
+  ) {
+    return false;
+  }
+  if (
+    "cast" in value &&
+    value.cast !== undefined &&
+    !isStringArray(value.cast)
+  ) {
+    return false;
+  }
+  if (
+    "nextEpisodeRuntimeMinutes" in value &&
+    value.nextEpisodeRuntimeMinutes !== undefined &&
+    (typeof value.nextEpisodeRuntimeMinutes !== "number" ||
+      !Number.isInteger(value.nextEpisodeRuntimeMinutes) ||
+      value.nextEpisodeRuntimeMinutes <= 0)
+  ) {
+    return false;
+  }
+  return true;
+}
+
 const catalogObjectSchema = z.object({
   version: z.literal(CACHE_FORMAT_VERSION),
-  metas: z.array(stremioMetaSchema),
+  metas: z.array(z.custom<SourceMeta>(isValidCatalogMeta)),
 });
+
+type CatalogObject = z.infer<typeof catalogObjectSchema>;
 
 const cacheManifestSchema = z.object({
   version: z.literal(CACHE_FORMAT_VERSION),
@@ -115,7 +168,6 @@ const storedManifestSchema = z.union([
   deletedManifestSchema,
 ]);
 
-type CatalogObject = z.infer<typeof catalogObjectSchema>;
 type CacheManifest = z.infer<typeof cacheManifestSchema>;
 
 interface ManifestRead {
@@ -185,10 +237,16 @@ interface CachedList {
   generation: string;
 }
 
-const manifestMemoryCache = new Map<
-  string,
-  { value: CacheManifest | null; missing?: boolean; expiresAt: number }
->();
+interface MemoryManifestEntry {
+  value: CacheManifest | null;
+  missing?: boolean;
+}
+
+const manifestMemoryCache = new LruCache<string, MemoryManifestEntry>({
+  maxEntries: MANIFEST_MEMORY_MAX_ENTRIES,
+  maxWeight: MANIFEST_MEMORY_MAX_WEIGHT,
+  ttlMs: MEMORY_CACHE_TTL_MS,
+});
 const catalogMemoryCache = new LruCache<string, CatalogObject>({
   maxEntries: MEMORY_CACHE_MAX_ENTRIES,
   maxWeight: CATALOG_MEMORY_MAX_WEIGHT,
@@ -212,7 +270,7 @@ export function rememberPageMetas(
   pageMetas.set(
     listId,
     { source: sourceKey(source), metas },
-    { weight: JSON.stringify(metas).length },
+    { weight: Math.max(1, metas.length * ESTIMATED_META_BYTES) },
   );
 }
 interface InFlightManifestRead {
@@ -246,11 +304,7 @@ function metaKey(meta: Pick<StremioMeta, "id" | "type">) {
 }
 
 function getMemoryManifest(listId: string) {
-  const entry = manifestMemoryCache.get(listId);
-  manifestMemoryCache.delete(listId);
-  if (!entry || entry.expiresAt <= Date.now()) return undefined;
-  manifestMemoryCache.set(listId, entry);
-  return entry.value;
+  return manifestMemoryCache.get(listId)?.value;
 }
 
 function invalidateInFlightManifestRead(listId: string) {
@@ -262,8 +316,11 @@ function invalidateInFlightManifestRead(listId: string) {
 
 /** True when the last R2 manifest read found no object (not a deleted marker). */
 export function isNewCatalog(listId: string) {
-  const entry = manifestMemoryCache.get(listId);
-  return !!entry?.missing && entry.expiresAt > Date.now();
+  return manifestMemoryCache.get(listId)?.missing === true;
+}
+
+function manifestWeight(value: CacheManifest | null) {
+  return value ? value.metaKeys.length * 48 + 512 : 64;
 }
 
 function setMemoryManifest(
@@ -272,17 +329,11 @@ function setMemoryManifest(
   missing = false,
 ) {
   invalidateInFlightManifestRead(listId);
-  manifestMemoryCache.delete(listId);
-  manifestMemoryCache.set(listId, {
-    value,
-    missing,
-    expiresAt: Date.now() + MEMORY_CACHE_TTL_MS,
-  });
-  while (manifestMemoryCache.size > MEMORY_CACHE_MAX_ENTRIES) {
-    const oldestKey = manifestMemoryCache.keys().next().value;
-    if (!oldestKey) break;
-    manifestMemoryCache.delete(oldestKey);
-  }
+  manifestMemoryCache.set(
+    listId,
+    { value, missing },
+    { weight: manifestWeight(value) },
+  );
 }
 
 function cacheDeletedManifest(listId: string, deletedGeneration: string) {
@@ -646,10 +697,10 @@ export async function writeCachedList(
     return randomUUID();
   }
 
-  const catalog = catalogObjectSchema.parse({
+  const catalog: CatalogObject = {
     version: CACHE_FORMAT_VERSION,
     metas,
-  });
+  };
   const catalogJson = JSON.stringify(catalog);
   const contentHash = contentHashOf(catalogJson);
   const metaKeys = catalog.metas.map(metaKey).sort();
@@ -665,7 +716,10 @@ export async function writeCachedList(
   } | null = null;
 
   for (let attempt = 1; ; attempt++) {
-    const current = await readManifestFromR2(listId);
+    const current: ManifestRead =
+      attempt === 1 && options?.createOnly && isNewCatalog(listId)
+        ? { manifest: null }
+        : await readManifestFromR2(listId);
     if (
       (options?.createOnly &&
         (current.manifest !== null || current.etag !== undefined)) ||
@@ -763,6 +817,9 @@ export async function writeCachedList(
     } catch (error) {
       if (isPreconditionFailed(error)) {
         if (options?.createOnly) {
+          invalidateInFlightManifestRead(listId);
+          if (isNewCatalog(listId)) manifestMemoryCache.delete(listId);
+          pageMetas.delete(listId);
           if (uploaded) {
             await deleteObsoleteGeneration(listId, uploaded.catalogKey);
           }

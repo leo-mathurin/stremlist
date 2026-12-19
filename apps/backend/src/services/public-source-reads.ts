@@ -78,7 +78,7 @@ function publicSnapshot(
       if (snapshot.interrupted || snapshot.entries.length === 0)
         reads.delete(key);
       else {
-        const weight = JSON.stringify(snapshot.entries).length;
+        const weight = Math.max(1, snapshot.entries.length * 1_200);
         reads.set(key, pending, { ttlMs, weight });
         if (
           firstPage &&

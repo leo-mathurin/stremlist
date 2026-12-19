@@ -34,6 +34,21 @@ import { deleteCachedList } from "./list-cache";
 import { listRowSchema, mapList, toStoredSources } from "./list-rows";
 import { unusedSourceCaches } from "./merged-lists";
 
+type AccountMutationListener = (accountId: string) => void;
+const mutationListeners = new Set<AccountMutationListener>();
+
+/** Subscribe to account config mutations (used to invalidate cached contexts). */
+export function onAccountMutated(listener: AccountMutationListener) {
+  mutationListeners.add(listener);
+  return () => {
+    mutationListeners.delete(listener);
+  };
+}
+
+function notifyAccountMutated(accountId: string) {
+  for (const listener of mutationListeners) listener(accountId);
+}
+
 type AccountRow = Tables<"accounts">;
 
 export interface Account {
@@ -330,6 +345,7 @@ export async function replaceAccountConfig(
     throw error;
   }
 
+  notifyAccountMutated(accountId);
   const result = data[0];
   const saved = mapLists(result.lists);
   const unused = unusedSourceCaches(mapLists(result.previous_lists), saved);
@@ -360,6 +376,7 @@ export async function deleteAccount(accountId: string) {
   if (error) {
     console.error(`Failed to delete account ${accountId}:`, error.message);
   }
+  notifyAccountMutated(accountId);
 }
 
 const LAST_FETCHED_THROTTLE_MS = 30_000;

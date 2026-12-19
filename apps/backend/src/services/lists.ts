@@ -169,8 +169,10 @@ const EARLY_PAGE_REFRESH_LIMIT = 24;
 /** How a request reads the Lists of an Account. */
 export interface ListRead {
   onPublishing?: (done: Promise<void>, deferred: boolean) => void;
-  earlyPage?: { type: TitleType; reverse: boolean };
+  earlyPage?: { type: TitleType | "mixed"; reverse: boolean };
   overlapPublish?: boolean;
+  /** Skip cloning every item through `toFilterableMeta` when the caller strips cache fields on its final slice. */
+  keepSourceDates?: boolean;
   onNewTitles?: (metas: SourceMeta[]) => void;
   accountId: string;
   sort: CatalogSort;
@@ -769,9 +771,10 @@ async function readFirstImdbPage(
   if (!built.snapshot.hasMore) {
     return { kind: "complete" as const, built };
   }
-  const matching = built.data.metas.filter(
-    (meta) => meta.type === firstPage.type,
-  ).length;
+  const matching =
+    firstPage.type === "mixed"
+      ? built.data.metas.length
+      : built.data.metas.filter((meta) => meta.type === firstPage.type).length;
   if (matching < CATALOG_PAGE_SIZE) return null;
   rememberPageMetas(read.cacheKey, read.source, built.data.metas);
   schedulePublicImdbBackgroundRefresh(read, freshnessMs);
@@ -820,9 +823,11 @@ function present(
   data: SourceCatalogData,
   sort: CatalogSort,
   generation: string,
+  keepSourceDates = false,
 ) {
+  const sorted = sortCatalog(data.metas, sort, generation);
   return {
-    metas: sortCatalog(data.metas, sort, generation).map(toFilterableMeta),
+    metas: keepSourceDates ? sorted : sorted.map(toFilterableMeta),
   };
 }
 
@@ -1195,6 +1200,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
     },
     read.sort,
     catalogs.map((catalog) => catalog.generation).join("|"),
+    read.keepSourceDates,
   );
 }
 

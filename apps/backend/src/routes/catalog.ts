@@ -90,6 +90,42 @@ function routeParam(c: Context, name: string) {
   return params[name] ?? params[`${name}.json`];
 }
 
+function resolveCatalogTarget(
+  context: NonNullable<Awaited<ReturnType<typeof getAccountContext>>>,
+  parsedCatalog: NonNullable<ReturnType<typeof parseCatalogId>>,
+  requestedType: "movie" | "series" | "mixed",
+) {
+  const { access } = context;
+  const lists = visibleLists(access, context.lists);
+  if (parsedCatalog.kind === "new-titles") {
+    if (!access.account.newTitlesCatalog) return null;
+    const settings =
+      access.account.newTitlesSettings ?? defaultNewTitlesSettings(lists);
+    const { type, preset } = parsedCatalog;
+    if (
+      settings.displayMode === "split"
+        ? type === "mixed"
+        : settings.displayMode !== type
+    ) {
+      return null;
+    }
+    if (preset && !settings.catalogSettings?.presets?.includes(preset)) {
+      return null;
+    }
+    return { kind: "new-titles" as const, settings, type, preset };
+  }
+  const list =
+    lists.find((candidate) => candidate.id === parsedCatalog.listId) ?? null;
+  if (!list || (requestedType === "mixed" && list.displayMode !== "mixed")) {
+    return null;
+  }
+  const { preset } = parsedCatalog;
+  if (preset && !list.catalogSettings?.presets?.includes(preset)) {
+    return null;
+  }
+  return { kind: "list" as const, list, preset };
+}
+
 async function serveCatalog(c: Context) {
   c.header("Cache-Control", "no-store");
   const timing = catalogTiming();
@@ -132,31 +168,25 @@ async function serveCatalog(c: Context) {
               : filter
                 ? "filtered"
                 : "first";
-    const context = await getAccountContext(accountKey);
+    const context = await getAccountContext(accountKey, {
+      revalidateIf: (cached) =>
+        !resolveCatalogTarget(cached, parsedCatalog, requestedType),
+    });
     if (!context) {
       return c.json({ metas: [] });
     }
     const { access } = context;
     const viewer = access.via === "private" ? access.account.id : null;
+    const target = resolveCatalogTarget(context, parsedCatalog, requestedType);
+    if (!target) {
+      return c.json({ metas: [] });
+    }
 
-    if (parsedCatalog.kind === "new-titles") {
-      if (!access.account.newTitlesCatalog || extra.has("search")) {
+    if (target.kind === "new-titles") {
+      if (extra.has("search")) {
         return c.json({ metas: [] });
       }
-      const settings =
-        access.account.newTitlesSettings ??
-        defaultNewTitlesSettings(visibleLists(access, context.lists));
-      const { type, preset } = parsedCatalog;
-      if (
-        settings.displayMode === "split"
-          ? type === "mixed"
-          : settings.displayMode !== type
-      ) {
-        return c.json({ metas: [] });
-      }
-      if (preset && !settings.catalogSettings?.presets?.includes(preset)) {
-        return c.json({ metas: [] });
-      }
+      const { settings, type, preset } = target;
       const metas = selectNewTitlesCatalog(
         await getDetectedMetas(access, undefined, context),
         settings,
@@ -180,18 +210,7 @@ async function serveCatalog(c: Context) {
       });
     }
 
-    const list =
-      visibleLists(access, context.lists).find(
-        (candidate) => candidate.id === parsedCatalog.listId,
-      ) ?? null;
-    if (!list || (requestedType === "mixed" && list.displayMode !== "mixed")) {
-      return c.json({ metas: [] });
-    }
-
-    const preset = parsedCatalog.preset;
-    if (preset && !list.catalogSettings?.presets?.includes(preset)) {
-      return c.json({ metas: [] });
-    }
+    const { list, preset } = target;
     const selection = resolveCatalogSelection(
       list.sortOption,
       list.catalogSettings,
@@ -199,9 +218,9 @@ async function serveCatalog(c: Context) {
       preset,
     );
 
+    const catalogType: TitleType | "mixed" = requestedType;
     const search = extra.get("search");
     const earlyPage =
-      (requestedType === "movie" || requestedType === "series") &&
       !skip &&
       !list.catalogSettings?.hideWatched &&
       search === null &&
@@ -212,10 +231,7 @@ async function serveCatalog(c: Context) {
       selection.sort.by === "added_at" &&
       !("tieBreak" in selection.sort)
         ? {
-            type:
-              requestedType === "movie"
-                ? ("movie" as const)
-                : ("series" as const),
+            type: catalogType,
             reverse: selection.sort.order === "desc",
           }
         : undefined;
@@ -226,6 +242,7 @@ async function serveCatalog(c: Context) {
     const listData = await getListCatalog(list, {
       earlyPage,
       overlapPublish: personalize,
+      keepSourceDates: true,
       onPublishing:
         personalize || earlyPage
           ? (done, deferred) => {
