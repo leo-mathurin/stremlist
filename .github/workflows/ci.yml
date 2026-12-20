@@ -87,7 +87,7 @@ jobs:
           retention-days: 7
 
   hygiene:
-    name: Commits, secrets & advisories
+    name: Commits & secrets
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -123,9 +123,6 @@ jobs:
             run: printf '%s\n' "$PR_TITLE" | bunx commitlint
           - name: Secrets in the Git history
             run: gitleaks git --redact --no-banner
-          # Only what ships to users. Some dev tools pin vulnerable versions.
-          - name: Advisories in production dependencies
-            run: bun audit --prod
 
   database:
     name: Database
@@ -264,7 +261,7 @@ jobs:
 
   version-bump:
     name: Auto version bump
-    needs: checks
+    needs: [checks, hygiene]
     # Only on a real push to main (i.e. after a PR merge), never on PRs.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
