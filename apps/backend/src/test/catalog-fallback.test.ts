@@ -378,7 +378,9 @@ describe("catalog pagination", () => {
       "tt0000200",
     ]);
     expect(first.res.headers.get("Cache-Control")).toBe("no-store");
-    expect(first.res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();
+    expect(first.res.headers.get("Vercel-CDN-Cache-Control")).toBe(
+      "public, s-maxage=30, stale-while-revalidate=60",
+    );
   });
 
   it("keeps random pages stable and non-overlapping within a cache generation", async () => {
@@ -744,5 +746,76 @@ describe("information cards for Lists that cannot be read", () => {
     });
 
     expect(ids(body)).toEqual(["stremlist:unavailable:needs_connection"]);
+  });
+});
+
+describe("catalog Vercel CDN cache headers", () => {
+  const PUBLIC_CDN_HEADER = "public, s-maxage=30, stale-while-revalidate=60";
+
+  it("caches public-only accounts at the Vercel CDN while keeping Cache-Control: no-store", async () => {
+    const account = seedAccount();
+    seedList(account.id, { id: UUID_1, source_ref: OWNER });
+    cache.seed(UUID_1, [CACHED_MOVIE]);
+
+    const res = await app.request(
+      `/${account.id}/catalog/movie/wl-${UUID_1}-movie.json`,
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(res.headers.get("Vercel-CDN-Cache-Control")).toBe(PUBLIC_CDN_HEADER);
+  });
+
+  it("never sets Vercel-CDN-Cache-Control for connected, action, hideWatched, RPDB, new-titles, or unavailable responses", async () => {
+    const connected = seedAccount();
+    seedConnection(connected.id, "trakt");
+    seedList(connected.id, { id: UUID_1, source_ref: OWNER });
+    cache.seed(UUID_1, [CACHED_MOVIE]);
+
+    const actions = seedAccount({ actions_enabled: true });
+    seedList(actions.id, { id: UUID_2, source_ref: OWNER });
+    cache.seed(UUID_2, [CACHED_MOVIE]);
+
+    const rpdb = seedAccount({ rpdb_api_key: "secret-rpdb" });
+    const rpdbListId = "11111111-1111-4111-8111-111111111111";
+    seedList(rpdb.id, { id: rpdbListId, source_ref: OWNER });
+    cache.seed(rpdbListId, [CACHED_MOVIE]);
+
+    const hidden = seedAccount();
+    const hiddenListId = "22222222-2222-4222-8222-222222222222";
+    seedList(hidden.id, {
+      id: hiddenListId,
+      source_ref: OWNER,
+      catalog_settings: { hideWatched: true },
+    });
+    cache.seed(hiddenListId, [CACHED_MOVIE]);
+
+    const withNew = seedAccount({ new_titles_catalog: true });
+    const withNewListId = "33333333-3333-4333-8333-333333333333";
+    seedList(withNew.id, { id: withNewListId, source_ref: OWNER });
+
+    const unavailableAccount = seedAccount();
+    const unavailableListId = "44444444-4444-4444-8444-444444444444";
+    seedList(unavailableAccount.id, {
+      id: unavailableListId,
+      source_ref: OWNER,
+    });
+    privateWatchlist();
+
+    const responses = await Promise.all([
+      app.request(`/${connected.id}/catalog/movie/wl-${UUID_1}-movie.json`),
+      app.request(`/${actions.id}/catalog/movie/wl-${UUID_2}-movie.json`),
+      app.request(`/${rpdb.id}/catalog/movie/wl-${rpdbListId}-movie.json`),
+      app.request(`/${hidden.id}/catalog/movie/wl-${hiddenListId}-movie.json`),
+      app.request(`/${withNew.id}/catalog/movie/stremlist-new-movie.json`),
+      app.request(
+        `/${unavailableAccount.id}/catalog/movie/wl-${unavailableListId}-movie.json`,
+      ),
+    ]);
+
+    for (const res of responses) {
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      expect(res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();
+    }
   });
 });

@@ -84,7 +84,7 @@ const inFlight = new Map<
   }
 >();
 
-function isPublicContext(context: AccountContext) {
+export function isPublicContext(context: AccountContext) {
   return (
     context.connections.size === 0 &&
     !context.tracked &&

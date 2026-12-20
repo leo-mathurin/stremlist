@@ -16,6 +16,7 @@ import { cache } from "../../test/helpers/list-cache.test-utils";
 import { db, resetRpc } from "../../test/helpers/mock-supabase.js";
 import { readJson, stremioManifest } from "../../test/helpers/json.js";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
+import { r2Unreadable, resetR2 } from "../../test/helpers/r2.test-utils";
 
 useMswServer();
 
@@ -69,6 +70,7 @@ async function meta(key = OWNER, path = "movie/tt0111161") {
 beforeEach(() => {
   db.reset();
   resetRpc();
+  resetR2();
   cache.reset();
   vi.restoreAllMocks();
 });
@@ -209,5 +211,87 @@ describe("meta route privacy", () => {
     expect(await meta(privateUrl ? account.id : OWNER)).toEqual({
       meta: expected,
     });
+  });
+});
+
+describe("meta Vercel CDN cache headers", () => {
+  const META_CDN_HEADER = "public, s-maxage=60, stale-while-revalidate=300";
+
+  it("caches series null responses at the Vercel CDN for 1 hour", async () => {
+    seedUser();
+    const res = await app.request(
+      `/${OWNER}/meta/series/${BREAKING_BAD.id}.json`,
+    );
+
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(res.headers.get("Vercel-CDN-Cache-Control")).toBe(
+      "public, s-maxage=3600",
+    );
+  });
+
+  it("caches public movie responses and metadataLanguage=stremio short-circuits at the Vercel CDN", async () => {
+    seedUser();
+    seedWatchlist([SHAWSHANK]);
+    const publicRes = await app.request(
+      `/${OWNER}/meta/movie/${SHAWSHANK.id}.json`,
+    );
+    expect(publicRes.headers.get("Cache-Control")).toBe("no-store");
+    expect(publicRes.headers.get("Vercel-CDN-Cache-Control")).toBe(
+      META_CDN_HEADER,
+    );
+
+    const stremioAccount = seedAccount({ metadata_language: "stremio" });
+    seedConnection(stremioAccount.id, "trakt");
+    const lookup = vi.spyOn(listsSvc, "findMetaInAccountCache");
+    const stremioRes = await app.request(
+      `/${stremioAccount.id}/meta/movie/${SHAWSHANK.id}.json`,
+    );
+    expect(await readJson(stremioRes, anyMetaBody)).toEqual({ meta: null });
+    expect(lookup).not.toHaveBeenCalled();
+    expect(stremioRes.headers.get("Cache-Control")).toBe("no-store");
+    expect(stremioRes.headers.get("Vercel-CDN-Cache-Control")).toBe(
+      META_CDN_HEADER,
+    );
+  });
+
+  it("never sets Vercel-CDN-Cache-Control for connected, RPDB, or unknown accounts", async () => {
+    const connected = seedAccount();
+    seedConnection(connected.id, "trakt");
+    seedList(connected.id, {
+      id: UUID_1,
+      provider: "trakt",
+      source_ref: "me/history",
+    });
+    cache.seed(UUID_1, [SHAWSHANK]);
+
+    const rpdb = seedAccount({ rpdb_api_key: "secret-rpdb" });
+    const rpdbListId = "22222222-2222-4222-8222-222222222222";
+    seedList(rpdb.id, { id: rpdbListId, source_ref: OWNER });
+    cache.seed(rpdbListId, [SHAWSHANK]);
+
+    const responses = await Promise.all([
+      app.request(`/${connected.id}/meta/movie/${SHAWSHANK.id}.json`),
+      app.request(`/${rpdb.id}/meta/movie/${SHAWSHANK.id}.json`),
+      app.request(`/ur10000001/meta/movie/${SHAWSHANK.id}.json`),
+    ]);
+
+    for (const res of responses) {
+      expect(res.headers.get("Cache-Control")).toBe("no-store");
+      expect(res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();
+    }
+  });
+
+  it("omits Vercel-CDN-Cache-Control when the cache lookup fails", async () => {
+    seedUser();
+    seedWatchlist([SHAWSHANK]);
+    r2Unreadable.add(`watchlists/${UUID_1}/manifest.json`);
+
+    const res = await app.request(`/${OWNER}/meta/movie/${SHAWSHANK.id}.json`);
+
+    expect(res.status).toBe(200);
+    expect(await readJson(res, anyMetaBody)).toEqual({ meta: null });
+    expect(res.headers.get("Cache-Control")).toBe("no-store");
+    expect(res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();
   });
 });

@@ -5,5 +5,5 @@
   "regions": ["fra1"],
   "relatedProjects": ["prj_mfYFWq0aaOF7c8NLhM6AXZddFVz5"],
   "git": { "deploymentEnabled": { "main": false } },
-  "crons": [{ "path": "/watch/cron", "schedule": "* * * * *" }]
+  "crons": [{ "path": "/watch/cron", "schedule": "*/2 * * * *" }]
 }

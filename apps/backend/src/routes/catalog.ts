@@ -13,7 +13,10 @@ import {
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { scheduleBackgroundTask } from "../lib/background";
-import { getAccountContext } from "../services/account-context";
+import {
+  getAccountContext,
+  isPublicContext,
+} from "../services/account-context";
 import { visibleLists } from "../services/accounts";
 import {
   resolveCatalogSelection,
@@ -300,6 +303,16 @@ async function serveCatalog(c: Context) {
     const [metas] = await Promise.all([display, published]);
 
     if (timing) timing.result = "ok";
+    if (
+      isPublicContext(context) &&
+      !list.catalogSettings?.hideWatched &&
+      !access.account.rpdbApiKey
+    ) {
+      c.header(
+        "Vercel-CDN-Cache-Control",
+        "public, s-maxage=30, stale-while-revalidate=60",
+      );
+    }
     return c.json({ metas });
   } catch (err) {
     if (err instanceof ListUnavailableError && err.hasInformationCard) {

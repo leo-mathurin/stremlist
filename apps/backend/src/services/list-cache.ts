@@ -864,6 +864,7 @@ export async function findCachedMeta(
   id: string,
   source?: CacheSource,
   authorizations?: KnownAuthorizations,
+  onError?: () => void,
 ) {
   const target = `${type}:${id}`;
   try {
@@ -912,6 +913,7 @@ export async function findCachedMeta(
       ) ?? null
     );
   } catch (error) {
+    onError?.();
     console.error(`Failed to read the R2 cache of ${listId}:`, error);
     return null;
   }
