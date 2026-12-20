@@ -1383,6 +1383,7 @@ export async function findMetaInAccountCache(
   type: string,
   id: string,
   context?: { lists: ConfigList[]; authorizations: KnownAuthorizations },
+  onError?: () => void,
 ) {
   if (access.account.metadataLanguage === "stremio") return null;
   try {
@@ -1393,7 +1394,14 @@ export async function findMetaInAccountCache(
       lists
         .flatMap(sourceCaches)
         .map(({ source, cacheKey }) =>
-          findCachedMeta(cacheKey, type, id, source, context?.authorizations),
+          findCachedMeta(
+            cacheKey,
+            type,
+            id,
+            source,
+            context?.authorizations,
+            onError,
+          ),
         ),
     );
     const found = mergeSourceCatalogs(
@@ -1408,6 +1416,7 @@ export async function findMetaInAccountCache(
     );
     return meta;
   } catch (error) {
+    onError?.();
     console.error(
       `findMetaInAccountCache failed for ${access.account.id}:`,
       error instanceof Error ? error.message : error,
