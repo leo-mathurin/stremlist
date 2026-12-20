@@ -22,22 +22,6 @@ The adapter reads anonymous HTML, with the Stremlist User-Agent and manual redir
 
 IMDb resolution first uses exact [Wikidata Letterboxd IDs](https://www.wikidata.org/wiki/Property:P6127), by stable ID and then slug. Missing mappings use the film page's exact IMDb link. No title similarity match is used. Wikidata reads stay grouped in batches of 50; paced film pages are read one at a time. The resolver checks its soft budget between strategy batches. Failed and unattempted lookups stay deferred without a negative cache row. The shared `title_id_map` stores the result. Each backend instance also keeps up to 100,000 resolved IDs across Providers for six hours. A correction in the database can take up to six hours to reach a running instance. The instance reads unresolved IDs from the database on each refresh. Entries without an IMDb ID remain unresolved and are retried by the common resolver.
 
-## Stremio catalog pages
-
-Stremio asks for 100 titles at a time. On a cache miss, a public list in
-source order can stop after it has enough distinct movies or series for
-the requested offset. A watchlist or diary must read its source pages
-before it knows the order. The resolver can still stop early.
-
-Search, filters, merged lists, reverse order and global sorts use the
-full catalog. A manual refresh or a save also builds the full catalog.
-A page alone never replaces the saved catalog or advances detection
-history. A backend instance can keep its public titles for detail
-requests for up to one minute.
-
-When a public list returns a complete first page, R2 can serve that page
-again until it expires. Stremio requests subsequent pages on demand.
-
 ## Shared cache and request coordination
 
 Each backend instance spaces new List refresh reservations by at least
@@ -47,25 +31,14 @@ Cancelled and expired waits leave the local queue. Link checks, previews
 and reads with an existing ticket go straight to the shared gate. Every
 outbound request still needs a grant from PostgreSQL.
 
-Concurrent reads of the same title ID share a lookup. The resolver sorts
-large sets of IDs before splitting them into batches of up to 500 over
-SQL or 200 over PostgREST. This keeps nearby index entries in the same
-batch. The catalog retains the original list order. Each instance runs
-one large SQL lookup at a time. A separate slot handles queries of up to
-200 IDs so a short list can finish during a large import. A page from a
-large list stays in the large lookup queue. If PostgREST
-rejects a URL as too long, the resolver halves the batch and retries
-from the same ID. A partial index on Letterboxd IDs includes both the
-IMDb ID and the retry time. Only confirmed matches stay in memory after
-the lookup.
-
-The backend reads previous metadata while resolving IDs. As soon as it
-has 250 missing titles, it can send a batch to IMDb. Each process runs
-up to five bulk requests and eight single-batch requests in separate
-queues. Shorter remaining jobs get priority between batches. The process
-keeps up to 50,000 metadata entries for six hours, with an estimated
-weight limit of 32 MiB. Concurrent reads can share the same R2 object.
-Each caller still checks its own access before serving the catalog.
+The resolver sorts large sets of IDs before splitting them into batches of up
+to 200 over PostgREST so nearby index entries stay in the same batch. The
+catalog retains the original list order. If PostgREST rejects a URL as too
+long, the resolver halves the batch and retries from the same ID. Only
+confirmed matches stay in memory after the lookup. The process keeps up to
+50,000 metadata entries for six hours, with an estimated weight limit of
+32 MiB. Concurrent reads can share the same R2 object. Each caller still
+checks its own access before serving the catalog.
 
 Parsed public pages live in R2 under `providers/letterboxd/pages-v2/`. They are shared between Accounts and remain fresh for six hours. Ordinary reads can use fresh `pages-v1/` snapshots until a refresh saves a new snapshot or confirms that the list is private or missing. Conditional writes give one worker the page lease. A manual Refresh now waits for an older in-process refresh to settle, then revalidates the pages. It does not join an ordinary cached read or wait for the six-hour expiry. Catalog metadata, stale fallback, sync status and detection history use the existing List pipeline.
 

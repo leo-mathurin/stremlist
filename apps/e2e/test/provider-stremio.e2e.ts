@@ -6,7 +6,7 @@ import { expect } from "../integration-expect.js";
 import { type Page, test } from "../integration-browser.js";
 import { WATCH_SOURCES } from "@stremlist/shared/catalog-settings";
 import type { ProviderId } from "@stremlist/shared/providers";
-import { FRONTEND_URL, SUPABASE_URL } from "../env.js";
+import { FRONTEND_URL } from "../env.js";
 import type { Api } from "../helpers/api.js";
 import { asInput, hasAccountId, listInput, ok } from "../helpers/api.js";
 import {
@@ -19,7 +19,6 @@ import {
 import {
   clearResolverCache,
   getWatchRows,
-  getSyncStatusRows,
   resetDb,
   seedAccount,
   seedAccountWithLists,
@@ -39,7 +38,6 @@ import type { FixtureBackend } from "../helpers/fixture-backend.js";
 import { startFixtureBackend } from "../helpers/fixture-backend.js";
 import { parsed } from "../helpers/json.js";
 import { routePageTo } from "../helpers/page-backend.js";
-import { ageFirstMoviePage, getCacheObjectKeys } from "../helpers/r2.js";
 import {
   discoverItemTitles,
   discoverUrl,
@@ -200,33 +198,6 @@ test(
           .map(({ id, type, name }) => ({ id, type, name }))
           .sort((a, b) => byCodeUnits(a.type, b.type)),
       ).toEqual([MOVIE, SERIES]);
-    }
-  },
-);
-
-test(
-  "a Letterboxd catalog loads through the local PostgreSQL connection",
-  { tags: ["local"] },
-  async () => {
-    test.skip(
-      SUPABASE_URL !== "http://127.0.0.1:54321",
-      "Requires the disposable Supabase CLI stack",
-    );
-    const sql = await startFixtureBackend("./provider.fixture.ts", {
-      SUPABASE_SQL_URL:
-        "postgresql://postgres:postgres@127.0.0.1:54322/postgres",
-    });
-    try {
-      const account = await seedAccount();
-      const list = listInput("letterboxd", "users/fixture_user/watchlist", {
-        displayMode: "split",
-      });
-      ok(await sql.api.postConfig(account, [list]));
-      const { lists } = ok(await sql.api.getConfig(account));
-      await expectListInStremio(sql.api, account, lists[0].id);
-      await expectMetaAndStreams(sql.api, account);
-    } finally {
-      await sql.stop();
     }
   },
 );
@@ -769,76 +740,6 @@ async function pagedCatalog() {
 const filmNames = Array.from(
   { length: 215 },
   (_, i) => `Film ${String(i + 1).padStart(3, "0")}`,
-);
-
-test(
-  "Stremio reads Letterboxd pages only as requested and preserves offsets",
-  { tags: ["local"] },
-  async () => {
-    const { accountId, catalogId } = await pagedCatalog();
-    for (const [index, skip] of [0, 100, 200, 215, 100, 0].entries()) {
-      const result = await backend.api.getCatalog(
-        accountId,
-        "movie",
-        catalogId,
-        { skip },
-      );
-      expect(result.status).toBe(200);
-      expect(result.metas.map((meta) => meta.name)).toEqual(
-        filmNames.slice(skip, skip + 100),
-      );
-      if (index === 0) {
-        expect(
-          (await backend.api.getMeta(accountId, "movie", result.metas[0].id))
-            .meta,
-        ).toMatchObject({ name: filmNames[0] });
-      }
-      if (index < 3) {
-        expect(
-          backend.requests((url) => url.hostname === "letterboxd.com"),
-        ).toHaveLength(index + 1);
-        expect(
-          backend.requests((url) => url.hostname === "api.graphql.imdb.com"),
-        ).toHaveLength(index + 1);
-      }
-    }
-  },
-);
-
-test(
-  "reuses a saved first page without changing sync state or later pages",
-  { tags: ["local"] },
-  async () => {
-    const { accountId, catalogId, listId } = await pagedCatalog();
-    const first = await backend.api.getCatalog(accountId, "movie", catalogId);
-    expect(first.metas.map((meta) => meta.name)).toEqual(
-      filmNames.slice(0, 100),
-    );
-    await expect
-      .poll(() => getCacheObjectKeys(listId))
-      .toContain(`watchlists/${listId}/first-movie.json`);
-    await ageFirstMoviePage(listId, 65_000);
-    const repeated = await backend.api.getCatalog(
-      accountId,
-      "movie",
-      catalogId,
-    );
-    expect(repeated.metas).toEqual(first.metas);
-    expect(await getSyncStatusRows(listId)).toEqual([]);
-    backend.clearRequests();
-    expect(
-      (await backend.api.getCatalog(accountId, "movie", catalogId)).metas,
-    ).toEqual(first.metas);
-    expect(
-      backend.requests((u) => u.hostname === "letterboxd.com"),
-    ).toHaveLength(0);
-    const second = await backend.api.getCatalog(accountId, "movie", catalogId, {
-      skip: 100,
-    });
-    expect(second.metas.map((meta) => meta.name)).toEqual(
-      filmNames.slice(100, 200),
-    );
-  },
 );
 
 test(

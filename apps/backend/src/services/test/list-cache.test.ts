@@ -10,6 +10,7 @@ import {
 } from "vite-plus/test";
 import { z } from "zod";
 import { createHash } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import {
   seedAccount,
   seedConnection,
@@ -31,16 +32,13 @@ import { encryptSecret } from "../../lib/crypto";
 import { getConnectionAccess, saveConnection } from "../connections";
 import {
   deleteCachedList,
-  readFirstPage,
-  storeFirstPage,
-  clearFirstPages,
   findCachedMeta,
   forgetMemoryCache,
   GENERATION_MAX_REUSE_AGE_MS,
   getCachedList,
   getCachedListSummary,
-  getCachedSortedPage,
   markCachedListStale,
+  rememberPageMetas,
   writeCachedList,
 } from "../list-cache";
 
@@ -154,44 +152,6 @@ afterEach(() => {
 });
 
 describe("R2 watchlist cache", () => {
-  it("keeps prepared pages separate and rejects expired, obsolete, malformed or changed sources", async () => {
-    vi.useFakeTimers({ toFake: ["Date"] });
-    const id = watchlistId();
-    const source = { provider: "imdb", sourceRef: "ls12345" } as const;
-    const at = Date.now();
-    const read = () => readFirstPage(id, source, "movie", 60000, 0);
-    await storeFirstPage(id, source, "movie", at, [MOVIE]);
-    expect(await getCachedList(id, source)).toBeNull();
-    expect((await read())?.metas).toEqual([MOVIE]);
-    expect(await readFirstPage(id, source, "movie", 60000, 0, true)).toBeNull();
-    await storeFirstPage(id, source, "movie", at, [MOVIE], { reverse: true });
-    expect(await read()).toBeNull();
-    expect(
-      (await readFirstPage(id, source, "movie", 60000, 0, true))?.metas,
-    ).toEqual([MOVIE]);
-    await storeFirstPage(id, source, "movie", at, [MOVIE]);
-    expect(
-      await readFirstPage(
-        id,
-        { ...source, sourceRef: "ls67890" },
-        "movie",
-        60000,
-        0,
-      ),
-    ).toBeNull();
-    expect(await readFirstPage(id, source, "movie", 60000, at)).toBeNull();
-    expect(await readFirstPage(id, source, "series", 60000, 0)).toBeNull();
-    vi.setSystemTime(at + 60000);
-    expect(await read()).toBeNull();
-    await storeFirstPage(id, source, "movie", Date.now(), [
-      { ...MOVIE, type: "series" },
-    ]);
-    expect(await read()).toBeNull();
-    await storeFirstPage(id, source, "movie", Date.now(), [MOVIE]);
-    await clearFirstPages(id);
-    expect(await read()).toBeNull();
-  });
-
   it("round-trips a compressed catalog and de-duplicates repeated items", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const id = watchlistId();
@@ -996,13 +956,146 @@ describe("private cache ownership", () => {
     }
   });
 
-  it("skips sorted-pages reads cleanly for small lists with zero extra R2 GETs", async () => {
+  it("refuses createOnly writes after deletion or concurrent creation and serves staged pageMetas only while new", async () => {
     const id = watchlistId();
-    await writeCachedList(id, { metas: [MOVIE] });
-    forgetMemoryCache();
-    sent.length = 0;
+    const source = { provider: "imdb", sourceRef: "ls123456" };
 
-    expect(await getCachedSortedPage(id, "movie", "title-asc")).toBeNull();
-    expectOnlyManifestRead(id);
+    expect(await getCachedList(id, source)).toBeNull();
+    rememberPageMetas(id, source, [MOVIE]);
+    expect(await findCachedMeta(id, "movie", MOVIE.id, source)).toEqual(MOVIE);
+
+    await deleteCachedList(id);
+    expect(await findCachedMeta(id, "movie", MOVIE.id, source)).toBeNull();
+    expect(
+      await writeCachedList(
+        id,
+        { metas: [MOVIE] },
+        new Date(),
+        source,
+        undefined,
+        undefined,
+        {
+          createOnly: true,
+        },
+      ),
+    ).toBeNull();
+    expect(await getCachedList(id, source)).toBeNull();
+
+    const otherId = watchlistId();
+    expect(
+      await writeCachedList(
+        otherId,
+        { metas: [MOVIE] },
+        new Date(),
+        source,
+        undefined,
+        undefined,
+        { createOnly: true },
+      ),
+    ).not.toBeNull();
+    expect(
+      await writeCachedList(
+        otherId,
+        { metas: [GODFATHER] },
+        new Date(),
+        source,
+        undefined,
+        undefined,
+        { createOnly: true },
+      ),
+    ).toBeNull();
+    expect((await getCachedList(otherId, source))?.data.metas).toEqual([MOVIE]);
+  });
+
+  it("skips redundant R2 manifest GET on createOnly for a known-new catalog and clears staged state on 412", async () => {
+    const id = watchlistId();
+    const source = { provider: "imdb", sourceRef: "ls999001" };
+
+    expect(await getCachedList(id, source)).toBeNull();
+    sent.length = 0;
+    expect(
+      await writeCachedList(
+        id,
+        { metas: [MOVIE] },
+        new Date(),
+        source,
+        undefined,
+        undefined,
+        { createOnly: true },
+      ),
+    ).not.toBeNull();
+    expect(
+      sent.filter(
+        (req) => req.method === "GET" && req.key === manifestKeyOf(id),
+      ),
+    ).toHaveLength(0);
+
+    const racedId = watchlistId();
+    expect(await getCachedList(racedId, source)).toBeNull();
+    rememberPageMetas(racedId, source, [MOVIE]);
+    r2Puts.before = (key) => {
+      if (key !== manifestKeyOf(racedId)) return;
+      r2Puts.before = null;
+      r2Objects.set(
+        manifestKeyOf(racedId),
+        JSON.stringify({
+          version: 1,
+          deleted: true,
+          deletedAt: new Date().toISOString(),
+        }),
+      );
+    };
+    expect(
+      await writeCachedList(
+        racedId,
+        { metas: [MOVIE] },
+        new Date(),
+        source,
+        undefined,
+        undefined,
+        { createOnly: true },
+      ),
+    ).toBeNull();
+    expect(await findCachedMeta(racedId, "movie", MOVIE.id, source)).toBeNull();
+    expect(await getCachedList(racedId, source)).toBeNull();
+  });
+
+  it("retains more than 100 manifests in memory and rejects malformed catalog JSON", async () => {
+    const firstId = watchlistId();
+    await writeCachedList(firstId, { metas: [MOVIE] });
+    for (let i = 0; i < 120; i++) {
+      await writeCachedList(watchlistId(), { metas: [MOVIE] });
+    }
+    sent.length = 0;
+    expect(await getCachedListSummary(firstId)).toEqual({
+      movie: ["Drama"],
+      series: [],
+    });
+    expect(sent).toHaveLength(0);
+
+    const manifest = z
+      .object({ catalogKey: z.string() })
+      .parse(JSON.parse(r2Objects.get(manifestKeyOf(firstId)) ?? "{}"));
+    for (const invalidMeta of [
+      { bad: 1 },
+      { ...MOVIE, runtime: 90 },
+      { ...MOVIE, description: undefined },
+      { ...MOVIE, genres: ["Drama", 42] },
+    ]) {
+      putR2Bytes(
+        manifest.catalogKey,
+        gzipSync(
+          Buffer.from(JSON.stringify({ version: 1, metas: [invalidMeta] })),
+        ),
+      );
+      forgetMemoryCache();
+      const errorSpy = vi.spyOn(console, "error");
+      try {
+        expect(await getCachedList(firstId)).toBeNull();
+        expect(errorSpy).toHaveBeenCalled();
+      } finally {
+        errorSpy.mockRestore();
+      }
+    }
   });
 });

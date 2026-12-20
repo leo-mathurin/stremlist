@@ -22,7 +22,6 @@ import { findTranslations } from "../titles/title-translations";
 import { getAccountLists } from "./accounts";
 import { filterCatalog } from "./catalog-filters";
 import { CATALOG_PAGE_SIZE } from "./catalog-pages";
-import { ensureSortedPagesPrepared } from "./list-cache";
 import { getListCatalog } from "./lists";
 import type { PosterSettings } from "./posters";
 import { lookupSourceOf } from "./posters";
@@ -200,17 +199,6 @@ async function runPrewarmBatch(
       const woken = waiting;
       waiting = [];
       for (const wake of woken) wake();
-    }
-    const listSourceList = listSources(list);
-    if (listSourceList.length === 1) {
-      try {
-        await ensureSortedPagesPrepared(list.id, listSourceList[0]);
-      } catch (error) {
-        console.error(
-          `Failed to prepare sorted pages for list ${list.id}:`,
-          error,
-        );
-      }
     }
     try {
       if (!warm) return;

@@ -24,7 +24,10 @@ import {
   getDetectedMetas,
   selectNewTitlesCatalog,
 } from "../services/detections";
-import { CATALOG_PAGE_SIZE } from "../services/catalog-pages";
+import {
+  CATALOG_PAGE_SIZE,
+  LARGE_CATALOG_SIZE,
+} from "../services/catalog-pages";
 import { warmNewTitles } from "../services/list-prewarm";
 import { getListCatalog, ListUnavailableError } from "../services/lists";
 import { toStremioMeta } from "../services/merged-lists";
@@ -90,6 +93,42 @@ function routeParam(c: Context, name: string) {
   return params[name] ?? params[`${name}.json`];
 }
 
+function resolveCatalogTarget(
+  context: NonNullable<Awaited<ReturnType<typeof getAccountContext>>>,
+  parsedCatalog: NonNullable<ReturnType<typeof parseCatalogId>>,
+  requestedType: "movie" | "series" | "mixed",
+) {
+  const { access } = context;
+  const lists = visibleLists(access, context.lists);
+  if (parsedCatalog.kind === "new-titles") {
+    if (!access.account.newTitlesCatalog) return null;
+    const settings =
+      access.account.newTitlesSettings ?? defaultNewTitlesSettings(lists);
+    const { type, preset } = parsedCatalog;
+    if (
+      settings.displayMode === "split"
+        ? type === "mixed"
+        : settings.displayMode !== type
+    ) {
+      return null;
+    }
+    if (preset && !settings.catalogSettings?.presets?.includes(preset)) {
+      return null;
+    }
+    return { kind: "new-titles" as const, settings, type, preset };
+  }
+  const list =
+    lists.find((candidate) => candidate.id === parsedCatalog.listId) ?? null;
+  if (!list || (requestedType === "mixed" && list.displayMode !== "mixed")) {
+    return null;
+  }
+  const { preset } = parsedCatalog;
+  if (preset && !list.catalogSettings?.presets?.includes(preset)) {
+    return null;
+  }
+  return { kind: "list" as const, list, preset };
+}
+
 async function serveCatalog(c: Context) {
   c.header("Cache-Control", "no-store");
   const timing = catalogTiming();
@@ -132,31 +171,25 @@ async function serveCatalog(c: Context) {
               : filter
                 ? "filtered"
                 : "first";
-    const context = await getAccountContext(accountKey);
+    const context = await getAccountContext(accountKey, {
+      revalidateIf: (cached) =>
+        !resolveCatalogTarget(cached, parsedCatalog, requestedType),
+    });
     if (!context) {
       return c.json({ metas: [] });
     }
     const { access } = context;
     const viewer = access.via === "private" ? access.account.id : null;
+    const target = resolveCatalogTarget(context, parsedCatalog, requestedType);
+    if (!target) {
+      return c.json({ metas: [] });
+    }
 
-    if (parsedCatalog.kind === "new-titles") {
-      if (!access.account.newTitlesCatalog || extra.has("search")) {
+    if (target.kind === "new-titles") {
+      if (extra.has("search")) {
         return c.json({ metas: [] });
       }
-      const settings =
-        access.account.newTitlesSettings ??
-        defaultNewTitlesSettings(visibleLists(access, context.lists));
-      const { type, preset } = parsedCatalog;
-      if (
-        settings.displayMode === "split"
-          ? type === "mixed"
-          : settings.displayMode !== type
-      ) {
-        return c.json({ metas: [] });
-      }
-      if (preset && !settings.catalogSettings?.presets?.includes(preset)) {
-        return c.json({ metas: [] });
-      }
+      const { settings, type, preset } = target;
       const metas = selectNewTitlesCatalog(
         await getDetectedMetas(access, undefined, context),
         settings,
@@ -168,7 +201,15 @@ async function serveCatalog(c: Context) {
         settings.catalogSettings?.hideWatched,
         metas,
       );
-      if (timing) timing.result = "ok";
+      if (timing) {
+        timing.result = "ok";
+        timing.cache = "ready";
+        timing.cacheDetail = "ready";
+        timing.provider = "new";
+        timing.merged = false;
+        timing.shared = false;
+        timing.large = metas.length >= LARGE_CATALOG_SIZE;
+      }
       return c.json({
         metas: await withAccountDisplay(
           metas
@@ -180,18 +221,7 @@ async function serveCatalog(c: Context) {
       });
     }
 
-    const list =
-      visibleLists(access, context.lists).find(
-        (candidate) => candidate.id === parsedCatalog.listId,
-      ) ?? null;
-    if (!list || (requestedType === "mixed" && list.displayMode !== "mixed")) {
-      return c.json({ metas: [] });
-    }
-
-    const preset = parsedCatalog.preset;
-    if (preset && !list.catalogSettings?.presets?.includes(preset)) {
-      return c.json({ metas: [] });
-    }
+    const { list, preset } = target;
     const selection = resolveCatalogSelection(
       list.sortOption,
       list.catalogSettings,
@@ -199,41 +229,38 @@ async function serveCatalog(c: Context) {
       preset,
     );
 
+    const catalogType: TitleType | "mixed" = requestedType;
     const search = extra.get("search");
-    const plain =
-      requestedType !== "mixed" &&
+    const earlyPage =
+      !skip &&
       !list.catalogSettings?.hideWatched &&
       search === null &&
       selection.filters.every(
         (settings) => countCatalogFilters(settings) === 0,
-      );
-    const early =
-      plain &&
-      !skip &&
+      ) &&
       !access.account.newTitlesCatalog &&
       selection.sort.by === "added_at" &&
-      !("tieBreak" in selection.sort);
+      !("tieBreak" in selection.sort)
+        ? {
+            type: catalogType,
+            reverse: selection.sort.order === "desc",
+          }
+        : undefined;
     const personalize =
       isLocalizedLanguage(access.account.metadataLanguage) ||
       !!lookupSourceOf(access.account);
     let published: Promise<void> | undefined;
     const listData = await getListCatalog(list, {
-      earlyPage: early,
-      ensureHistory: !!access.account.newTitlesCatalog,
+      earlyPage,
+      overlapPublish: personalize,
+      keepSourceDates: true,
       onPublishing:
-        early || personalize
-          ? (done) => {
+        personalize || earlyPage
+          ? (done, deferred) => {
               scheduleBackgroundTask(() => done);
-              if (!early) published = done;
+              if (!deferred) published = done;
             }
           : undefined,
-      prefix: plain
-        ? {
-            type: requestedType,
-            limit: skip + CATALOG_PAGE_SIZE,
-            transient: list.sortOption !== `added_at-${selection.sort.order}`,
-          }
-        : undefined,
       accountId: access.account.id,
       sort: selection.sort,
       allowConnection: access.via === "private",

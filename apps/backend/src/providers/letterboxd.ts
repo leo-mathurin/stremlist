@@ -457,7 +457,6 @@ function toEntry(film: LetterboxdFilm) {
 async function fetchSource(ref: string, ctx: ProviderContext) {
   let base = sourcePath(ref);
   const diary = isDiaryPath(base);
-  const prefix = diary || ref.endsWith("/watchlist") ? undefined : ctx.prefix;
   const films = new Map<string, LetterboxdFilm>();
   const signatures = new Set<string>();
   let complete = false;
@@ -511,10 +510,6 @@ async function fetchSource(ref: string, ctx: ProviderContext) {
     if (result.complete) {
       complete = true;
       break;
-    }
-    if (prefix && films.size >= prefix.minimum) {
-      const entries = Array.from(films.values(), toEntry);
-      if (await prefix.accept(entries)) return { entries, complete: false };
     }
   }
   const ordered = [...films.values()];

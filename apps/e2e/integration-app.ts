@@ -31,7 +31,6 @@ const backend = spawn(
       HOST: "127.0.0.1",
       PORT: String(BACKEND_PORT),
       SUPABASE_URL,
-      SUPABASE_SQL_URL: "",
       SUPABASE_SERVICE_ROLE_KEY,
       FRONTEND_URL,
       REFRESH_COOLDOWN_SECONDS: String(REFRESH_COOLDOWN_SECONDS),

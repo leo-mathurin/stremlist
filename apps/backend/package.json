@@ -37,6 +37,8 @@
     "@vercel/related-projects": "^1.1.1",
     "cheerio": "1.2.0",
     "hono": "^5.0.0",
+    "lru-cache": "^11.6.1",
+    "p-queue": "^10.0.0",
     "resend": "^6.38.0",
     "zod": "^4.6.7"
   },

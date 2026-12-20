@@ -12,6 +12,7 @@ import app from "../../index.js";
 import {
   forgetAccountContextCache,
   getAccountContext,
+  invalidateAccountContext,
 } from "../account-context.js";
 import { forgetLastFetchedThrottle } from "../accounts.js";
 import { getConnectionAccess } from "../connections.js";
@@ -365,6 +366,118 @@ describe("Stremio hot path request counts and etag validation", () => {
     const manifest = await readJson(manifestRes, stremioManifest);
     expect(manifest.behaviorHints.configurationRequired).toBe(false);
     expect(manifest.catalogs).toHaveLength(2);
+  });
+
+  it("reuses a validated public-only context for 1.5s across /catalog and /meta bursts while always revalidating /manifest.json", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const start = Date.parse("2026-12-07T12:00:00.000Z");
+    vi.setSystemTime(start);
+
+    const account = seedAccount();
+    seedList(account.id, {
+      id: LIST_IDS[0],
+      provider: "imdb",
+      source_ref: "ur12345678",
+    });
+    cache.seed(LIST_IDS[0], [SHAWSHANK], new Date(start), {
+      provider: "imdb",
+      sourceRef: "ur12345678",
+    });
+
+    clearLog();
+    expect((await app.request(`/${account.id}/manifest.json`)).status).toBe(
+      200,
+    );
+    vi.setSystemTime(start + 400);
+    expect(
+      (
+        await app.request(
+          `/${account.id}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await app.request(
+          `/${account.id}/catalog/series/wl-${LIST_IDS[0]}-series.json`,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (await app.request(`/${account.id}/meta/movie/${SHAWSHANK.id}.json`))
+        .status,
+    ).toBe(200);
+    expect(
+      postgrestRequests.filter((r) => r.rpc === "stremio_account_context"),
+    ).toHaveLength(1);
+
+    invalidateAccountContext(account.id);
+    expect(
+      (
+        await app.request(
+          `/${account.id}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      postgrestRequests.filter((r) => r.rpc === "stremio_account_context"),
+    ).toHaveLength(2);
+
+    vi.setSystemTime(start + 2_000);
+    expect(
+      (
+        await app.request(
+          `/${account.id}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      postgrestRequests.filter((r) => r.rpc === "stremio_account_context"),
+    ).toHaveLength(3);
+  });
+
+  it("makes only one context RPC on a genuine catalog miss and blocks stale in-flight legacy alias commits after invalidation", async () => {
+    const account = seedAccount({ legacy_imdb_user_id: "ur88888888" });
+    seedList(account.id, {
+      id: LIST_IDS[0],
+      provider: "imdb",
+      source_ref: "ur88888888",
+    });
+
+    clearLog();
+    const missRes = await app.request(
+      `/ur88888888/catalog/movie/wl-${LIST_IDS[1]}-movie.json`,
+    );
+    expect(missRes.status).toBe(200);
+    expect((await readJson(missRes, metasBody)).metas).toEqual([]);
+    expect(
+      postgrestRequests.filter((r) => r.rpc === "stremio_account_context"),
+    ).toHaveLength(1);
+
+    forgetAccountContextCache();
+    clearLog();
+    const captured = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    rpcHandlers.set("stremio_account_context", async (args) => {
+      rpcHandlers.delete("stremio_account_context");
+      const result = await callRpc("stremio_account_context", args);
+      captured.resolve();
+      await gate.promise;
+      return result;
+    });
+    const inFlightRead = getAccountContext("ur88888888");
+    await captured.promise;
+    db.getTable("lists")[0].catalog_title = "Updated Title";
+    invalidateAccountContext(account.id);
+    const concurrentAfterMutation = getAccountContext("ur88888888");
+    expect((await concurrentAfterMutation)?.lists[0]?.catalogTitle).toBe(
+      "Updated Title",
+    );
+    gate.resolve();
+    await inFlightRead;
+
+    const fresh = await getAccountContext("ur88888888");
+    expect(fresh?.lists[0]?.catalogTitle).toBe("Updated Title");
   });
 });
 

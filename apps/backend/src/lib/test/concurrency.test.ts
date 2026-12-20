@@ -24,11 +24,10 @@ describe("limitConcurrency", () => {
     await expect(Promise.all([tasks[0], tasks[3]])).resolves.toEqual([0, 3]);
   });
 
-  it("wakes lower priority values first, keeps ties FIFO, and evaluates dynamic priority", async () => {
+  it("wakes lower priority values first and keeps ties FIFO", async () => {
     const run = limitConcurrency(1);
     const gate = Promise.withResolvers<void>();
     const order: string[] = [];
-    let dynamic = 50;
 
     const first = run(async () => {
       order.push("first");
@@ -37,12 +36,6 @@ describe("limitConcurrency", () => {
     const large = run(async () => {
       order.push("large");
     }, 40);
-    const dynamicTask = run(
-      async () => {
-        order.push("dynamic");
-      },
-      () => dynamic,
-    );
     const tieA = run(async () => {
       order.push("tieA");
     }, 10);
@@ -50,14 +43,9 @@ describe("limitConcurrency", () => {
       order.push("tieB");
     }, 10);
 
-    expect(run.hasHigherPriority(40)).toBe(true);
-    expect(run.hasHigherPriority(10)).toBe(false);
-    dynamic = 5;
-    expect(run.hasHigherPriority(10)).toBe(true);
-
     gate.resolve();
-    await Promise.all([first, large, dynamicTask, tieA, tieB]);
-    expect(order).toEqual(["first", "dynamic", "tieA", "tieB", "large"]);
+    await Promise.all([first, large, tieA, tieB]);
+    expect(order).toEqual(["first", "tieA", "tieB", "large"]);
   });
 });
 
