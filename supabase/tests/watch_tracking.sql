@@ -338,9 +338,19 @@ BEGIN
   p := public.watch_cron_preflight();
   ASSERT (p->>'writes_due')::boolean, 'expired non-Simkl write lease must be seen: ' || p::text;
 
-  -- Simkl write: due, backlog seconds match watch_simkl_backlog, held lease, expired lease, retry.
+  -- Simkl write: backlog is measured from due_at, not detected_at.
+  -- A bulk write detected 20 minutes ago whose scheduled due_at just arrived
+  -- is on time; a write overdue by 12 minutes triggers the backlog.
   UPDATE public.watch_writes
-  SET due_at = now() - interval '1 second', detected_at = now() - interval '12 minutes'
+  SET due_at = now() - interval '1 second', detected_at = now() - interval '20 minutes'
+  WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl';
+  p := public.watch_cron_preflight();
+  ASSERT (p->>'simkl_writes_due')::boolean
+    AND (p->>'simkl_backlog_seconds')::double precision = public.watch_simkl_backlog()
+    AND (p->>'simkl_backlog_seconds')::double precision < 60, p::text;
+
+  UPDATE public.watch_writes
+  SET due_at = now() - interval '12 minutes', detected_at = now() - interval '12 minutes'
   WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl';
   p := public.watch_cron_preflight();
   ASSERT (p->>'simkl_writes_due')::boolean

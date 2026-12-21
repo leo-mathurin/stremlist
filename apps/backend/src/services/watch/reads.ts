@@ -3,7 +3,7 @@ import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { mapWithConcurrency } from "../../lib/concurrency";
 import { decryptSecret } from "../../lib/crypto";
-import { supabase } from "../../lib/supabase";
+import { supabase, supabaseError } from "../../lib/supabase";
 import { type LibraryItem, StremioSessionError } from "../stremio";
 import { recordItems } from "./detect";
 import { readLibraryItems } from "./pace";
@@ -136,12 +136,12 @@ export async function processReads(deadline: number) {
   };
   const lease = randomUUID();
   while (Date.now() < deadline) {
-    const { data, error } = await supabase.rpc("claim_watch_reads", {
+    const { data, error, status } = await supabase.rpc("claim_watch_reads", {
       p_limit: BATCH,
       p_lease_seconds: LEASE_SECONDS,
       p_lease_token: lease,
     });
-    if (error) throw error;
+    if (error) throw supabaseError(error, status);
     const claimed = z.array(claimedReadSchema).parse(data);
     if (claimed.length === 0) break;
     stats.claimed += claimed.length;
@@ -152,26 +152,29 @@ export async function processReads(deadline: number) {
     const plans = await mapWithConcurrency(claimed, CONCURRENCY, (row) =>
       readOne(row, stats),
     );
-    const { error: finishError } = await supabase.rpc("finish_watch_reads", {
-      p_lease_token: lease,
-      p_rows: claimed.map((row, index) => {
-        const plan = plans[index];
-        return {
-          account_id: row.account_id,
-          item_id: row.item_id,
-          generation: row.generation,
-          next_due_at: iso(plan.next),
-          phase: plan.row.phase,
-          expected_flip_at: iso(plan.row.expectedFlipAt),
-          expected_end_at: iso(plan.row.expectedEndAt),
-          last_time_watched: plan.row.lastTimeWatched,
-          last_moved_at: iso(plan.row.lastMovedAt),
-          reads: plan.row.reads,
-          failures: plan.row.failures,
-        };
-      }),
-    });
-    if (finishError) throw finishError;
+    const { error: finishError, status: finishStatus } = await supabase.rpc(
+      "finish_watch_reads",
+      {
+        p_lease_token: lease,
+        p_rows: claimed.map((row, index) => {
+          const plan = plans[index];
+          return {
+            account_id: row.account_id,
+            item_id: row.item_id,
+            generation: row.generation,
+            next_due_at: iso(plan.next),
+            phase: plan.row.phase,
+            expected_flip_at: iso(plan.row.expectedFlipAt),
+            expected_end_at: iso(plan.row.expectedEndAt),
+            last_time_watched: plan.row.lastTimeWatched,
+            last_moved_at: iso(plan.row.lastMovedAt),
+            reads: plan.row.reads,
+            failures: plan.row.failures,
+          };
+        }),
+      },
+    );
+    if (finishError) throw supabaseError(finishError, finishStatus);
     if (claimed.length < BATCH) break;
   }
   return stats;

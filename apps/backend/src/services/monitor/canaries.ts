@@ -1,4 +1,5 @@
 import { runContracts } from "./contracts";
+import { mdblistOfficialMismatch } from "./mdblist-official";
 import { calendarMismatch } from "./trakt-calendar";
 import type { ProviderId } from "@stremlist/shared/providers";
 import {
@@ -473,7 +474,9 @@ async function readCanary(
     if (entries < min) {
       const error = today
         ? await calendarMismatch(ref, snapshot.entries, today)
-        : `${entries} entries, expected at least ${min}`;
+        : type.startsWith("mdblist:official/") && connection
+          ? await mdblistOfficialMismatch(ref, entries, min, connection)
+          : `${entries} entries, expected at least ${min}`;
       if (error)
         return {
           type,

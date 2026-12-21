@@ -732,6 +732,23 @@ export async function readMdblistHistory(apiKey: string) {
   return parseHistory(watched.sync, rated.sync);
 }
 
+const officialCountSchema = z
+  .union([
+    z.object({ items: z.number().nullish() }),
+    z.array(z.object({ items: z.number().nullish() })),
+  ])
+  .nullable();
+
+/** How many titles MDBList reports for an official chart, or null when absent. */
+export async function readMdblistOfficialCount(
+  connection: ConnectionAccess,
+  slug: string,
+) {
+  const { data } = await mdblistRequest(connection, `/lists/official/${slug}`);
+  const info = firstInfo(officialCountSchema.parse(data));
+  return typeof info?.items === "number" && info.items >= 0 ? info.items : null;
+}
+
 function parseHistory(watched: SyncPage, rated: SyncPage) {
   const ratings: Record<string, number> = {};
   for (const [ids, value] of [

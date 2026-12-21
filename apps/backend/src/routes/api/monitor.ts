@@ -14,11 +14,13 @@ import { SIMKL_API } from "../../providers/simkl/api";
 import { revokePendingPlexGrants } from "../../services/plex-grants";
 import { scheduleBackgroundTask } from "../../lib/background";
 import { failureMessage } from "../../lib/connection-reset";
+import { isHeartbeatUrl } from "../../lib/heartbeat";
 import type { CanaryResult } from "../../services/monitor/canaries";
 import { runContracts } from "../../services/monitor/contracts";
 import {
   claimListChecks,
   lastListChecks,
+  providerHeartbeatUrl,
   runListChecks,
 } from "../../services/monitor/list-checks";
 
@@ -261,8 +263,16 @@ const monitor = new Hono().get("/monitor", async (c) => {
       .map(({ provider, page }) => [provider, page]),
   );
   const ok = results.every((result) => result.ok || result.unavailable);
+  const unmonitoredFailure = results.some((result) => {
+    if (result.ok || result.unavailable) return false;
+    const heartbeat = providerHeartbeatUrl(result.provider);
+    return !heartbeat || !isHeartbeatUrl(heartbeat);
+  });
   const listChecks = { started: claimed, last: await lastListChecks() };
-  return c.json({ ok, results, statusPages, listChecks }, ok ? 200 : 502);
+  return c.json(
+    { ok, results, statusPages, listChecks },
+    unmonitoredFailure ? 502 : 200,
+  );
 });
 
 monitor.route("", createContractsMonitor());

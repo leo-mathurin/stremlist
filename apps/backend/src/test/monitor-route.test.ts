@@ -406,7 +406,7 @@ describe("GET /monitor", () => {
 
     const res = await monitor();
 
-    expect(res.status).toBe(502);
+    expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({
       ok: false,
       results: [
@@ -487,10 +487,57 @@ describe("GET /monitor", () => {
 
     const res = await monitor();
 
-    expect(res.status).toBe(502);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ ok: false });
     expect(
       requests.filter((url) => url.startsWith("https://letterboxd.com/")),
     ).toEqual([]);
+    expect(beats).toEqual([{ url: `${LBX_BEAT}/fail`, method: "POST" }]);
+  });
+
+  it("answers 502 when a failing Provider has no valid Better Stack heartbeat configured", async () => {
+    letterboxd = () => new HttpResponse(null, { status: 503 });
+
+    const res = await monitor();
+
+    expect(res.status).toBe(502);
+    expect(await res.json()).toMatchObject({
+      ok: false,
+      results: [{ provider: "letterboxd", ok: false, outage: true }],
+    });
+    expect(beats).toEqual([]);
+
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_LETTERBOXD", "not-a-url");
+    endListCheckInterval();
+    const invalid = await monitor();
+    expect(invalid.status).toBe(502);
+    expect(beats).toEqual([]);
+
+    vi.stubEnv(
+      "BETTERSTACK_HEARTBEAT_URL_LETTERBOXD",
+      "ftp://beat.example/lbx",
+    );
+    endListCheckInterval();
+    const nonHttp = await monitor();
+    expect(nonHttp.status).toBe(502);
+    expect(beats).toEqual([]);
+  });
+
+  it("alerts only once on the heartbeat after two consecutive transient probe failures, with no 502 duplicate", async () => {
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_LETTERBOXD", LBX_BEAT);
+    letterboxd = () => new HttpResponse(null, { status: 503 });
+
+    const first = await monitor();
+    expect(first.status).toBe(200);
+    expect(await first.json()).toMatchObject({ ok: false });
+    expect(beats).toEqual([{ url: LBX_BEAT, method: "GET" }]);
+
+    const row = db.getTable("monitor_runs")[0];
+    row.started_at = new Date(Date.now() - 601_000).toISOString();
+    beats = [];
+    const second = await monitor();
+    expect(second.status).toBe(200);
+    expect(await second.json()).toMatchObject({ ok: false });
     expect(beats).toEqual([{ url: `${LBX_BEAT}/fail`, method: "POST" }]);
   });
 

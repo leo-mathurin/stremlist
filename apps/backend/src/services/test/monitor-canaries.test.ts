@@ -23,7 +23,10 @@ import {
   imdbTitle,
 } from "../../test/helpers/imdb.test-utils";
 import { FakeLetterboxd } from "../../test/helpers/letterboxd.test-utils";
-import { FakeMdblist } from "../../test/helpers/mdblist.test-utils";
+import {
+  FakeMdblist,
+  useMdblistApp,
+} from "../../test/helpers/mdblist.test-utils";
 import { db, resetRpc, rpcHandlers } from "../../test/helpers/mock-supabase";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { resetR2 } from "../../test/helpers/r2.test-utils";
@@ -406,6 +409,65 @@ describe("runCanaries", () => {
     });
     expect(
       trakt.requests.filter((r) => r.path.startsWith("/calendars/all/dvd/")),
+    ).toHaveLength(1);
+  });
+
+  it("verifies sparse MDBList official charts against MDBList chart metadata", async () => {
+    useMdblistApp();
+    vi.stubEnv("MONITOR_ACCOUNT_ID", MONITOR_ACCOUNT);
+    const items = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        mediatype: "movie",
+        imdb_id: `tt${String(index + 1).padStart(7, "0")}`,
+        title: `Title ${index + 1}`,
+      }));
+
+    mdblist.reply("/watchlist/items", items(2));
+    mdblist.reply("/sync/ratings", { movies: [], shows: [] });
+    mdblist.reply("/sync/watched", { movies: [], seasons: [] });
+    mdblist.reply("/lists/official/anticipated/items", items(4));
+    mdblist.reply("/lists/official/anticipated", [
+      { id: 81, name: "Anticipated", items: 6 },
+    ]);
+    mdblist.reply("/lists/official/most-watched/items", items(200));
+    mdblist.reply("/lists/official/most-watched-week/items", items(100));
+    mdblist.reply("/lists/official/moviemeter/items", items(200));
+    mdblist.reply("/lists/recommended/rising/items", items(100));
+    mdblist.reply(
+      "/lists/official/justwatch-streaming-charts/items",
+      items(40),
+    );
+    mdblist.reply("/lists/official/justwatch-streaming-charts", [
+      { id: 80, name: "JustWatch Streaming Charts", items: 40 },
+    ]);
+    mdblist.reply("/lists/official/trending/items", items(40));
+    mdblist.reply("/lists/official/trending", [
+      { id: 86, name: "Trending", items: 200 },
+    ]);
+    mdblist.reply("/lists/official/popular/items", items(200));
+
+    const results = await onFakeClock(() => runCanaries(["mdblist"]));
+
+    expect(
+      resultOf(results, "mdblist:official/justwatch-streaming-charts"),
+    ).toMatchObject({ status: "ok", entries: 40 });
+    expect(resultOf(results, "mdblist:official/trending")).toMatchObject({
+      status: "failed",
+      entries: 40,
+      error: "40 entries, MDBList reports 200",
+    });
+    expect(resultOf(results, "mdblist:official/anticipated")).toMatchObject({
+      status: "failed",
+      entries: 4,
+      error: "4 entries, MDBList reports 6",
+    });
+    expect(resultOf(results, "mdblist:official/popular")).toMatchObject({
+      status: "ok",
+      entries: 200,
+    });
+    expect(mdblist.requestsOf("/lists/official/popular")).toHaveLength(0);
+    expect(
+      mdblist.requestsOf("/lists/official/justwatch-streaming-charts"),
     ).toHaveLength(1);
   });
 

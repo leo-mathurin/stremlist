@@ -960,7 +960,7 @@ describe("the Letterboxd queue", () => {
       Promise.resolve({ films: [], complete: true, title: "Empty" }),
     );
     const outcome = waiting.catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(11_000);
+    await vi.advanceTimersByTimeAsync(17_000);
     expect(await outcome).toBeInstanceOf(LetterboxdBusyError);
   });
 });

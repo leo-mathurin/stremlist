@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { supabase } from "../lib/supabase";
+import { supabase, supabaseError } from "../lib/supabase";
 import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
 import type { ActionKind, ProviderId } from "@stremlist/shared/providers";
 import { joinProviderLabels, PROVIDERS } from "@stremlist/shared/providers";
@@ -348,12 +348,12 @@ export async function performOnConnection(
   const lease = provider === "simkl" ? randomUUID() : null;
   const signal = lease ? AbortSignal.timeout(300_000) : undefined;
   if (lease) {
-    const { data, error } = await supabase.rpc("claim_simkl_write", {
+    const { data, error, status } = await supabase.rpc("claim_simkl_write", {
       p_account_id: connection.accountId,
       p_imdb_id: target.imdbId,
       p_lease_token: lease,
     });
-    if (error) throw error;
+    if (error) throw supabaseError(error, status);
     if (!data) throw new SimklWriteBusyError();
   }
   try {

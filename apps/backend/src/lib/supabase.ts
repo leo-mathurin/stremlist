@@ -24,3 +24,10 @@ export const supabase = createClient<Database>(
     },
   },
 );
+
+/** Attach the HTTP status returned by Supabase so callers can detect gateway errors. */
+export function supabaseError<T extends object>(error: T, status?: number) {
+  return status !== undefined
+    ? Object.assign(error, { httpStatus: status })
+    : error;
+}

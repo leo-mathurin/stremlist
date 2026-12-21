@@ -28,7 +28,7 @@ import type {
 } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
 import { LruCache } from "../lib/lru";
-import { supabase } from "../lib/supabase";
+import { supabase, supabaseError } from "../lib/supabase";
 import { newTitlesSettingsSchema } from "./catalog-settings";
 import { deleteCachedList } from "./list-cache";
 import { listRowSchema, mapList, toStoredSources } from "./list-rows";
@@ -222,7 +222,7 @@ export async function ensureLegacyAccount(imdbUserId: string) {
 }
 
 export async function getAccountLists(accountId: string) {
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from("lists")
     .select("*")
     .eq("account_id", accountId)
@@ -230,7 +230,7 @@ export async function getAccountLists(accountId: string) {
     .order("created_at", { ascending: true });
   if (error) {
     console.error(`Failed to fetch lists for ${accountId}:`, error.message);
-    throw error;
+    throw supabaseError(error, status);
   }
   return mapLists(data);
 }
