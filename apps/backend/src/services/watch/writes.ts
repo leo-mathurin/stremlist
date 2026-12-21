@@ -3,7 +3,7 @@ import { isProviderId } from "@stremlist/shared/providers";
 import { randomUUID } from "node:crypto";
 import { mapWithConcurrency } from "../../lib/concurrency";
 import { isConnectionReset } from "../../lib/connection-reset";
-import { supabase } from "../../lib/supabase";
+import { supabase, supabaseError } from "../../lib/supabase";
 import { HttpError } from "../../providers/http";
 import type { ActionTarget } from "../../providers/types";
 import { isProviderEnabled } from "../../providers/registry";
@@ -22,6 +22,64 @@ const OTHERS_BATCH = 300;
 const LEASE_SECONDS = 90;
 const EPISODES_PER_SEND = 100;
 const SENDS_PER_DESTINATION = 20;
+const CRON_INTERVAL_SECONDS = 2 * 60;
+const OVERFLOW_LEAD_SECONDS = 60;
+const KILL_SWITCH_DELAY_SECONDS = 15 * 60;
+const SIMKL_BUSY_DELAY_SECONDS = 60;
+const TRANSIENT_GATEWAY_STATUS = new Set([
+  502, 503, 504, 520, 521, 522, 523, 524,
+]);
+const TRANSIENT_ERROR_MESSAGE =
+  /^(?:TimeoutError|AbortError):|<title>[^<]*\b5\d\d\b|Error code 5\d\d\b|supabase\.co\s*\|\s*5\d\d\b|\bHTTP 5\d\d\b|\b(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out|52[0-4]:?\s+(?:Web Server|Connection|Origin|A Timeout))\b|\b(?:fetch failed|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)\b/i;
+
+function errorText(error: unknown) {
+  if (error instanceof Error) return error.message;
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    "message" in error &&
+    typeof error.message === "string"
+  ) {
+    return error.message;
+  }
+  return String(error);
+}
+
+/**
+ * Whether a Watch tracking error is a transient infrastructure or gateway
+ * failure (socket reset, Supabase/Cloudflare 502/503/504/52x, or timeout)
+ * rather than a Provider API response or SQL error.
+ */
+export function isTransientWatchError(error: unknown) {
+  if (isConnectionReset(error)) return true;
+  if (error instanceof HttpError) return false;
+  const hasDbCode =
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    error.code.length > 0;
+  if (
+    !hasDbCode &&
+    typeof error === "object" &&
+    error !== null &&
+    "httpStatus" in error &&
+    typeof error.httpStatus === "number" &&
+    TRANSIENT_GATEWAY_STATUS.has(error.httpStatus)
+  ) {
+    return true;
+  }
+  if (
+    error instanceof Error &&
+    (error.name === "TimeoutError" || error.name === "AbortError")
+  ) {
+    return true;
+  }
+  if (error instanceof TypeError && ("code" in error || "cause" in error)) {
+    return true;
+  }
+  return !hasDbCode && TRANSIENT_ERROR_MESSAGE.test(errorText(error));
+}
 const SIMKL_SLOW_RATE = 1;
 const SIMKL_FAST_RATE = 3;
 // WARNING: From a write's third attempt, a reset counts as a failed write.
@@ -116,30 +174,36 @@ interface CappedSends {
 
 /**
  * The sends of one claim, at most SENDS_PER_DESTINATION per Destination.
- * The others wait a minute per SENDS_PER_DESTINATION before them (`later`,
- * by minutes), so one bulk mark never holds back everyone else's writes. A
- * Provider turned off (kill switch) gets nothing: its rows wait 15 minutes.
+ * The others wait one cron interval per SENDS_PER_DESTINATION before them
+ * (`later`, in seconds, with a lead so release latency never misses the next
+ * tick), so one bulk mark never holds back everyone else's writes. A Provider
+ * turned off (kill switch) gets nothing: its rows wait 15 minutes.
  */
 export function capPerDestination(sends: ClaimedWrite[][]) {
   const count = new Map<string, number>();
   const kept: ClaimedWrite[][] = [];
   const later = new Map<number, number[]>();
-  const wait = (minutes: number, group: ClaimedWrite[]) =>
-    later.set(minutes, [
-      ...(later.get(minutes) ?? []),
+  const wait = (seconds: number, group: ClaimedWrite[]) =>
+    later.set(seconds, [
+      ...(later.get(seconds) ?? []),
       ...group.map((w) => w.id),
     ]);
   for (const group of sends) {
     const provider = group[0].provider;
     if (isProviderId(provider) && !isProviderEnabled(provider)) {
-      wait(15, group);
+      wait(KILL_SWITCH_DELAY_SECONDS, group);
       continue;
     }
     const key = `${group[0].account_id}|${provider}`;
     const n = count.get(key) ?? 0;
     count.set(key, n + 1);
     if (n < SENDS_PER_DESTINATION) kept.push(group);
-    else wait(Math.floor(n / SENDS_PER_DESTINATION), group);
+    else
+      wait(
+        Math.floor(n / SENDS_PER_DESTINATION) * CRON_INTERVAL_SECONDS -
+          OVERFLOW_LEAD_SECONDS,
+        group,
+      );
   }
   return { kept, later } satisfies CappedSends;
 }
@@ -176,12 +240,12 @@ function errorCode(error: unknown) {
 }
 
 async function stillClaimed(ids: number[], lease: string) {
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from("watch_writes")
     .select("id")
     .in("id", ids)
     .eq("lease_token", lease);
-  if (error) throw error;
+  if (error) throw supabaseError(error, status);
   return new Set(data.map((row) => row.id));
 }
 
@@ -248,14 +312,14 @@ async function send(writes: ClaimedWrite[], lease: string, stats: WriteStats) {
       await releaseWrites(
         lease,
         rows.map((row) => row.id),
-        1,
+        SIMKL_BUSY_DELAY_SECONDS,
       );
       return [];
     }
     const code = errorCode(error);
-    const reset = isConnectionReset(error);
+    const transient = isTransientWatchError(error);
     for (const write of rows) {
-      if (reset && write.attempts < INCONCLUSIVE_RESETS) stats.resets += 1;
+      if (transient && write.attempts < INCONCLUSIVE_RESETS) stats.resets += 1;
       else if (code !== "not_found") stats.failed += 1;
       if (code === "needs_renewal") stats.needsRenewal += 1;
     }
@@ -293,38 +357,38 @@ async function claimWrites(
   lease: string,
 ) {
   if (limit <= 0) return [];
-  const { data, error } = await supabase.rpc("claim_watch_writes", {
+  const { data, error, status } = await supabase.rpc("claim_watch_writes", {
     p_provider: provider,
     p_exclude: exclude,
     p_limit: limit,
     p_lease_seconds: LEASE_SECONDS,
     p_lease_token: lease,
   });
-  if (error) throw error;
+  if (error) throw supabaseError(error, status);
   return data;
 }
 
 async function finishWrites(lease: string, results: WriteResult[]) {
   if (results.length === 0) return;
-  const { error } = await supabase.rpc("finish_watch_writes", {
+  const { error, status } = await supabase.rpc("finish_watch_writes", {
     p_lease_token: lease,
     p_rows: results,
   });
-  if (error) throw error;
+  if (error) throw supabaseError(error, status);
 }
 
-async function releaseWrites(lease: string, ids: number[], delayMinutes = 0) {
+async function releaseWrites(lease: string, ids: number[], delaySeconds = 0) {
   if (ids.length === 0) return;
-  const { error } = await supabase.rpc("release_watch_writes", {
+  const { error, status } = await supabase.rpc("release_watch_writes", {
     p_lease_token: lease,
     p_ids: ids,
-    p_delay_seconds: delayMinutes * 60,
+    p_delay_seconds: delaySeconds,
   });
-  if (error) throw error;
+  if (error) throw supabaseError(error, status);
 }
 
 async function releaseLater(lease: string, later: Map<number, number[]>) {
-  for (const [minutes, ids] of later) await releaseWrites(lease, ids, minutes);
+  for (const [seconds, ids] of later) await releaseWrites(lease, ids, seconds);
 }
 
 async function sendAll(
@@ -411,12 +475,12 @@ export async function processSimklWrites(
     backlogSeconds > SIMKL_BACKLOG_ALERT_SECONDS
       ? SIMKL_FAST_RATE
       : SIMKL_SLOW_RATE;
-  const { data, error } = await supabase.rpc("take_simkl_slots", {
+  const { data, error, status } = await supabase.rpc("take_simkl_slots", {
     p_want: Math.ceil(windowSeconds * wanted),
     p_rate: wanted,
     p_window_seconds: windowSeconds,
   });
-  if (error) throw error;
+  if (error) throw supabaseError(error, status);
   const gate = data.at(0);
   if (!gate || gate.granted === 0) return stats;
   const lease = randomUUID();

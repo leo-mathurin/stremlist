@@ -50,9 +50,11 @@ the sequence before confirmation. Once a probe has confirmed a failure,
 only a successful probe clears it. Other probe errors, such as a missing
 reference, alert at once.
 
-A failed probe also makes `/monitor` answer HTTP 502, except when the Provider
-is turned off or halted (`unavailable: true` in its result). Then only its
-heartbeat alerts, so a Letterboxd halt gives one alert, not two.
+A failed probe makes `/monitor` answer HTTP 502 only when that Provider has no
+Better Stack heartbeat configured and is not turned off or halted
+(`unavailable: true` in its result). When a heartbeat is configured, `/monitor`
+still reports `ok: false` in the JSON body while the heartbeat handles alerting
+with its two-run confirmation, avoiding duplicate alerts.
 
 Only some failures count toward an outage: a server error (5xx), a timeout, or
 a network failure, also when an adapter wraps it in an "unavailable" error.
@@ -105,7 +107,9 @@ The other calls only probe. A run does these steps:
    Trakt calendars, a low count triggers a comparison with two 15-day reads
    of the same 30 days. The sets of Trakt title IDs must match after removing
    duplicates at the boundary. An empty 30-day calendar or a mismatch must
-   occur twice in succession to alert. Public types read a
+   occur twice in succession to alert. For MDBList official charts, a non-empty
+   low count checks `/lists/official/{slug}` metadata and passes when the read
+   matches at least 80% of the item count MDBList itself reports. Public types read a
    built-in reference. Types that need a Connection read through the
    Connections of the monitor Account (`MONITOR_ACCOUNT_ID`). Types with
    variable parts that have no built-in reference are read only when
@@ -115,10 +119,11 @@ The other calls only probe. A run does these steps:
    monitor Account uses its owner's MDBList quota of 1,000 requests a day.
    Between two reads, a run keeps the last MDBList results, so the heartbeat
    stays failed or healthy until the next read.
-2. It reads `list_sync_status`. A list type alarms when at least 3 of its
-   Source lists fail as "unavailable" (or at least 2 that are half or more of
-   that type), and those failures hit at least 3 Accounts (or at least 2 that
-   are half or more of the Accounts using that type). A public Source list in
+2. It reads `list_sync_status`. A list type alarms when at least 3 and at least
+   10% of its Source lists fail as "unavailable" (or at least 2 that are half
+   or more of that type), and those failures hit at least 3 and at least 10% of
+   its Accounts (or at least 2 that are half or more of the Accounts using that
+   type). A public Source list in
    several Lists counts once. A successful read of a public Source list
    clears earlier failures of that source across Accounts.
    Only failures from the last hour count, so

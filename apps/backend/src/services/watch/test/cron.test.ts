@@ -615,7 +615,7 @@ describe("the Watch tracking cron preflight", () => {
     const elevenMinutesAgo = new Date(Date.now() - 11 * 60_000).toISOString();
     db.getTable("watch_writes").push({
       provider: "simkl",
-      due_at: past(),
+      due_at: elevenMinutesAgo,
       locked_until: future(),
       detected_at: elevenMinutesAgo,
       attempts: 0,
@@ -636,6 +636,165 @@ describe("the Watch tracking cron preflight", () => {
     db.getTable("watch_writes")[0].locked_until = "-infinity";
     await runWatchCron();
     expect(rpcCallsOf("take_simkl_slots")).toMatchObject([{ p_rate: 3 }]);
+  });
+
+  it("measures Simkl backlog from due_at so a bulk write deferred by capPerDestination does not alert", async () => {
+    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
+    const twentyMinutesAgo = new Date(Date.now() - 20 * 60_000).toISOString();
+    db.getTable("watch_writes").push({
+      provider: "simkl",
+      due_at: past(),
+      locked_until: "-infinity",
+      detected_at: twentyMinutesAgo,
+      attempts: 0,
+    });
+
+    const report = await runWatchCron();
+
+    expect(report.simklBacklogSeconds).toBeLessThan(60);
+    expect(rpcCallsOf("take_simkl_slots")).toMatchObject([{ p_rate: 1 }]);
+    expect(heartbeats).toEqual([{ url: heartbeat, method: "GET", body: "" }]);
+  });
+
+  it("skips the heartbeat ping on a transient Cloudflare 522 from Supabase", async () => {
+    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
+    const cf522 =
+      "<!DOCTYPE html><title>supabase.co | 522: Connection timed out</title>";
+    rpcHandlers.set("watch_cron_preflight", () => rpcError(cf522));
+
+    const report = await runWatchCron();
+
+    expect(report).toMatchObject({
+      ok: false,
+      errors: [],
+      resets: [`preflight: ${cf522}`],
+    });
+    expect(heartbeats).toEqual([]);
+  });
+
+  it("preserves Supabase HTTP 502 status with a plain Bad Gateway body as transient", async () => {
+    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
+    const rest = new URL("/rest/v1/", process.env.SUPABASE_URL).href;
+    server.use(
+      http.post(
+        `${rest}rpc/watch_cron_preflight`,
+        () => new HttpResponse("Bad Gateway", { status: 502 }),
+      ),
+    );
+
+    const report = await runWatchCron();
+
+    expect(report).toMatchObject({
+      ok: false,
+      errors: [],
+      resets: ["preflight: Bad Gateway"],
+    });
+    expect(heartbeats).toEqual([]);
+  });
+
+  it("treats transient Supabase 522 errors during per-write connection lookup as resets", async () => {
+    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
+    vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
+    rpcHandlers.set("watch_cron_preflight", () => allLanesDue());
+    rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
+    claimEpisodes("mdblist", 0, true);
+    const rest = new URL("/rest/v1/", process.env.SUPABASE_URL).href;
+    server.use(
+      http.get(
+        `${rest}connections`,
+        () => new HttpResponse("Connection timed out", { status: 522 }),
+      ),
+    );
+
+    const report = await runWatchCron();
+
+    expect(report.writes).toMatchObject({ sent: 0, failed: 0, resets: 6 });
+    expect(heartbeats).toEqual([]);
+  });
+
+  it("still fails the heartbeat on a PostgreSQL 53100 disk-full 503 from PostgREST", async () => {
+    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
+    const rest = new URL("/rest/v1/", process.env.SUPABASE_URL).href;
+    server.use(
+      http.post(`${rest}rpc/watch_cron_preflight`, () =>
+        HttpResponse.json(
+          {
+            code: "53100",
+            details: null,
+            hint: null,
+            message: "could not extend file: No space left on device",
+          },
+          { status: 503 },
+        ),
+      ),
+    );
+
+    const report = await runWatchCron();
+
+    expect(report).toMatchObject({
+      ok: false,
+      errors: ["preflight: could not extend file: No space left on device"],
+      resets: [],
+    });
+    expect(heartbeats).toEqual([
+      {
+        url: `${heartbeat}/fail`,
+        method: "POST",
+        body: "preflight: could not extend file: No space left on device",
+      },
+    ]);
+  });
+
+  it("treats a Supabase plain-object TimeoutError on preflight as a transient reset", async () => {
+    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
+    rpcHandlers.set("watch_cron_preflight", () => ({
+      data: null,
+      error: {
+        message: "TimeoutError: The operation was aborted due to timeout",
+        details: "",
+        hint: "",
+        code: "",
+      },
+    }));
+
+    const report = await runWatchCron();
+
+    expect(report).toMatchObject({
+      ok: false,
+      errors: [],
+      resets: [
+        "preflight: TimeoutError: The operation was aborted due to timeout",
+      ],
+    });
+    expect(heartbeats).toEqual([]);
+  });
+
+  it("treats transient Supabase 502 errors during per-write list lookup as resets", async () => {
+    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
+    vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
+    seedConnection("sl_watcher", "mdblist");
+    rpcHandlers.set("watch_cron_preflight", () => allLanesDue());
+    rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
+    claimEpisodes("mdblist", 0, true);
+    const rest = new URL("/rest/v1/", process.env.SUPABASE_URL).href;
+    server.use(
+      http.get(
+        `${rest}lists`,
+        () => new HttpResponse("Bad Gateway", { status: 502 }),
+      ),
+    );
+
+    const report = await runWatchCron();
+
+    expect(report.writes).toMatchObject({ sent: 0, failed: 0, resets: 6 });
+    expect(heartbeats).toEqual([]);
   });
 });
 

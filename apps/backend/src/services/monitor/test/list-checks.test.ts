@@ -35,7 +35,7 @@ const diary = (index: number) => `users/user${index}/diary`;
 const watchlist = (index: number) => `users/user${index}/watchlist`;
 
 describe("listAlarms", () => {
-  it("alarms when 3 Source lists of one list type fail as unavailable", () => {
+  it("alarms when 3 Source lists of one list type fail as unavailable and reach 10%", () => {
     expect(
       listAlarms(
         rows(diary, [
@@ -51,6 +51,40 @@ describe("listAlarms", () => {
         provider: "letterboxd",
         failing: 3,
         total: 23,
+      },
+    ]);
+  });
+
+  it("ignores isolated failures below 10% on busy list types", () => {
+    expect(
+      listAlarms(
+        rows(diary, [
+          ...Array<"unavailable">(4).fill("unavailable"),
+          ...Array<null>(232).fill(null),
+        ]),
+      ),
+    ).toEqual([]);
+    expect(
+      listAlarms(
+        rows(watchlist, [
+          ...Array<"unavailable">(3).fill("unavailable"),
+          ...Array<null>(50).fill(null),
+        ]),
+      ),
+    ).toEqual([]);
+    expect(
+      listAlarms(
+        rows(watchlist, [
+          ...Array<"unavailable">(6).fill("unavailable"),
+          ...Array<null>(47).fill(null),
+        ]),
+      ),
+    ).toEqual([
+      {
+        type: "letterboxd:users/{user}/watchlist",
+        provider: "letterboxd",
+        failing: 6,
+        total: 53,
       },
     ]);
   });
@@ -240,7 +274,7 @@ describe("readListAlarms", () => {
         list_id: listId,
         provider: "imdb",
         source_ref: `ur${10_000_000 + index}`,
-        failure_reason: index >= 2500 ? "unavailable" : null,
+        failure_reason: index >= 2252 ? "unavailable" : null,
         last_attempt_at: new Date(now - 60_000).toISOString(),
       });
     }
@@ -261,7 +295,7 @@ describe("readListAlarms", () => {
         {
           type: "imdb:ur/watchlist",
           provider: "imdb",
-          failing: 3,
+          failing: 251,
           total: 2503,
         },
       ],

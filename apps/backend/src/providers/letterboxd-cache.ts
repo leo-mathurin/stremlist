@@ -37,7 +37,7 @@ async function readState<T>(key: string, schema: z.ZodType<T>, initial: T) {
   };
 }
 
-const LEASE_WAIT_MS = 10_000;
+const LEASE_WAIT_MS = 16_000;
 
 /**
  * Anonymous snapshots can be shared by Accounts. The lease prevents duplicate

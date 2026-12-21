@@ -1,5 +1,17 @@
+export function isHeartbeatUrl(value: string) {
+  try {
+    const { protocol } = new URL(value.trim());
+    return protocol === "https:" || protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
 export function heartbeatUrl(value: string) {
   const url = new URL(value.trim());
+  if (url.protocol !== "https:" && url.protocol !== "http:") {
+    throw new TypeError("Heartbeat URL must use http or https");
+  }
   url.hash = "";
   url.pathname = url.pathname.replace(/\/+$/, "");
   return url.href;

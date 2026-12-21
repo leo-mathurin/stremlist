@@ -2,7 +2,7 @@ import type { ProviderId } from "@stremlist/shared/providers";
 import { isProviderId } from "@stremlist/shared/providers";
 import { mapWithConcurrency } from "../../lib/concurrency";
 import { decryptSecret } from "../../lib/crypto";
-import { supabase } from "../../lib/supabase";
+import { supabase, supabaseError } from "../../lib/supabase";
 import type { LibraryItem } from "../stremio";
 import { StremioSessionError } from "../stremio";
 import { recordItems, withItems } from "./detect";
@@ -166,17 +166,24 @@ export async function processSweep(deadline: number) {
     postponed: 0,
   };
   if (Date.now() >= deadline) return stats;
-  const { data: slots, error } = await supabase.rpc("claim_sweep_slots", {
+  const {
+    data: slots,
+    error,
+    status,
+  } = await supabase.rpc("claim_sweep_slots", {
     p_now: new Date().toISOString(),
   });
-  if (error) throw error;
+  if (error) throw supabaseError(error, status);
   stats.slots = slots.length;
   if (slots.length === 0) return stats;
-  const { data, error: accountsError } = await supabase.rpc(
-    "watch_sweep_accounts",
-    { p_slots: slots.map(({ slot }) => slot) },
-  );
-  if (accountsError) throw accountsError;
+  const {
+    data,
+    error: accountsError,
+    status: accountsStatus,
+  } = await supabase.rpc("watch_sweep_accounts", {
+    p_slots: slots.map(({ slot }) => slot),
+  });
+  if (accountsError) throw supabaseError(accountsError, accountsStatus);
   stats.accounts = data.length;
   await mapWithConcurrency(data, CONCURRENCY, async (row) => {
     if (Date.now() >= deadline) {

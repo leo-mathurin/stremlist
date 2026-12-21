@@ -30,26 +30,25 @@ const watchCronPreflight: RpcHandler = () => {
   const simklWritesDue = writes.some(
     (row) => row.provider === "simkl" && isRowDue(row, nowMs),
   );
-  let oldestDetectedMs: number | null = null;
+  let oldestDueMs: number | null = null;
   for (const row of writes) {
     if (
       row.provider === "simkl" &&
       typeof row.due_at === "string" &&
-      Date.parse(row.due_at) <= nowMs &&
-      (row.attempts ?? 0) === 0 &&
-      typeof row.detected_at === "string"
+      (row.attempts ?? 0) === 0
     ) {
-      const detectedMs = Date.parse(row.detected_at);
+      const dueMs = Date.parse(row.due_at);
       if (
-        Number.isFinite(detectedMs) &&
-        (oldestDetectedMs === null || detectedMs < oldestDetectedMs)
+        Number.isFinite(dueMs) &&
+        dueMs <= nowMs &&
+        (oldestDueMs === null || dueMs < oldestDueMs)
       ) {
-        oldestDetectedMs = detectedMs;
+        oldestDueMs = dueMs;
       }
     }
   }
   const simklBacklogSeconds =
-    oldestDetectedMs === null ? 0 : (nowMs - oldestDetectedMs) / 1000;
+    oldestDueMs === null ? 0 : (nowMs - oldestDueMs) / 1000;
   return {
     data: {
       reads_due: readsDue,

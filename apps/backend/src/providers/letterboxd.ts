@@ -121,6 +121,8 @@ function suggestTitle(ref: string, pageTitle: string) {
   return undefined;
 }
 
+const LETTERBOXD_TIMEOUT_MS = 15_000;
+
 async function resolveShortLink(code: string) {
   if (!isProviderEnabled("letterboxd"))
     throw new SourceUnavailableError("disabled", "Letterboxd is turned off");
@@ -133,7 +135,7 @@ async function resolveShortLink(code: string) {
       try {
         const response = await providerFetch(details.url, {
           redirect: "manual",
-          timeoutMs: 10_000,
+          timeoutMs: LETTERBOXD_TIMEOUT_MS,
           retryOn429: false,
           headers: { Accept: "text/html" },
         });
@@ -248,7 +250,7 @@ async function readHtml(
     try {
       const response = await providerFetch(url, {
         redirect: "manual",
-        timeoutMs: 10_000,
+        timeoutMs: LETTERBOXD_TIMEOUT_MS,
         retryOn429: false,
         headers: { Accept: "text/html" },
       });

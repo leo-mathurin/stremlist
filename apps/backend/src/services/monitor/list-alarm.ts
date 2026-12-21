@@ -7,6 +7,7 @@ import {
 import { supabase } from "../../lib/supabase";
 
 const ALARM_MIN_FAILING = 3;
+const ALARM_MIN_FAILING_SHARE = 0.1;
 const ALARM_MIN_FAILING_IN_SHARE = 2;
 const ALARM_MIN_SHARE = 0.5;
 /**
@@ -39,7 +40,8 @@ export type ListAlarm = {
 
 function meetsThreshold(failing: number, total: number) {
   return (
-    failing >= ALARM_MIN_FAILING ||
+    (failing >= ALARM_MIN_FAILING &&
+      failing >= total * ALARM_MIN_FAILING_SHARE) ||
     (failing >= ALARM_MIN_FAILING_IN_SHARE &&
       failing >= total * ALARM_MIN_SHARE)
   );

@@ -1,13 +1,13 @@
 import { z } from "zod";
-import { isConnectionReset } from "../../lib/connection-reset";
 import { sendHeartbeat } from "../../lib/heartbeat";
-import { supabase } from "../../lib/supabase";
+import { supabase, supabaseError } from "../../lib/supabase";
 import type { ReadStats } from "./reads";
 import { processReads } from "./reads";
 import type { SweepStats } from "./sweep";
 import { processSweep } from "./sweep";
 import type { WriteStats } from "./writes";
 import {
+  isTransientWatchError,
   processSimklWrites,
   processWrites,
   SIMKL_BACKLOG_ALERT_SECONDS,
@@ -25,8 +25,8 @@ const preflightSchema = z.object({
 });
 
 async function watchCronPreflight() {
-  const { data, error } = await supabase.rpc("watch_cron_preflight");
-  if (error) throw error;
+  const { data, error, status } = await supabase.rpc("watch_cron_preflight");
+  if (error) throw supabaseError(error, status);
   return preflightSchema.parse(data);
 }
 
@@ -113,7 +113,7 @@ export async function runWatchCron() {
     try {
       return await task();
     } catch (error) {
-      (isConnectionReset(error) ? report.resets : report.errors).push(
+      (isTransientWatchError(error) ? report.resets : report.errors).push(
         `${name}: ${message(error)}`,
       );
       console.error(`Watch tracking ${name} failed:`, message(error));

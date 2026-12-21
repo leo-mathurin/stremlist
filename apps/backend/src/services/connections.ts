@@ -3,7 +3,7 @@ import type { ConnectionSource, ProviderId } from "@stremlist/shared/providers";
 import { CONNECTION_SOURCES, isProviderId } from "@stremlist/shared/providers";
 import { randomUUID } from "node:crypto";
 import { decryptSecret, encryptSecret, encryptStable } from "../lib/crypto";
-import { supabase } from "../lib/supabase";
+import { supabase, supabaseError } from "../lib/supabase";
 import { invalidateAccountContext } from "./account-context";
 import { revokePendingPlexGrants } from "./plex-grants";
 import { getProvider, isProviderEnabled } from "../providers/registry";
@@ -64,13 +64,13 @@ async function readConnection(
   provider: ProviderId,
   throwOnReadError = true,
 ) {
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from("connections")
     .select("*")
     .eq("account_id", accountId)
     .eq("provider", provider)
     .maybeSingle();
-  if (error && throwOnReadError) throw error;
+  if (error && throwOnReadError) throw supabaseError(error, status);
   if (error || !data) return null;
   return decode(data);
 }
@@ -173,7 +173,7 @@ async function updateTokens(
   tokens: OAuthTokens,
 ) {
   const sealedToken = encryptSecret(tokens.accessToken);
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from("connections")
     .update({
       access_token: sealedToken,
@@ -189,7 +189,7 @@ async function updateTokens(
     .eq("access_token", refreshed.sealedToken)
     .eq("refresh_lease_token", leaseToken)
     .select("account_id");
-  if (error) throw error;
+  if (error) throw supabaseError(error, status);
   return data.length > 0 ? sealedToken : null;
 }
 
@@ -267,16 +267,17 @@ function sleep(ms: number) {
 async function refreshUnderLease(connection: StoredConnection) {
   const { accountId, provider } = connection;
   const leaseToken = randomUUID();
-  const { data: claimed, error } = await supabase.rpc(
-    "claim_connection_refresh",
-    {
-      p_account_id: accountId,
-      p_provider: provider,
-      p_lease_seconds: REFRESH_LEASE_SECONDS,
-      p_lease_token: leaseToken,
-    },
-  );
-  if (error) throw error;
+  const {
+    data: claimed,
+    error,
+    status,
+  } = await supabase.rpc("claim_connection_refresh", {
+    p_account_id: accountId,
+    p_provider: provider,
+    p_lease_seconds: REFRESH_LEASE_SECONDS,
+    p_lease_token: leaseToken,
+  });
+  if (error) throw supabaseError(error, status);
 
   if (claimed) {
     try {

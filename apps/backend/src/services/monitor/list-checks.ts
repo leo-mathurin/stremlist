@@ -1,7 +1,11 @@
 import type { ProviderId } from "@stremlist/shared/providers";
 import { PROVIDER_IDS } from "@stremlist/shared/providers";
 import { isConnectionReset } from "../../lib/connection-reset";
-import { heartbeatUrl, sendHeartbeat } from "../../lib/heartbeat";
+import {
+  heartbeatUrl,
+  isHeartbeatUrl,
+  sendHeartbeat,
+} from "../../lib/heartbeat";
 import { OUTAGE_STALE_MS } from "../../providers/outages";
 import { supabase } from "../../lib/supabase";
 import { z } from "zod";
@@ -21,7 +25,7 @@ function env(name: string) {
   return value === "" ? undefined : value;
 }
 
-function providerHeartbeatUrl(provider: ProviderId) {
+export function providerHeartbeatUrl(provider: ProviderId) {
   if (
     env("BACKEND_PUBLIC_URL")?.replace(/\/+$/, "") ===
       "https://api.stremlist.com" &&
@@ -128,7 +132,7 @@ export function heartbeatPings(
   for (const { provider, checked, failures, lostToResets } of reports) {
     const raw = urlOf(provider);
     if (!raw) continue;
-    if (!URL.canParse(raw)) {
+    if (!isHeartbeatUrl(raw)) {
       console.error(`Invalid Better Stack heartbeat URL for ${provider}`);
       continue;
     }
