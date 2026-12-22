@@ -59,9 +59,8 @@ at most 7 days old. A title added on the Provider can thus appear at the next
 visit. The Vercel CDN does not cache such an expired answer.
 
 An Action on Stremlist and a manual refresh still wait for the new titles. When
-the background refresh finds that the Provider no longer gives the list
-(refused Connection, private or deleted list), the next visit waits for the
-Provider and shows the reason. Letterboxd serves its saved catalog with no wait
+the background refresh finds that the Provider refuses the Connection, the next
+visit waits for the Provider and asks to connect again. Letterboxd serves its saved catalog with no wait
 because its reads share one queue.
 
 ## TMDB posters and translations

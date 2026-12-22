@@ -960,7 +960,7 @@ describe("Provider pipeline: resolve, enrich, cache", () => {
           policy: "prewarm",
         }),
       ),
-    ).resolves.toEqual({ metas: [MOVIE] });
+    ).resolves.toEqual({ metas: [MOVIE], stale: true });
     expect(letterboxd.urls).not.toEqual([]);
   });
 
@@ -973,6 +973,7 @@ describe("Provider pipeline: resolve, enrich, cache", () => {
     });
     await expect(readList(config())).resolves.toEqual({
       metas: [MOVIE],
+      stale: true,
     });
   });
 });

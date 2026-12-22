@@ -851,7 +851,7 @@ function finishInBackground(read: SourceRead, refresh: InFlightRefresh) {
         error instanceof Error ? error.message : error,
       );
       if (await forgetRevokedCatalog(source, cacheKey, error)) return;
-      if (sourceProblemReason(error) !== "unavailable") {
+      if (sourceProblemReason(error) === "needs_connection") {
         await markCachedListStale(cacheKey);
       }
     }
@@ -1275,6 +1275,7 @@ async function loadSourceCatalog(
           data: cached.data,
           generation: cached.generation,
           readAt: null,
+          stale: true,
         };
       }
     }

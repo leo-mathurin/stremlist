@@ -796,6 +796,22 @@ describe("catalog Vercel CDN cache headers", () => {
     expect(res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();
   });
 
+  it("does not cache the saved copy at the CDN while the Provider fails", async () => {
+    const account = seedAccount();
+    seedList(account.id, {
+      id: UUID_1,
+      provider: "trakt",
+      source_ref: "users/leo/watchlist",
+    });
+    cache.seed(UUID_1, [CACHED_MOVIE], new Date(Date.now() - 24 * 60 * 60_000));
+    trakt.fail("/users/leo/watchlist", 503);
+
+    const { res, body } = await catalog(".json", { key: account.id });
+
+    expect(ids(body)).toEqual([CACHED_MOVIE.id]);
+    expect(res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();
+  });
+
   it("never sets Vercel-CDN-Cache-Control for connected, action, hideWatched, RPDB, new-titles, or unavailable responses", async () => {
     const connected = seedAccount();
     seedConnection(connected.id, "trakt");
