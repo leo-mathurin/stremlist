@@ -46,8 +46,22 @@ A confirmed removal or privacy change immediately invalidates the cache. A
 temporary outage (uncertain visibility check) only preserves and serves a
 cached copy up to 24 hours old; copies older than 24 hours are never served
 without confirmed public access. Manual refreshes, explicit invalidations
-(`markCachedListStale`), source changes, deletions, and private/connected lists
-always bypass this stale-while-revalidate window.
+(`markCachedListStale`), source changes, and deletions always bypass this
+stale-while-revalidate window.
+
+## Refreshing the other catalogs
+
+For every other list with an expired catalog (Trakt, MDBList, Simkl, Bingers,
+SensCritique, JustWatch, Plex, IMDb charts and ratings), the backend starts the
+refresh and waits up to 400 ms for it. A quicker refresh is served at once. A
+slower one goes on in the background, and the saved catalog is served if it is
+at most 7 days old. A title added on the Provider can thus appear at the next
+visit. The Vercel CDN does not cache such an expired answer.
+
+An Action on Stremlist and a manual refresh still wait for the new titles. When
+the background refresh finds that the Provider refuses the Connection, the next
+visit waits for the Provider and asks to connect again. Letterboxd serves its saved catalog with no wait
+because its reads share one queue.
 
 ## TMDB posters and translations
 

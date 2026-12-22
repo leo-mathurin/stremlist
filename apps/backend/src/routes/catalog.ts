@@ -305,6 +305,7 @@ async function serveCatalog(c: Context) {
     if (timing) timing.result = "ok";
     if (
       isPublicContext(context) &&
+      !listData.stale &&
       !list.catalogSettings?.hideWatched &&
       !access.account.rpdbApiKey
     ) {

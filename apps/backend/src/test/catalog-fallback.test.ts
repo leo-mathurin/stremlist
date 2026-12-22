@@ -27,7 +27,11 @@ import { db, resetRpc } from "./helpers/mock-supabase.js";
 import { metasBody, readJson } from "./helpers/json.js";
 import { useMswServer } from "./helpers/msw.test-utils.js";
 import { resetR2 } from "./helpers/r2.test-utils.js";
-import { FakeTrakt, useTraktApp } from "./helpers/trakt.test-utils.js";
+import {
+  FakeTrakt,
+  TRAKT_API,
+  useTraktApp,
+} from "./helpers/trakt.test-utils.js";
 
 const OWNER = "ur216216210";
 const UUID_1 = "6bde5e3d-617f-4912-950a-2f9acf815b7e";
@@ -764,6 +768,48 @@ describe("catalog Vercel CDN cache headers", () => {
     expect(res.status).toBe(200);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(res.headers.get("Vercel-CDN-Cache-Control")).toBe(PUBLIC_CDN_HEADER);
+  });
+
+  it("does not cache an expired copy at the CDN, so the next visit gets the refreshed Titles", async () => {
+    const account = seedAccount();
+    seedList(account.id, {
+      id: UUID_1,
+      provider: "trakt",
+      source_ref: "users/leo/watchlist",
+    });
+    cache.seed(UUID_1, [CACHED_MOVIE], new Date(Date.now() - 24 * 60 * 60_000));
+    trakt.serve("/users/leo/watchlist", [CACHED_MOVIE]);
+    const slow = Promise.withResolvers<void>();
+    server.use(
+      http.get(`${TRAKT_API}/users/leo/watchlist`, async ({ request }) => {
+        await slow.promise;
+        return trakt.answer(request);
+      }),
+    );
+
+    const res = await app.request(
+      `/${account.id}/catalog/movie/wl-${UUID_1}-movie.json`,
+    );
+    slow.resolve();
+
+    expect(ids(await readJson(res, metasBody))).toEqual([CACHED_MOVIE.id]);
+    expect(res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();
+  });
+
+  it("does not cache the saved copy at the CDN while the Provider fails", async () => {
+    const account = seedAccount();
+    seedList(account.id, {
+      id: UUID_1,
+      provider: "trakt",
+      source_ref: "users/leo/watchlist",
+    });
+    cache.seed(UUID_1, [CACHED_MOVIE], new Date(Date.now() - 24 * 60 * 60_000));
+    trakt.fail("/users/leo/watchlist", 503);
+
+    const { res, body } = await catalog(".json", { key: account.id });
+
+    expect(ids(body)).toEqual([CACHED_MOVIE.id]);
+    expect(res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();
   });
 
   it("never sets Vercel-CDN-Cache-Control for connected, action, hideWatched, RPDB, new-titles, or unavailable responses", async () => {
