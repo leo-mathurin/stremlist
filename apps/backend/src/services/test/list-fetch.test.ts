@@ -518,6 +518,97 @@ describe("getListCatalog", () => {
     expect(priorities).toEqual(["interactive", "interactive", "background"]);
   });
 
+  describe("with an expired copy of a list outside the public IMDb rules", () => {
+    const HOUR = 60 * 60_000;
+    const NEW = meta("tt0000002");
+
+    function traktRead(age: number, { slow = true } = {}) {
+      const account = seedAccount();
+      seedConnection(account.id, "trakt", { accessToken: "leo-token" });
+      seedList(account.id, {
+        id: LIST_ID,
+        provider: "trakt",
+        source_ref: "me/watchlist",
+      });
+      cache.seed(
+        LIST_ID,
+        [MOVIE],
+        age === Infinity ? new Date(0) : new Date(Date.now() - age),
+      );
+      serveTrakt("/users/me/watchlist", [NEW]);
+      const answer = Promise.withResolvers<void>();
+      if (!slow) answer.resolve();
+      server.use(
+        http.get(`${TRAKT_API}/users/me/watchlist`, async ({ request }) => {
+          await answer.promise;
+          return trakt.answer(request);
+        }),
+      );
+      const read = () =>
+        readList(
+          config({
+            accountId: account.id,
+            provider: "trakt",
+            sourceRef: "me/watchlist",
+            allowConnection: true,
+          }),
+        );
+      return { read, answer };
+    }
+
+    it("serves the copy when the refresh is slow, and the new Titles next time", async () => {
+      const { read, answer } = traktRead(2 * HOUR);
+
+      await expect(read()).resolves.toEqual({ metas: [MOVIE], stale: true });
+
+      answer.resolve();
+      await background.settle();
+      await expect(read()).resolves.toEqual({ metas: [NEW] });
+      expect(trakt.requestsOf("/users/me/watchlist")).toHaveLength(1);
+    });
+
+    it("serves the new Titles at once when the refresh is quick", async () => {
+      const { read } = traktRead(2 * HOUR, { slow: false });
+
+      await expect(read()).resolves.toEqual({ metas: [NEW] });
+    });
+
+    it.each([
+      ["older than 7 days", 8 * 24 * HOUR],
+      ["changed by an Action", Infinity],
+    ])("waits for the refresh of a copy %s", async (_, age) => {
+      const { read, answer } = traktRead(age);
+      setTimeout(answer.resolve, 600);
+
+      await expect(read()).resolves.toEqual({ metas: [NEW] });
+    });
+
+    it("stops serving the copy once the Provider refuses the Connection", async () => {
+      const { read, answer } = traktRead(2 * HOUR);
+      trakt.fail("/users/me/watchlist", 401);
+
+      await expect(read()).resolves.toEqual({ metas: [MOVIE], stale: true });
+
+      answer.resolve();
+      await background.settle();
+      expect(cache.get(LIST_ID)?.cachedAt.getTime()).toBe(0);
+      await expect(read()).rejects.toMatchObject({
+        reason: "needs_connection",
+      });
+    });
+
+    it("keeps serving the copy without a long wait while the Provider is down", async () => {
+      const { read, answer } = traktRead(2 * HOUR);
+      trakt.fail("/users/me/watchlist", 503);
+
+      await read();
+      answer.resolve();
+      await background.settle();
+      await expect(read()).resolves.toMatchObject({ metas: [MOVIE] });
+      expect(cache.get(LIST_ID)?.cachedAt.getTime()).toBeGreaterThan(0);
+    });
+  });
+
   it("reads the new Source list of an edited List, even with a fresh cache", async () => {
     cache.seed(LIST_ID, [MOVIE], new Date(), {
       provider: "imdb",

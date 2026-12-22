@@ -73,6 +73,7 @@ import {
   getCachedList,
   getCachedListMeta,
   isNewCatalog,
+  markCachedListStale,
   onCachedListDeleted,
   rememberPageMetas,
   writeCachedList,
@@ -102,6 +103,8 @@ const RESUME_RESOLUTION_MS = 2 * 60_000;
 const CATALOG_WAIT_MS = 8_000;
 const QUEUED_CATALOG_WAIT_MS = 10_000;
 const CONTINUATION_WAIT_MS = 200_000;
+const STALE_WAIT_MS = 400;
+const STALE_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * Thrown when a List cannot be served at all: the Provider read failed and no
@@ -826,6 +829,35 @@ function continueInBackground(read: SourceRead, refresh: InFlightRefresh) {
   });
 }
 
+async function settlesWithin(work: Promise<unknown>, ms: number) {
+  const late = Promise.withResolvers<false>();
+  const timer = setTimeout(late.resolve, ms, false);
+  try {
+    return await Promise.race([work.then(() => true), late.promise]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function finishInBackground(read: SourceRead, refresh: InFlightRefresh) {
+  const { source, cacheKey } = read;
+  scheduleBackgroundTask(async () => {
+    try {
+      const { cachedAt } = await refresh.promise;
+      await markAccountFetched(read.accountId, cachedAt, { throttle: true });
+    } catch (error) {
+      console.warn(
+        `Refreshing list ${cacheKey} (${source.provider}) in the background failed:`,
+        error instanceof Error ? error.message : error,
+      );
+      if (await forgetRevokedCatalog(source, cacheKey, error)) return;
+      if (sourceProblemReason(error) !== "unavailable") {
+        await markCachedListStale(cacheKey);
+      }
+    }
+  });
+}
+
 function contentGeneration(listId: string, data: SourceCatalogData) {
   return `${listId}:${data.metas.map((meta) => `${meta.type}:${meta.id}`).join(",")}`;
 }
@@ -857,6 +889,7 @@ interface SourceCatalog {
   data: SourceCatalogData;
   generation: string;
   readAt: Date | null;
+  stale?: boolean;
 }
 
 async function readSourceCatalog(
@@ -926,6 +959,7 @@ async function loadSourceCatalog(
   let explicitlyInvalidated = false;
   let cachedCount: number | undefined;
   let ageBucket: SourceTimingDecision["ageBucket"];
+  let expired: Pick<SourceCatalog, "data" | "generation"> | undefined;
   if (!rules.forceFresh) {
     const publicImdbSource = isPublicImdbStaleRefreshSource(source);
     publicImdb =
@@ -1036,6 +1070,7 @@ async function loadSourceCatalog(
           data: cached.data,
           generation: cached.generation,
           readAt: null,
+          stale: true,
         };
       }
       if (servable && queued) {
@@ -1068,7 +1103,11 @@ async function loadSourceCatalog(
           data: cached.data,
           generation: cached.generation,
           readAt: null,
+          stale: true,
         };
+      }
+      if (read.policy === "catalog" && !publicImdb && age <= STALE_MAX_AGE_MS) {
+        expired = { data: cached.data, generation: cached.generation };
       }
     }
     if (validation?.status === "unavailable") {
@@ -1163,9 +1202,21 @@ async function loadSourceCatalog(
       metaCount: cachedCount,
     });
     if (queued) continueInBackground(read, refresh);
-    const fresh: PreparedList = await (read.onPublishing
-      ? refresh.prepared
-      : refresh.promise);
+    const ready = read.onPublishing ? refresh.prepared : refresh.promise;
+    if (expired && !(await settlesWithin(ready, STALE_WAIT_MS))) {
+      report({
+        provider: source.provider,
+        cache: "expired",
+        cacheDetail: "stale_served",
+        ageBucket,
+        shared,
+        metaCount: cachedCount,
+      });
+      hooks?.onServable?.();
+      finishInBackground(read, refresh);
+      return { ...expired, readAt: null, stale: true };
+    }
+    const fresh: PreparedList = await ready;
     report({
       provider: source.provider,
       cache: cacheState,
@@ -1364,12 +1415,15 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
     LARGE_CATALOG_SIZE,
     mergedMetas.length,
   );
-  return present(
-    { metas: mergedMetas },
-    read.sort,
-    catalogs.map((catalog) => catalog.generation).join("|"),
-    read.keepSourceDates,
-  );
+  return {
+    ...present(
+      { metas: mergedMetas },
+      read.sort,
+      catalogs.map((catalog) => catalog.generation).join("|"),
+      read.keepSourceDates,
+    ),
+    ...(catalogs.some((catalog) => catalog.stale) ? { stale: true } : {}),
+  };
 }
 
 /**
