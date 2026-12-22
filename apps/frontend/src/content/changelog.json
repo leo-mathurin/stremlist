@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.6",
+    "date": "December 22, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Trakt, MDBList, Simkl and other lists open faster while they refresh."
+      }
+    ]
+  },
+  {
     "version": "v2.31.2",
     "date": "December 18, 2026",
     "changes": [
