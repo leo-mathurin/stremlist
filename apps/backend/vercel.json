@@ -5,5 +5,18 @@
   "regions": ["fra1"],
   "relatedProjects": ["prj_mfYFWq0aaOF7c8NLhM6AXZddFVz5"],
   "git": { "deploymentEnabled": { "main": false } },
+  "routes": [
+    {
+      "src": "^/[^/]+/stream/.*$",
+      "has": [
+        {
+          "type": "header",
+          "key": "user-agent",
+          "value": { "pre": "rex-stremio" }
+        }
+      ],
+      "mitigate": { "action": "deny" }
+    }
+  ],
   "crons": [{ "path": "/watch/cron", "schedule": "*/2 * * * *" }]
 }
