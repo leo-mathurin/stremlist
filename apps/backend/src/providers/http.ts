@@ -22,6 +22,14 @@ export class HttpError extends Error {
   }
 }
 
+/** Upstream server error reported inside a 2xx API payload (such as GraphQL). */
+export class ProviderServerError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ProviderServerError";
+  }
+}
+
 /**
  * A small in-process limiter: at most `limit` requests per `windowMs`, per
  * serverless instance. It protects Provider quotas from bursts (a prewarm of

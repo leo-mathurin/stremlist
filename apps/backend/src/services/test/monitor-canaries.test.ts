@@ -287,6 +287,44 @@ describe("runCanaries", () => {
     });
   });
 
+  it("marks IMDb GraphQL server errors as transient while keeping schema errors immediate", async () => {
+    let ratingsCode = "SERVICE_UNAVAILABLE_ERROR";
+    server.use(
+      http.post("https://api.graphql.imdb.com/", async ({ request }) => {
+        const body = operation.parse(await request.clone().json());
+        if (body.operationName !== "UserRatings") return imdb.answer(request);
+        return HttpResponse.json({
+          data: { advancedTitleSearch: null },
+          errors: [
+            {
+              message: "Upstream unavailable",
+              extensions: { code: ratingsCode },
+            },
+          ],
+        });
+      }),
+    );
+
+    const transientRun = await onFakeClock(() => runCanaries(["imdb"]));
+    expect(resultOf(transientRun, "imdb:ur/ratings")).toMatchObject({
+      status: "failed",
+      transient: true,
+      error:
+        "Ratings of ur102185135 failed with an IMDb GraphQL error (SERVICE_UNAVAILABLE_ERROR: Upstream unavailable).",
+    });
+
+    for (const code of ["GRAPHQL_VALIDATION_FAILED", "RATE_LIMITED"]) {
+      ratingsCode = code;
+      const immediateRun = await onFakeClock(() => runCanaries(["imdb"]));
+      const immediateFailure = resultOf(immediateRun, "imdb:ur/ratings");
+      expect(immediateFailure).toMatchObject({
+        status: "failed",
+        error: `Ratings of ur102185135 failed with an IMDb GraphQL error (${code}: Upstream unavailable).`,
+      });
+      expect("transient" in immediateFailure).toBe(false);
+    }
+  });
+
   it("lists Connection types as not covered without MONITOR_ACCOUNT_ID, and never reads them", async () => {
     useTraktApp();
 

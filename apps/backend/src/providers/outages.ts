@@ -1,7 +1,7 @@
 import type { ProviderId } from "@stremlist/shared/providers";
 import { PROVIDER_IDS } from "@stremlist/shared/providers";
 import { supabase } from "../lib/supabase";
-import { HttpError } from "./http";
+import { HttpError, ProviderServerError } from "./http";
 import { SourceBusyError, SourceUnavailableError } from "./types";
 
 const OUTAGE_THRESHOLD = 2;
@@ -30,6 +30,7 @@ export function isOutageFailure(failure: unknown) {
     error = error.cause;
   }
   if (error instanceof HttpError) return error.status >= 500;
+  if (error instanceof ProviderServerError) return true;
   if (!(error instanceof Error)) return false;
   if (error.name === "TimeoutError" || error.name === "AbortError") return true;
   return error instanceof TypeError && ("code" in error || "cause" in error);

@@ -56,9 +56,10 @@ Better Stack heartbeat configured and is not turned off or halted
 still reports `ok: false` in the JSON body while the heartbeat handles alerting
 with its two-run confirmation, avoiding duplicate alerts.
 
-Only some failures count toward an outage: a server error (5xx), a timeout, or
-a network failure, also when an adapter wraps it in an "unavailable" error.
-These do not count, so they never show a banner:
+Only some failures count toward an outage: a server error (5xx or an upstream
+GraphQL server error), a timeout, or a network failure, also when an adapter
+wraps it in an "unavailable" error. These do not count, so they never show a
+banner:
 
 - a rate limit (429) or a busy Letterboxd queue,
 - a private or missing monitor list,
