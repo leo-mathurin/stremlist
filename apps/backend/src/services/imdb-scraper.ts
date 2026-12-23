@@ -8,7 +8,7 @@ import { CHART_BY_ID, isChartId } from "@stremlist/shared/imdb-charts";
 import type { ChartEntry } from "@stremlist/shared/imdb-charts";
 import type { StremioMeta, CatalogData } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
-import { HttpError } from "../providers/http";
+import { HttpError, ProviderServerError } from "../providers/http";
 import { ReversePageUnsupportedError } from "../providers/types";
 
 const GRAPHQL_ENDPOINT = "https://api.graphql.imdb.com/";
@@ -380,23 +380,43 @@ function hasForbiddenError(errors: GraphQLResponse["errors"]) {
   return errors?.some((e) => e.extensions?.code === "FORBIDDEN") ?? false;
 }
 
-const TRANSIENT_GRAPHQL_ERROR_CODES = new Set([
+const SERVER_GRAPHQL_ERROR_CODES = new Set([
   "INTERNAL_SERVER_ERROR",
+  "INTERNAL_ERROR",
   "SERVICE_UNAVAILABLE",
   "SERVICE_UNAVAILABLE_ERROR",
-  "TOO_MANY_REQUESTS",
-  "RATE_LIMITED",
-  "THROTTLED",
+  "DOWNSTREAM_SERVICE_ERROR",
+  "BAD_GATEWAY",
   "TIMEOUT",
   "GATEWAY_TIMEOUT",
   "UNAVAILABLE",
 ]);
 
+const RATE_LIMIT_GRAPHQL_ERROR_CODES = new Set([
+  "TOO_MANY_REQUESTS",
+  "RATE_LIMITED",
+  "THROTTLED",
+]);
+
+function isServerGraphQLError(errors: NonNullable<GraphQLResponse["errors"]>) {
+  return (
+    errors.length > 0 &&
+    errors.every((e) => {
+      const code = e.extensions?.code;
+      return code != null && SERVER_GRAPHQL_ERROR_CODES.has(code);
+    })
+  );
+}
+
 function isTransientGraphQLError(errors: GraphQLResponse["errors"]) {
   return (
     errors?.some((e) => {
       const code = e.extensions?.code;
-      return code != null && TRANSIENT_GRAPHQL_ERROR_CODES.has(code);
+      return (
+        code != null &&
+        (SERVER_GRAPHQL_ERROR_CODES.has(code) ||
+          RATE_LIMIT_GRAPHQL_ERROR_CODES.has(code))
+      );
     }) ?? false
   );
 }
@@ -414,6 +434,16 @@ function formatImdbGraphQLError(
     })
     .join("; ");
   return `${label} failed with an IMDb GraphQL error (${detail}).`;
+}
+
+function imdbGraphQLError(
+  label: string,
+  errors: NonNullable<GraphQLResponse["errors"]>,
+) {
+  const message = formatImdbGraphQLError(label, errors);
+  return isServerGraphQLError(errors)
+    ? new ProviderServerError(message)
+    : new Error(message);
 }
 
 type PublicListInspection<T> =
@@ -607,7 +637,7 @@ function validationResult(
         reason: "not_titles",
       } satisfies ListValidationResult;
     case "graphql_error":
-      throw new Error(formatImdbGraphQLError(label, inspected.errors));
+      throw imdbGraphQLError(label, inspected.errors);
     case "incomplete":
       throw new Error(
         `${label} returned an incomplete IMDb response (${inspected.detail}).`,
@@ -687,7 +717,7 @@ async function readListPages(
           ) {
             throw new ReversePageUnsupportedError();
           }
-          throw new Error(formatImdbGraphQLError(label, inspected.errors));
+          throw imdbGraphQLError(label, inspected.errors);
         case "incomplete":
           throw new Error(
             `${label} returned an incomplete IMDb response (${inspected.detail}).`,
@@ -701,7 +731,7 @@ async function readListPages(
         if (hasForbiddenError(json.errors)) {
           throw new Error(errors.private);
         }
-        throw new Error(formatImdbGraphQLError(label, json.errors));
+        throw imdbGraphQLError(label, json.errors);
       }
       if (!json.data || list === undefined) {
         throw new Error(
@@ -989,9 +1019,7 @@ async function getChartEdges(entry: ChartEntry) {
         );
 
         if (json.errors?.length) {
-          throw new Error(
-            formatImdbGraphQLError(`Chart ${entry.id}`, json.errors),
-          );
+          throw imdbGraphQLError(`Chart ${entry.id}`, json.errors);
         }
 
         const chart = json.data?.chartTitles;
@@ -1019,9 +1047,7 @@ async function getChartEdges(entry: ChartEntry) {
       const json = await queryImdbGraphQL("BoxOffice", BOX_OFFICE_QUERY, {});
 
       if (json.errors?.length) {
-        throw new Error(
-          formatImdbGraphQLError(`Chart ${entry.id}`, json.errors),
-        );
+        throw imdbGraphQLError(`Chart ${entry.id}`, json.errors);
       }
 
       const releases = json.data?.topGrossingReleases;
@@ -1051,9 +1077,7 @@ async function getChartEdges(entry: ChartEntry) {
       });
 
       if (json.errors?.length) {
-        throw new Error(
-          formatImdbGraphQLError(`Chart ${entry.id}`, json.errors),
-        );
+        throw imdbGraphQLError(`Chart ${entry.id}`, json.errors);
       }
 
       const comingSoon = json.data?.comingSoon;
@@ -1148,15 +1172,18 @@ export async function validateImdbRatings(input: string) {
     return { valid: true, userId } satisfies ValidationResult;
   }
   if (!hasForbiddenError(json.errors)) {
-    throw new Error(`IMDb could not check the ratings of ${userId}`);
+    if (json.errors?.length) {
+      throw imdbGraphQLError(`Ratings of ${userId}`, json.errors);
+    }
+    throw new Error(
+      `Ratings of ${userId} returned an incomplete IMDb response (missing advancedTitleSearch).`,
+    );
   }
   const owner = await queryImdbGraphQL("ValidateWatchlist", VALIDATE_QUERY, {
     urConst: userId,
   });
   if (owner.errors?.length && !hasForbiddenError(owner.errors)) {
-    throw new Error(
-      formatImdbGraphQLError(`Watchlist for ${userId}`, owner.errors),
-    );
+    throw imdbGraphQLError(`Watchlist for ${userId}`, owner.errors);
   }
   if (
     !hasForbiddenError(owner.errors) &&
@@ -1186,9 +1213,6 @@ export async function getImdbRatings(input: string) {
         first,
         after,
       });
-      if (json.errors?.length && !hasForbiddenError(json.errors)) {
-        throw new Error(`IMDb could not read the ratings of ${userId}`);
-      }
       const search = json.data?.advancedTitleSearch;
       return {
         json,

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { z } from "zod";
 import { IMDB_GRAPHQL } from "../../test/helpers/imdb.test-utils";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
+import { ProviderServerError } from "../http";
 import { imdbProvider } from "../imdb";
 import { SourceUnavailableError } from "../types";
 
@@ -113,9 +114,12 @@ describe("imdbProvider ratings", () => {
       ],
     });
 
-    await expect(
-      imdbProvider.validateSource("ur1000000/ratings", ctx),
-    ).rejects.toThrow(/could not check/);
+    const check = imdbProvider.validateSource("ur1000000/ratings", ctx);
+
+    await expect(check).rejects.toBeInstanceOf(ProviderServerError);
+    await expect(check).rejects.toThrow(
+      /IMDb GraphQL error \(SERVICE_UNAVAILABLE_ERROR: GraphQL request failed\)/,
+    );
   });
 
   it("reads the ratings oldest first, dated by the rating", async () => {
@@ -161,7 +165,7 @@ describe("imdbProvider ratings", () => {
     await expect(read).rejects.toMatchObject({ reason: "private" });
   });
 
-  it("keeps a failed search out of the Source list problems", async () => {
+  it("keeps a failed search out of the Source list problems and marks server errors", async () => {
     serve({
       data: { advancedTitleSearch: null },
       errors: [
@@ -174,7 +178,30 @@ describe("imdbProvider ratings", () => {
 
     const read = imdbProvider.fetchSource("ur1000000/ratings", ctx);
 
-    await expect(read).rejects.toThrow(/could not read/);
+    await expect(read).rejects.toBeInstanceOf(ProviderServerError);
+    await expect(read).rejects.toThrow(
+      /IMDb GraphQL error \(SERVICE_UNAVAILABLE_ERROR: GraphQL request failed\)/,
+    );
+    await expect(read).rejects.not.toBeInstanceOf(SourceUnavailableError);
+  });
+
+  it("keeps schema GraphQL errors as plain errors instead of server outages", async () => {
+    serve({
+      data: { advancedTitleSearch: null },
+      errors: [
+        {
+          message: "Cannot query field userRating",
+          extensions: { code: "GRAPHQL_VALIDATION_FAILED" },
+        },
+      ],
+    });
+
+    const read = imdbProvider.fetchSource("ur1000000/ratings", ctx);
+
+    await expect(read).rejects.toThrow(
+      /IMDb GraphQL error \(GRAPHQL_VALIDATION_FAILED: Cannot query field userRating\)/,
+    );
+    await expect(read).rejects.not.toBeInstanceOf(ProviderServerError);
     await expect(read).rejects.not.toBeInstanceOf(SourceUnavailableError);
   });
 

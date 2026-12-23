@@ -1261,4 +1261,42 @@ describe("list checks", () => {
     );
     expect(await outages()).toEqual([]);
   });
+
+  it("requires two consecutive runs before failing the IMDb heartbeat on a GraphQL server error", async () => {
+    vi.stubEnv("MONITOR_IMDB_USER_ID", "ur12345678");
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_IMDB", IMDB_BEAT);
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        const { operationName } = imdbBody.parse(await request.clone().json());
+        if (operationName !== "UserRatings") return undefined;
+        tick();
+        return HttpResponse.json({
+          data: { advancedTitleSearch: null },
+          errors: [
+            {
+              message: "GraphQL request failed",
+              extensions: { code: "SERVICE_UNAVAILABLE_ERROR" },
+            },
+          ],
+        });
+      }),
+    );
+
+    await monitor();
+    expect(beats).toEqual([{ url: IMDB_BEAT, method: "GET" }]);
+
+    const row = db
+      .getTable("monitor_runs")
+      .find((run) => run.name === "list-checks");
+    if (!row) throw new Error("No list-checks run");
+    row.started_at = new Date(Date.now() - 601_000).toISOString();
+    beats = [];
+    failBodies = new Map();
+
+    await monitor();
+    expect(beats).toEqual([{ url: `${IMDB_BEAT}/fail`, method: "POST" }]);
+    expect(failBodies.get(`${IMDB_BEAT}/fail`)).toBe(
+      "imdb:ur/ratings (ur102185135/ratings): Ratings of ur102185135 failed with an IMDb GraphQL error (SERVICE_UNAVAILABLE_ERROR: GraphQL request failed).",
+    );
+  });
 });
