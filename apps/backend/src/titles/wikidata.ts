@@ -3,7 +3,8 @@ import { z } from "zod";
 import { providerFetchJson, RateLimiter } from "../providers/http";
 import type { ResolverStrategy, SourceEntry } from "../providers/types";
 
-const WIKIDATA_SPARQL = "https://query.wikidata.org/sparql";
+// WARNING: query.wikidata.org is WDQS v1, which stops on June 30, 2027.
+const WIKIDATA_SPARQL = "https://query-next.wikidata.org/sparql";
 const IMDB_PROPERTY = "P345";
 const BATCH_SIZE = 200;
 const wikidataLimiter = new RateLimiter(2, 1000);

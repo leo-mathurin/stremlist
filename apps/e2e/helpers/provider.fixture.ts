@@ -871,7 +871,7 @@ installFetchFixture({
     "data.simkl.in": simklCdn,
     "apis.justwatch.com": justwatch,
     "apollo.senscritique.com": senscritique,
-    "query.wikidata.org": wikidata,
+    "query-next.wikidata.org": wikidata,
     "api.graphql.imdb.com": imdb,
     "api.themoviedb.org": tmdb,
     ...(process.env.E2E_WATCH_STREMIO
