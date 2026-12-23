@@ -195,6 +195,45 @@ describe("imdbProvider ratings", () => {
   });
 });
 
+describe("imdbProvider lists of people", () => {
+  const people = { id: "ls000005354", visibility: { id: "PUBLIC" } };
+
+  it("refuses the link of a list of people", async () => {
+    serve({ data: { list: { ...people, listType: { id: "PEOPLE" } } } });
+
+    await expect(imdbProvider.validateSource(people.id, ctx)).resolves.toEqual({
+      ok: false,
+      reason: "not_titles",
+    });
+  });
+
+  it.each([undefined, { reverse: true }])(
+    "says that a saved list of people holds no Titles (first page: %o)",
+    async (firstPage) => {
+      serve({
+        data: {
+          list: {
+            ...people,
+            listType: { id: "PEOPLE" },
+            titleListItemSearch: null,
+          },
+        },
+        errors: [
+          {
+            message: `${people.id} is not a Titles list`,
+            path: ["list", "titleListItemSearch"],
+            extensions: { code: "GRAPHQL_VALIDATION_FAILED" },
+          },
+        ],
+      });
+
+      await expect(
+        imdbProvider.fetchSource(people.id, { ...ctx, firstPage }),
+      ).rejects.toMatchObject({ reason: "not_titles" });
+    },
+  );
+});
+
 describe("imdbProvider freshness", () => {
   it("refreshes watchlists, lists and ratings after 10 minutes, charts after 6 hours", () => {
     const freshness = (ref: string) => imdbProvider.freshnessFor?.(ref);

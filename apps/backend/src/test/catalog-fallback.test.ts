@@ -138,6 +138,45 @@ describe("catalog route degrades gracefully on fetch failure", () => {
     },
   );
 
+  it("explains that an IMDb list of people has no Titles instead of failing with a 500", async () => {
+    const account = seedAccount();
+    seedList(account.id, { id: UUID_1, source_ref: "ls000005354" });
+    server.use(
+      http.post(IMDB_GRAPHQL, () =>
+        HttpResponse.json({
+          data: {
+            list: {
+              id: "ls000005354",
+              visibility: { id: "PUBLIC" },
+              listType: { id: "PEOPLE" },
+              titleListItemSearch: null,
+            },
+          },
+          errors: [
+            {
+              message: "ls000005354 is not a Titles list",
+              path: ["list", "titleListItemSearch"],
+              extensions: { code: "GRAPHQL_VALIDATION_FAILED" },
+            },
+          ],
+        }),
+      ),
+    );
+
+    const first = await catalog(".json", { key: account.id });
+    const search = await catalog("/search=x.json", { key: account.id });
+
+    expect(first.res.status).toBe(200);
+    expect(first.body.metas).toMatchObject([
+      {
+        id: "stremlist:unavailable:not_titles",
+        name: "⚠️ This IMDb list has no movies or series",
+      },
+    ]);
+    expect(search.res.status).toBe(200);
+    expect(search.body.metas).toEqual([]);
+  });
+
   it("serves public IMDb titles when the connections table cannot be read", async () => {
     const account = seedAccount();
     seedList(account.id, { id: UUID_1, source_ref: OWNER });
