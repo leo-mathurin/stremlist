@@ -13,6 +13,7 @@ export const SOURCE_PROBLEM_REASONS = [
   "disabled",
   "coming_soon",
   "premium_only",
+  "not_titles",
   "unavailable",
 ] as const;
 
@@ -130,6 +131,11 @@ export function sourceProblemCopy(
       return {
         title: `This ${noun} needs a paid ${label} plan`,
         fix: `${label} only shares it with paid accounts.`,
+      } satisfies SourceProblemCopy;
+    case "not_titles":
+      return {
+        title: `This ${label} ${noun} has no movies or series`,
+        fix: "It lists people or images. Choose a list of movies or series.",
       } satisfies SourceProblemCopy;
     case "coming_soon":
       return {

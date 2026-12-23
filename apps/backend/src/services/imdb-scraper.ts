@@ -78,6 +78,7 @@ const LIST_QUERY = `
       id
       name { originalText }
       visibility { id }
+      listType { id }
       titleListItemSearch(first: $first, after: $after, sort: $sort) {
         total
         pageInfo { hasNextPage endCursor }
@@ -181,6 +182,7 @@ const VALIDATE_LIST_QUERY = `
     list(id: $listId) {
       id
       visibility { id }
+      listType { id }
     }
   }
 `;
@@ -250,6 +252,7 @@ const imdbListSchema = z.object({
   id: z.string().nullish(),
   name: z.object({ originalText: z.string().nullish() }).nullish(),
   visibility: z.object({ id: z.string().nullish() }).nullish(),
+  listType: z.object({ id: z.string().nullish() }).nullish(),
   titleListItemSearch: titleListItemSearchSchema.nullish(),
 });
 
@@ -341,6 +344,8 @@ const ERROR_LIST_NOT_FOUND =
 const ERROR_LIST_PRIVATE =
   "This IMDb list is private. Please ask the list owner to make it public.";
 
+const ERROR_LIST_NOT_TITLES = "This IMDb list does not hold movies or series.";
+
 const ERROR_RATINGS_NOT_FOUND =
   "Could not find the IMDb ratings of this user. Please check and try again.";
 const ERROR_RATINGS_PRIVATE =
@@ -367,6 +372,7 @@ export function classifyImdbError(error: unknown) {
   ) {
     return "not_found";
   }
+  if (message === ERROR_LIST_NOT_TITLES) return "not_titles";
   return null;
 }
 
@@ -414,11 +420,15 @@ type PublicListInspection<T> =
   | { status: "public"; list: T }
   | { status: "private" }
   | { status: "not_found" }
+  | { status: "not_titles" }
   | { status: "graphql_error"; errors: NonNullable<GraphQLResponse["errors"]> }
   | { status: "incomplete"; detail: string };
 
 function inspectPublicListPayload<
-  T extends { visibility?: { id?: string | null } | null },
+  T extends {
+    visibility?: { id?: string | null } | null;
+    listType?: { id?: string | null } | null;
+  },
 >(
   json: {
     data?: Record<string, unknown> | null;
@@ -428,6 +438,9 @@ function inspectPublicListPayload<
 ) {
   if (list?.visibility?.id === "PRIVATE" || hasForbiddenError(json.errors)) {
     return { status: "private" } satisfies PublicListInspection<T>;
+  }
+  if (list?.listType?.id && list.listType.id !== "TITLES") {
+    return { status: "not_titles" } satisfies PublicListInspection<T>;
   }
   if (json.errors?.length) {
     if (
@@ -510,7 +523,7 @@ type ValidationResult =
 
 type ListValidationResult =
   | { valid: true }
-  | { valid: false; reason: "not_found" | "private" };
+  | { valid: false; reason: "not_found" | "private" | "not_titles" };
 
 const pHandleCache = new Map<string, string>();
 
@@ -588,6 +601,11 @@ function validationResult(
         valid: false,
         reason: "not_found",
       } satisfies ListValidationResult;
+    case "not_titles":
+      return {
+        valid: false,
+        reason: "not_titles",
+      } satisfies ListValidationResult;
     case "graphql_error":
       throw new Error(formatImdbGraphQLError(label, inspected.errors));
     case "incomplete":
@@ -660,6 +678,8 @@ async function readListPages(
           throw new Error(errors.private);
         case "not_found":
           throw new Error(errors.notFound);
+        case "not_titles":
+          throw new Error(ERROR_LIST_NOT_TITLES);
         case "graphql_error":
           if (
             firstPage?.reverse &&

@@ -119,6 +119,7 @@ function describeLinkProblem(
     case "not_found":
     case "disabled":
     case "premium_only":
+    case "not_titles":
     case "unavailable":
       return { provider, message: `${title}. ${fix}` } satisfies LinkProblem;
   }
