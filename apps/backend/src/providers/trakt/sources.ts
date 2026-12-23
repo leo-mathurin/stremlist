@@ -381,7 +381,7 @@ async function upNextEntries(connection: ConnectionAccess | null) {
         "/sync/progress/up_next?extended=full",
         traktItemSchema,
         connection,
-        { maxItems: MAX_SOURCE_ITEMS },
+        { maxItems: MAX_SOURCE_ITEMS, placeholderCounts: true },
       );
     } catch (error) {
       if (

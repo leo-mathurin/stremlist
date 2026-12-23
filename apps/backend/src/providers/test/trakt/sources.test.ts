@@ -497,6 +497,78 @@ describe("Trakt reads", () => {
     ]);
   });
 
+  describe("up next pagination, whose page count is a placeholder", () => {
+    const started = (
+      show: unknown,
+      last_watched_at = "2026-09-01T00:00:00.000Z",
+    ) => ({ show, progress: { last_watched_at } });
+    const showNumber = (id: number) => ({
+      title: `Show ${id}`,
+      year: 2020,
+      ids: { trakt: 100_000 + id, imdb: `tt${1_000_000 + id}` },
+    });
+    const placeholderPages = (
+      pageCount: number,
+      rowsOf: (page: number) => unknown[],
+    ) => {
+      route("GET /sync/progress/up_next", (call) => {
+        const page = Number(call.url.searchParams.get("page"));
+        return json(rowsOf(page), {
+          headers: {
+            "X-Pagination-Page": String(page),
+            "X-Pagination-Page-Count": String(pageCount),
+          },
+        });
+      });
+    };
+    const read = () =>
+      traktProvider.fetchSource("me/up-next", { connection: connection() });
+
+    beforeEach(() => {
+      route("GET /users/hidden/dropped", []);
+      route("GET /users/hidden/progress_watched", []);
+    });
+
+    it("reads past a short page and the announced last page, until an empty page", async () => {
+      const all = [
+        [started(pitt)],
+        [started(mandalorian, "2024-01-01T00:00:00.000Z")],
+      ];
+      placeholderPages(1, (page) => all[page - 1] ?? []);
+      const snapshot = await read();
+      expect(snapshot.entries.map((e) => e.imdbId)).toEqual([
+        "tt8111088",
+        "tt31938062",
+      ]);
+      expect(snapshot.complete).toBe(true);
+      expect(
+        callsTo("/sync/progress/up_next").map((call) =>
+          call.url.searchParams.get("page"),
+        ),
+      ).toEqual(["1", "2", "3"]);
+    });
+
+    it("is incomplete at the item cap, even when the count announces the last page", async () => {
+      placeholderPages(20, (page) =>
+        Array.from({ length: 250 }, (_, index) =>
+          started(showNumber(page * 250 + index)),
+        ),
+      );
+      const snapshot = await read();
+      expect(snapshot.entries).toHaveLength(5000);
+      expect(snapshot.complete).toBe(false);
+      expect(callsTo("/sync/progress/up_next")).toHaveLength(20);
+    });
+
+    it("stops, incomplete, when the pages never end", async () => {
+      placeholderPages(6, () => [started(pitt)]);
+      const snapshot = await read();
+      expect(snapshot.entries.map((e) => e.imdbId)).toEqual(["tt31938062"]);
+      expect(snapshot.complete).toBe(false);
+      expect(callsTo("/sync/progress/up_next")).toHaveLength(40);
+    });
+  });
+
   it("falls back to watched progress when up next is not available to the app", async () => {
     route("GET /users/hidden/dropped", []);
     route("GET /users/hidden/progress_watched", []);
@@ -504,15 +576,23 @@ describe("Trakt reads", () => {
     route("GET /sync/progress/watched", (call) => {
       expect(call.url.searchParams.get("hide_completed")).toBe("true");
       expect(call.url.searchParams.get("extended")).toBe("full");
-      return json([
-        {
-          show: { ...pitt, last_aired: "2026-09-10T02:00:00.000Z" },
-          progress: {
-            last_watched_at: "2026-09-01T00:00:00.000Z",
-            next_episode: { season: 1, number: 4, runtime: 52 },
+      return pages([
+        [
+          {
+            show: { ...pitt, last_aired: "2026-09-10T02:00:00.000Z" },
+            progress: {
+              last_watched_at: "2026-09-01T00:00:00.000Z",
+              next_episode: { season: 1, number: 4, runtime: 52 },
+            },
           },
-        },
-      ]);
+        ],
+        [
+          {
+            show: mandalorian,
+            progress: { last_watched_at: "2026-09-02T00:00:00.000Z" },
+          },
+        ],
+      ])(call);
     });
     expect(await fetchEntries("me/up-next", connection())).toMatchObject([
       {
@@ -520,7 +600,9 @@ describe("Trakt reads", () => {
         latestEpisodeAt: "2026-09-10T02:00:00.000Z",
         nextEpisodeRuntimeMinutes: 52,
       },
+      { imdbId: "tt8111088" },
     ]);
+    expect(callsTo("/sync/progress/watched")).toHaveLength(2);
   });
 
   it("leaves out of up next the shows the user dropped or hid from progress", async () => {
@@ -610,6 +692,7 @@ describe("Trakt reads", () => {
     route("GET /users/hidden/progress_watched", []);
     route("GET /sync/progress/up_next", (call) => {
       expect(call.url.searchParams.get("extended")).toBe("full");
+      if (call.url.searchParams.get("page") !== "1") return json([]);
       return json([
         {
           show: pitt,
