@@ -14,6 +14,7 @@ export const TRAKT_API = "https://api.trakt.tv";
 export const TRAKT_AUTH = "https://auth.trakt.tv";
 
 const TRAKT_PAGE_SIZE = 250;
+const MAX_UNCOUNTED_PAGES = 40;
 
 const publicReadLimiter = new RateLimiter(15, 10_000);
 const USER_WINDOW_MS = 5 * 60_000;
@@ -144,6 +145,12 @@ function parseJsonText(text: string) {
 
 interface PaginateOptions extends TraktReadOptions {
   maxItems: number;
+  /**
+   * For endpoints whose pagination headers are placeholders: ignore the page
+   * count and read until an empty page, up to `MAX_UNCOUNTED_PAGES`.
+   * https://developer.trakt.tv/docs/pagination#placeholder-counts
+   */
+  placeholderCounts?: boolean;
 }
 
 function cutAtVisitorDepth(response: Response, pageItems: number) {
@@ -161,7 +168,8 @@ function cutAtVisitorDepth(response: Response, pageItems: number) {
  * since 2026-12-10, on a user's watchlist, favorites, ratings, history,
  * watched and collection): the pagination headers then describe the cut
  * answer, the read is not complete, and a read with a token gives the whole
- * set.
+ * set. With `placeholderCounts`, only an empty page proves that the read is
+ * complete.
  */
 export async function traktGetAll<T>(
   path: string,
@@ -191,7 +199,9 @@ export async function traktGetAll<T>(
       };
     }
     const pageCount = Number(response.headers.get("X-Pagination-Page-Count"));
-    const lastPage = !Number.isFinite(pageCount) || page >= pageCount;
+    const lastPage =
+      !options.placeholderCounts &&
+      (!Number.isFinite(pageCount) || page >= pageCount);
     if (items.length >= options.maxItems) {
       return {
         items: items.slice(0, options.maxItems),
@@ -200,6 +210,9 @@ export async function traktGetAll<T>(
       };
     }
     if (lastPage) break;
+    if (options.placeholderCounts && page >= MAX_UNCOUNTED_PAGES) {
+      return { items, complete: false, visitorCapped: false };
+    }
   }
   return { items, complete: true, visitorCapped: false };
 }
