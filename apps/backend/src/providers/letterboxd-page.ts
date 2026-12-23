@@ -1,5 +1,6 @@
-import { load } from "cheerio";
+import type { Element } from "domhandler";
 import { z } from "zod";
+import { attribute, closest, parseHtml, select, text } from "../lib/html";
 
 export const letterboxdFilmPathSegment = z
   .string()
@@ -27,12 +28,12 @@ export const letterboxdSnapshotSchema = z.object({
   pages: z.number().int().positive().optional(),
 });
 
-function diaryDate($: ReturnType<typeof load>, card: ReturnType<typeof $>) {
-  const row = card.closest("tr.diary-entry-row");
-  if (row.length === 0) return undefined;
-  for (const node of row.find("a[href*='/for/']").toArray()) {
+function diaryDate(card: Element) {
+  const row = closest("tr.diary-entry-row", card);
+  if (!row) return undefined;
+  for (const node of select("a[href*='/for/']", row)) {
     const match = /\/for\/(\d{4})\/(\d{2})\/(\d{2})\/?$/.exec(
-      $(node).attr("href") ?? "",
+      attribute(node, "href") ?? "",
     );
     if (match) return `${match[1]}-${match[2]}-${match[3]}`;
   }
@@ -56,80 +57,70 @@ export function isLetterboxdForbiddenPage(html: string) {
  * watch dates.
  */
 export function parseLetterboxdPage(html: string, { diary = false } = {}) {
-  const $ = load(html, { sourceCodeLocationInfo: true });
-  const closed = (selector: string) =>
-    $(selector)
-      .toArray()
-      .some((node) => {
-        const location = node.sourceCodeLocation;
-        return Boolean(location && "endTag" in location && location.endTag);
-      });
-  const completeDocument = Boolean(
-    $("html").get(0)?.sourceCodeLocation?.endTag &&
-    $("body").get(0)?.sourceCodeLocation?.endTag,
-  );
-  const title = $("title").text().trim();
+  const document = parseHtml(html);
+  const find = (selector: string) => select(selector, document);
+  const isClosed = (node: Element | undefined) =>
+    Boolean(node?.sourceCodeLocation?.endTag);
+  const closed = (selector: string) => find(selector).some(isClosed);
+  const completeDocument =
+    isClosed(find("html")[0]) && isClosed(find("body")[0]);
+  const title = text(find("title")).trim();
   const blocked =
     (!/Letterboxd/i.test(title) &&
       /^(Just a moment|Attention Required|Access Denied)/i.test(title)) ||
-    $("form#challenge-form, .cf-error-details").length > 0 ||
+    find("form#challenge-form, .cf-error-details").length > 0 ||
     /Access is temporarily restricted/i.test(
-      $("main, #challenge-stage").text(),
+      text(find("main, #challenge-stage")),
     );
   const films: LetterboxdFilm[] = [];
   const invalid: string[] = [];
-  $("[data-postered-identifier]").each((_, node) => {
-    const card = $(node);
+  for (const card of find("[data-postered-identifier]")) {
     let identifier: unknown;
     try {
-      identifier = JSON.parse(card.attr("data-postered-identifier") ?? "null");
+      identifier = JSON.parse(
+        attribute(card, "data-postered-identifier") ?? "null",
+      );
     } catch {
       invalid.push("poster");
-      return;
+      continue;
     }
     const uid = posterIdentifier.safeParse(identifier);
     if (!uid.success || !uid.data.uid.startsWith("film:")) {
       invalid.push("identifier");
-      return;
+      continue;
     }
-    const name = card.attr("data-item-name") ?? "";
+    const name = attribute(card, "data-item-name") ?? "";
     const match = /^(.*?)\s*\((\d{4})\)$/.exec(name);
     const parsed = letterboxdFilmSchema.safeParse({
       uid: uid.data.uid,
-      slug: card.attr("data-item-slug"),
+      slug: attribute(card, "data-item-slug"),
       title: match?.[1] ?? name,
       year: match ? Number(match[2]) : undefined,
-      watchedAt: diary ? diaryDate($, card) : undefined,
+      watchedAt: diary ? diaryDate(card) : undefined,
     });
     if (!parsed.success) {
       invalid.push("poster");
-      return;
+      continue;
     }
     films.push(parsed.data);
-  });
-  const emptyGrid = $("ul.poster-list.-grid")
-    .toArray()
-    .some(
-      (node) =>
-        Boolean(node.sourceCodeLocation?.endTag) &&
-        $(node).children().length === 0 &&
-        !$(node).text().trim(),
-    );
+  }
+  const emptyGrid = find("ul.poster-list.-grid").some(
+    (node) =>
+      isClosed(node) && select("*", node).length === 0 && !text(node).trim(),
+  );
   const empty = diary
     ? films.length === 0 &&
       closed("table#diary-table") &&
-      $("tr.diary-entry-row").length === 0
+      find("tr.diary-entry-row").length === 0
     : films.length === 0 && (emptyGrid || closed("main section.empty-text"));
-  const next = $("a.next, a[rel='next']").first().attr("href") ?? null;
-  if ($("a.next, a[rel='next']").length > 0 && !next?.trim())
-    invalid.push("pagination");
+  const nextLink = find("a.next, a[rel='next']")[0];
+  const next = nextLink ? (attribute(nextLink, "href") ?? null) : null;
+  if (nextLink && !next?.trim()) invalid.push("pagination");
   const pages = Math.max(
     0,
-    ...$(".paginate-pages a[href]")
-      .toArray()
-      .map((node) =>
-        Number(/\/page\/(\d+)\/?$/.exec($(node).attr("href") ?? "")?.[1] ?? 0),
-      ),
+    ...find(".paginate-pages a[href]").map((node) =>
+      Number(/\/page\/(\d+)\/?$/.exec(attribute(node, "href") ?? "")?.[1] ?? 0),
+    ),
   );
   return {
     films,
@@ -142,6 +133,7 @@ export function parseLetterboxdPage(html: string, { diary = false } = {}) {
       completeDocument &&
       /Letterboxd/i.test(title) &&
       (films.length > 0 || empty),
-    title: $("h1").first().text().trim() || title.replace(/\s*[•|].*$/, ""),
+    title:
+      text(find("h1").slice(0, 1)).trim() || title.replace(/\s*[•|].*$/, ""),
   };
 }

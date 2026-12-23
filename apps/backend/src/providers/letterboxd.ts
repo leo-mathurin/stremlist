@@ -1,8 +1,8 @@
 import { parseSourceLink } from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
-import { load } from "cheerio";
 import { createHash } from "node:crypto";
 import { decryptSecret, encryptStable } from "../lib/crypto";
+import { attribute, parseHtml, select } from "../lib/html";
 import { wikidataStrategy } from "../titles/wikidata";
 import { HttpError, providerFetch } from "./http";
 import { isProviderEnabled } from "./kill-switch";
@@ -542,11 +542,13 @@ const filmLinksStrategy: ResolverStrategy = {
         `https://letterboxd.com/film/${slug.data}/`,
         "film",
       );
-      const $ = load(html);
       const ids = new Set<string>();
-      $('a[data-track-action="IMDb"][href]').each((_, node) => {
-        const href = $(node).attr("href");
-        if (!href) return;
+      for (const link of select(
+        'a[data-track-action="IMDb"][href]',
+        parseHtml(html),
+      )) {
+        const href = attribute(link, "href");
+        if (!href) continue;
         try {
           const url = new URL(href);
           const match = /^\/title\/(tt\d+)(?:\/maindetails)?\/?$/.exec(
@@ -555,7 +557,7 @@ const filmLinksStrategy: ResolverStrategy = {
           if (["imdb.com", "www.imdb.com"].includes(url.hostname) && match)
             ids.add(match[1]);
         } catch {}
-      });
+      }
       if (ids.size === 1) {
         const imdbId = ids.values().next().value;
         if (imdbId) found.set(index, imdbId);
