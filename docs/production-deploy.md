@@ -63,6 +63,16 @@ the background refresh finds that the Provider refuses the Connection, the next
 visit waits for the Provider and asks to connect again. Letterboxd serves its saved catalog with no wait
 because its reads share one queue.
 
+## Blocked clients
+
+Stremlist's stream entries are links to Actions. They never hold a playable
+file. `rex-stremio` asks each stream addon about every title of a library
+several times a day, and it ignores entries that are only links. In December
+2026 one installation made 9% of all production requests. A `routes` rule in
+`apps/backend/vercel.json` denies its `/stream` requests at the Vercel edge,
+before a function starts. Its catalog and manifest requests still work. The
+answer is 403 and not 429, because it repeats a full pass after a 429.
+
 ## TMDB posters and translations
 
 The [poster migration](../supabase/migrations/20261217233000_title_translations_poster_path.sql)
