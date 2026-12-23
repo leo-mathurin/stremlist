@@ -86,6 +86,7 @@ describe("revalidatePublicImdbSource", () => {
         extensions: { code: "RESOURCE_NOT_FOUND" },
       });
       const errors = [missing("visibility"), missing("id")];
+      if (kind === "list") errors.push(missing("listType"));
       server.use(
         http.post(IMDB_GRAPHQL, () =>
           HttpResponse.json({
