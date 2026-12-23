@@ -1,6 +1,6 @@
 {
   "name": "stremlist",
-  "version": "2.31.9",
+  "version": "2.31.10",
   "private": true,
   "description": "Stremlist - Sync your IMDb watchlist with Stremio",
   "repository": {
