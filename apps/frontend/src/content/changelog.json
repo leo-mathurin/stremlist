@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.8",
+    "date": "December 23, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "IMDb lists of people are refused with a clear message instead of an empty catalog."
+      }
+    ]
+  },
+  {
     "version": "v2.31.6",
     "date": "December 22, 2026",
     "changes": [
