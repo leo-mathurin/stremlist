@@ -104,7 +104,7 @@ test(
       true,
     );
     expect(
-      backend.requests((url) => url.host === "query.wikidata.org").length,
+      backend.requests((url) => url.host === "query-next.wikidata.org").length,
     ).toBeGreaterThan(0);
   },
 );

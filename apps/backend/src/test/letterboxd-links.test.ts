@@ -47,7 +47,7 @@ function serveLetterboxd(answer: (url: string) => Response | undefined) {
     http.get("https://boxd.it/*", ({ request }) => {
       return answer(request.url) ?? unexpectedRequest(request);
     }),
-    http.post("https://query.wikidata.org/sparql", () =>
+    http.post("https://query-next.wikidata.org/sparql", () =>
       HttpResponse.json({ results: { bindings: [] } }),
     ),
   );

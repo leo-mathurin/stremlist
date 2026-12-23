@@ -284,7 +284,7 @@ describe("POST /lists/preview", () => {
       http.get("https://letterboxd.com/:user/watchlist/", () =>
         HttpResponse.text(letterboxdPage([1])),
       ),
-      http.post("https://query.wikidata.org/sparql", () =>
+      http.post("https://query-next.wikidata.org/sparql", () =>
         HttpResponse.json({
           results: {
             bindings: [

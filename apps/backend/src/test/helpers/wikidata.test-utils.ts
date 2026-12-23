@@ -1,7 +1,7 @@
 import { http, HttpResponse } from "msw";
 import { z } from "zod";
 
-export const WIKIDATA_SPARQL = "https://query.wikidata.org/sparql";
+export const WIKIDATA_SPARQL = "https://query-next.wikidata.org/sparql";
 
 /** One SPARQL lookup that the fake Wikidata received. */
 export interface WikidataQuery {

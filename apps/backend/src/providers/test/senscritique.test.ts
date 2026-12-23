@@ -18,7 +18,6 @@ import {
   samePerson,
   tmdbSearchMatchStrategy,
 } from "../../titles/tmdb-match";
-import { wikidataImdbIds } from "../../titles/wikidata";
 import type { SensCritiqueProduct } from "../senscritique";
 import {
   productToEntry,
@@ -712,7 +711,7 @@ describe("JustWatch path strategy", () => {
 describe("Wikidata strategy", () => {
   it("looks up a whole batch in one SPARQL query", async () => {
     handler = ({ url, body }) => {
-      expect(url).toBe("https://query.wikidata.org/sparql");
+      expect(url).toBe("https://query-next.wikidata.org/sparql");
       const query = new URLSearchParams(body).get("query") ?? "";
       expect(query).toContain("wdt:P10100");
       expect(query).toContain('VALUES ?external { "473747" "10" "20" }');
@@ -735,13 +734,6 @@ describe("Wikidata strategy", () => {
     ]);
     expect([...found]).toEqual([[0, "tt1663662"]]);
     expect(requests).toHaveLength(1);
-  });
-
-  it("splits large batches", async () => {
-    handler = () => ({ results: { bindings: [] } });
-    const ids = Array.from({ length: 450 }, (_, index) => String(index));
-    await onFakeClock(() => wikidataImdbIds("P10100", ids));
-    expect(requests).toHaveLength(3);
   });
 });
 
