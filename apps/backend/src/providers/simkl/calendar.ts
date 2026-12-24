@@ -11,9 +11,19 @@ const CALENDAR_FILES: Record<SimklKind, string> = {
   movies: "movie_release.json",
 };
 
+const HOME_ZONES: Record<SimklKind, string> = {
+  shows: "America/New_York",
+  anime: "Asia/Tokyo",
+  movies: "America/New_York",
+};
+
 const calendarSchema = z.object({
   calendar: z.array(
-    z.object({ simkl_id: z.number(), date: z.string().nullish() }),
+    z.object({
+      simkl_id: z.number(),
+      date: z.string().nullish(),
+      has_time: z.boolean().nullish(),
+    }),
   ),
   metadata: z.record(
     z.string(),
@@ -21,24 +31,29 @@ const calendarSchema = z.object({
   ),
 });
 
+interface Airing {
+  time: number;
+  dayOnly: boolean;
+}
+
 interface Airings {
-  times: Map<number, number[]>;
+  times: Map<number, Airing[]>;
   ids: Map<number, { imdb?: string; tmdb?: number }>;
 }
 
 function parseCalendar(data: unknown) {
   const { calendar, metadata } = calendarSchema.parse(data);
-  const times = new Map<number, number[]>();
-  for (const { simkl_id: simkl, date } of calendar) {
+  const times = new Map<number, Airing[]>();
+  for (const { simkl_id: simkl, date, has_time } of calendar) {
     const time = Date.parse(date ?? "");
     if (Number.isNaN(time)) continue;
     const list = times.get(simkl) ?? [];
-    list.push(time);
+    list.push({ time, dayOnly: has_time === false });
     times.set(simkl, list);
   }
   const ids = new Map<number, { imdb?: string; tmdb?: number }>();
   for (const simkl of times.keys()) {
-    times.get(simkl)?.sort((a, b) => a - b);
+    times.get(simkl)?.sort((a, b) => a.time - b.time);
     const { imdb, tmdb } = parseIds(metadata[String(simkl)]?.ids ?? {});
     if (imdb || tmdb) ids.set(simkl, { imdb, tmdb });
   }
@@ -61,6 +76,16 @@ function wantsAirings(item: LibraryItem) {
   return titleType(item.kind, item.animeType) === "movie"
     ? item.status === "plantowatch"
     : item.status === "watching";
+}
+
+function homeDay(kind: SimklKind, time: number) {
+  return new Date(time).toLocaleDateString("sv-SE", {
+    timeZone: HOME_ZONES[kind],
+  });
+}
+
+function isUpcoming({ time, dayOnly }: Airing, kind: SimklKind, now: number) {
+  return dayOnly ? homeDay(kind, time) >= homeDay(kind, now) : time >= now;
 }
 
 /**
@@ -88,12 +113,14 @@ export async function airingSoonEntries(
       ),
     ),
   );
-  const from = Date.now();
+  const now = Date.now();
   const airing: { item: LibraryItem; time: number }[] = [];
   for (const item of wanted) {
     const calendar = calendars.get(item.kind);
-    const time = calendar?.times.get(item.simkl)?.find((at) => at >= from);
-    if (time === undefined) continue;
+    const next = calendar?.times
+      .get(item.simkl)
+      ?.find((at) => isUpcoming(at, item.kind, now));
+    if (!next) continue;
     const ids = calendar?.ids.get(item.simkl);
     airing.push({
       item: {
@@ -101,7 +128,7 @@ export async function airingSoonEntries(
         imdb: item.imdb ?? ids?.imdb,
         tmdb: item.tmdb ?? ids?.tmdb,
       },
-      time,
+      time: next.time,
     });
   }
   return airing
