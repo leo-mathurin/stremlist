@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.16",
+    "date": "December 24, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Simkl Airing Soon keeps movies and episodes on the list for their whole release day."
+      }
+    ]
+  },
+  {
     "version": "v2.31.15",
     "date": "December 24, 2026",
     "changes": [
