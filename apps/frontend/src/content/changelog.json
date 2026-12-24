@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.14",
+    "date": "December 24, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "A deleted IMDb list now shows a \"not found\" card instead of an empty row."
+      }
+    ]
+  },
+  {
     "version": "v2.31.13",
     "date": "December 23, 2026",
     "changes": [
