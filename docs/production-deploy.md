@@ -53,7 +53,7 @@ stale-while-revalidate window.
 
 For every other list with an expired catalog (Trakt, MDBList, Simkl, Bingers,
 SensCritique, JustWatch, Plex, IMDb charts and ratings), the backend starts the
-refresh and waits up to 400 ms for it. A quicker refresh is served at once. A
+refresh and waits up to 100 ms for it. A quicker refresh is served at once. A
 slower one goes on in the background, and the saved catalog is served if it is
 at most 7 days old. A title added on the Provider can thus appear at the next
 visit. The Vercel CDN does not cache such an expired answer.
