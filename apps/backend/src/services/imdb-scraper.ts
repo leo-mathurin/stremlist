@@ -481,7 +481,7 @@ function inspectPublicListPayload<
           path?.length === 2 &&
           (path[0] === "list" || path[0] === "predefinedList") &&
           json.data?.[path[0]] === null &&
-          ["id", "visibility", "listType"].includes(String(path[1])),
+          ["id", "name", "visibility", "listType"].includes(String(path[1])),
       ) &&
       json.errors.some(({ path }) => path?.[1] === "id")
     ) {

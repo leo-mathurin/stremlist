@@ -116,6 +116,29 @@ describe("revalidatePublicImdbSource", () => {
       );
     });
 
+    it(`reads a deleted ${kind} as not found, not as an outage`, async () => {
+      const keys = ["listType", "visibility", "name", "id"];
+      server.use(
+        http.post(IMDB_GRAPHQL, () =>
+          HttpResponse.json({
+            data: { [field]: null },
+            errors: keys.map((key) => ({
+              path: [field, key],
+              extensions: { code: "RESOURCE_NOT_FOUND" },
+            })),
+          }),
+        ),
+      );
+      for (const firstPage of [
+        undefined,
+        { reverse: false },
+        { reverse: true },
+      ])
+        await expect(
+          imdbProvider.fetchSource(ref, { connection: null, firstPage }),
+        ).rejects.toMatchObject({ reason: "not_found" });
+    });
+
     it(
       "distinguishes an invalid public source ID from a malformed query for " +
         kind,
