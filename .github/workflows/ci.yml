@@ -210,7 +210,8 @@ jobs:
         background: true
         run: |
           bun ci
-          bun run --cwd apps/e2e e2e-web install chromium --with-deps
+          # The runner image already has the system libraries of Chromium.
+          bun run --cwd apps/e2e e2e-web install chromium
 
       - name: Start local R2-compatible store
         if: matrix.suite != 'toolkit'
