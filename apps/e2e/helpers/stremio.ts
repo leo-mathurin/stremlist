@@ -50,9 +50,12 @@ export async function uninstallAddon(page: Page, manifestUrl: string) {
   await uninstallButton.click();
 }
 
-/** Titles of the meta items currently rendered on a Discover page, in order. */
+/**
+ * Titles of the meta items currently rendered on a Discover page, in order.
+ * Stremio Web keeps the Board mounted behind Discover, with its own links.
+ */
 export async function discoverItemTitles(page: Page) {
-  const links = page.locator('a[href^="#/detail/"][title]');
+  const links = page.locator('a[href^="#/detail/"][title]:visible');
   await expect(links.first()).toBeVisible();
   return links.evaluateAll((elements) =>
     elements.map((el) => el.getAttribute("title") ?? ""),
