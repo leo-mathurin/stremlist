@@ -109,6 +109,7 @@ const NON_MAIN_PUSH_IFS = new Set([
   "github.event_name == 'workflow_dispatch'",
   "github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'",
   "github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request'",
+  "always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')",
 ]);
 
 const MAIN_PUSH_IFS = new Set([

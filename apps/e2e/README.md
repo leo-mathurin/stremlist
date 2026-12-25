@@ -84,6 +84,9 @@ takes, because `e2e run --shard` cuts by test count and a Stremio Web test takes
 100 times longer than an API test. Each file always runs in exactly one shard. A
 new file counts as 20 s until you add its time to `FILE_SECONDS`.
 
+The `E2E integration` job passes only when every shard passes. It is the required
+check of `main`, so you can change the number of shards in `ci.yml` alone.
+
 ## Environment
 
 | Variable                                                       | Purpose                                                          |
