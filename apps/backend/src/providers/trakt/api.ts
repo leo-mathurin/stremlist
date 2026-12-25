@@ -171,7 +171,8 @@ function cutAtVisitorDepth(response: Response, pageItems: number) {
  * answer, the read is not complete, and a read with a token gives the whole
  * set. With `placeholderCounts`, only an empty page proves that the read is
  * complete, so pages are read one by one. Otherwise the first page tells how
- * many there are, and the others are read a few at a time.
+ * many there are, and the others are read a few at a time, each with its body
+ * at once: the timeout of a request also covers its body.
  */
 export async function traktGetAll<T>(
   path: string,
@@ -179,8 +180,8 @@ export async function traktGetAll<T>(
   connection: ConnectionAccess | null,
   options: PaginateOptions,
 ) {
-  const readPage = (page: number) =>
-    traktGet(path, connection, {
+  const readPage = async (page: number) => {
+    const response = await traktGet(path, connection, {
       ...options,
       query: {
         ...options.query,
@@ -188,12 +189,14 @@ export async function traktGetAll<T>(
         limit: String(TRAKT_PAGE_SIZE),
       },
     });
+    const data: unknown =
+      response.status === 204 ? null : await response.json();
+    return { response, data };
+  };
   const items: T[] = [];
-  let ahead: Response[] = [];
+  let ahead: Awaited<ReturnType<typeof readPage>>[] = [];
   for (let page = 1; ; page++) {
-    const response = ahead.shift() ?? (await readPage(page));
-    if (response.status === 204) break;
-    const data: unknown = await response.json();
+    const { response, data } = ahead.shift() ?? (await readPage(page));
     if (!Array.isArray(data) || data.length === 0) break;
     items.push(...z.array(schema).parse(data));
     if (cutAtVisitorDepth(response, data.length)) {

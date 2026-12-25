@@ -76,6 +76,40 @@ describe("Trakt pages", () => {
     expect(Math.max(...asked)).toBe(5);
   });
 
+  it("reads the body of a page while another page still waits", async () => {
+    const bodyRead = Promise.withResolvers<string>();
+    const headers = { "X-Pagination-Page-Count": "3" };
+    server.use(
+      http.get(`${TRAKT_API}${PATH}`, async ({ request }) => {
+        const page = Number(new URL(request.url).searchParams.get("page"));
+        if (page === 3) {
+          const state = await Promise.race([
+            bodyRead.promise,
+            delay(1_000).then(() => "not read"),
+          ]);
+          if (state !== "read") return new HttpResponse(null, { status: 500 });
+        }
+        if (page !== 2) return HttpResponse.json([page], { headers });
+        const chunks = ["[", " ", " ", " ", " ", "2]"];
+        return new HttpResponse(
+          new ReadableStream({
+            pull(controller) {
+              const chunk = chunks.shift();
+              if (chunk) {
+                controller.enqueue(new TextEncoder().encode(chunk));
+                return;
+              }
+              controller.close();
+              bodyRead.resolve("read");
+            },
+          }),
+          { headers },
+        );
+      }),
+    );
+    expect((await readAll(10_000)).items).toEqual([1, 2, 3]);
+  });
+
   it("reads one page at a time when the page count is a placeholder", async () => {
     serve(600);
     expect((await readAll(10_000, true)).items).toEqual(numbers(600));
