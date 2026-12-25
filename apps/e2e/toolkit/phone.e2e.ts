@@ -131,9 +131,9 @@ test("on a phone, the page edges follow the dark panel without a restyle of the 
           color(document.body),
           color(document.querySelector(".edge-bottom")),
         ],
-        theme: document.querySelector<HTMLMetaElement>(
-          'meta[name="theme-color"]',
-        )?.content,
+        theme:
+          document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')
+            ?.content ?? null,
         inherited:
           document.documentElement.style.getPropertyValue(
             "--edge-top-background",
@@ -149,16 +149,20 @@ test("on a phone, the page edges follow the dark panel without a restyle of the 
   await expect
     .poll(edges)
     .toMatchObject({ top: [ink, ink], theme: "#141414", inherited: "" });
-  await browser.evaluate(() =>
-    window.scrollTo(0, document.documentElement.scrollHeight),
-  );
+  await browser.evaluate(() => {
+    window.scrollTo(0, document.documentElement.scrollHeight);
+    return null;
+  });
   await expect.poll(edges).toEqual({
     top: [paper, paper],
     bottom: [paper, paper],
     theme: "#f0f0f0",
     inherited: "",
   });
-  await browser.evaluate(() => window.scrollTo(0, 0));
+  await browser.evaluate(() => {
+    window.scrollTo(0, 0);
+    return null;
+  });
   await expect
     .poll(edges)
     .toMatchObject({ top: [ink, ink], theme: "#141414", inherited: "" });
