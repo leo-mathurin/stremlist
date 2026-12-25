@@ -10,6 +10,7 @@ import {
 } from "../lib/catalog-timing";
 import type { TitleType } from "@stremlist/shared/constants";
 import type { MergeableList } from "@stremlist/shared/list-merge";
+import { sourceKey } from "@stremlist/shared/list-merge";
 import type { ProviderId, SourceId } from "@stremlist/shared/providers";
 import {
   PROVIDERS,
@@ -337,8 +338,25 @@ export interface BuiltCatalog {
 }
 
 /**
- * Turn a Provider snapshot into a canonical Catalog (provider order). Without
- * a `cacheKey` (a preview), no cached metadata is reused.
+ * The metadata of the Titles that an Account's saved copy of a Source list
+ * holds, or none. A preview only takes the details of a Title from it: which
+ * Titles a Source list has always comes from its Provider.
+ */
+export async function savedSourceMetas(accountId: string, source: SourceId) {
+  try {
+    const saved = (await getAccountLists(accountId))
+      .flatMap(sourceCaches)
+      .find((cache) => sourceKey(cache.source) === sourceKey(source));
+    return await previousMetas({ ...source, cacheKey: saved?.cacheKey });
+  } catch {
+    return new Map<string, SourceMeta>();
+  }
+}
+
+/**
+ * Turn a Provider snapshot into a canonical Catalog (provider order). A
+ * preview has no `cacheKey`, so it reuses only the metadata that `savedMetas`
+ * gives.
  */
 export async function buildCatalog(
   adapter: ProviderAdapter,
@@ -347,6 +365,8 @@ export async function buildCatalog(
     cacheKey?: string;
     /** Time the ID resolver may spend on entries without an IMDb ID. */
     resolveBudgetMs?: number;
+    /** Metadata to reuse in place of the Catalog cached at `cacheKey`. */
+    savedMetas?: Promise<ReadonlyMap<string, SourceMeta>>;
   },
   ctx: ProviderContext,
 ) {
@@ -381,7 +401,7 @@ export async function buildCatalog(
     { budgetMs: config.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS },
   );
 
-  const previous = await previousMetas(config);
+  const previous = await (config.savedMetas ?? previousMetas(config));
   let imdbFailed = false;
   const enriched = await enrichTitles(
     resolved

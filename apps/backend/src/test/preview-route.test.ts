@@ -14,6 +14,7 @@ import {
   seedAccount,
   seedConnection,
   seedLegacyAccount,
+  seedList,
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
 import { cinemetaWithoutTitles, FakeImdb } from "./helpers/imdb.test-utils.js";
@@ -364,6 +365,64 @@ describe("POST /lists/preview", () => {
     expect(trakt.requests.map(({ path, token }) => ({ path, token }))).toEqual([
       { path: "/users/someone/watchlist", token: null },
     ]);
+  });
+
+  it("reuses the saved details of a List, but shows what its Provider lists now", async () => {
+    const source = { provider: "trakt", sourceRef: "users/someone/watchlist" };
+    const owner = seedAccount();
+    const list = seedList(owner.id, {
+      provider: "trakt",
+      source_ref: source.sourceRef,
+    });
+    const REMOVED = movie("tt0109830", { name: "Forrest Gump" });
+    const enrichedAt = new Date(now - 60_000).toISOString();
+    cache.seed(
+      list.id,
+      [
+        { ...TITLE, enrichedAt },
+        { ...REMOVED, enrichedAt },
+      ],
+      new Date(now),
+      source,
+    );
+    trakt.serve("/users/someone/watchlist", [TITLE, GODFATHER]);
+    const askedTitles = () =>
+      imdb.requests.flatMap(({ variables }) => variables.ids ?? []);
+
+    expect(
+      await (await preview({ accountKey: owner.id, ...source })).json(),
+    ).toMatchObject({
+      ok: true,
+      titleCount: 2,
+      catalogs: [
+        {
+          titles: [
+            { id: TITLE.id, name: TITLE.name },
+            { id: GODFATHER.id, name: GODFATHER.name },
+          ],
+        },
+        { titles: [] },
+      ],
+    });
+    expect(askedTitles()).toEqual([GODFATHER.id]);
+  });
+
+  it("does not reuse the saved details of another Account's List", async () => {
+    const source = { provider: "trakt", sourceRef: "users/someone/watchlist" };
+    const list = seedList(seedAccount().id, {
+      provider: "trakt",
+      source_ref: source.sourceRef,
+    });
+    cache.seed(
+      list.id,
+      [{ ...TITLE, name: "Private", enrichedAt: new Date(now).toISOString() }],
+      new Date(now),
+      source,
+    );
+
+    expect(
+      await (await preview({ accountKey: seedAccount().id, ...source })).json(),
+    ).toMatchObject({ catalogs: [{ titles: [{ name: TITLE.name }] }, {}] });
   });
 
   it("reads through the Connection of a private Account", async () => {

@@ -42,7 +42,12 @@ import { filterCatalog, resolveCatalogSelection } from "./catalog-filters";
 import { sortCatalog } from "./catalog-sort";
 import { getDetectedMetas, selectNewTitlesCatalog } from "./detections";
 import type { BuiltCatalog } from "./lists";
-import { buildCatalog, providerContext, sourceProblemReason } from "./lists";
+import {
+  buildCatalog,
+  providerContext,
+  savedSourceMetas,
+  sourceProblemReason,
+} from "./lists";
 import { mergeListCatalogs } from "./merged-lists";
 import { imdbThumbnail } from "./posters";
 import { queuedAnswer } from "./source-links";
@@ -145,7 +150,7 @@ async function readSource(
 }
 
 async function sharedPreview(
-  request: ListSource,
+  request: ListSource & { connectionAccountId: string | null },
   queue: ReadQueue,
   connection: ConnectionAccess | null,
 ) {
@@ -155,10 +160,23 @@ async function sharedPreview(
   const cached = readings.get(key);
   if (cached) return cached.built;
   const adapter = getProvider(request.provider);
+  const { provider, sourceRef, connectionAccountId } = request;
 
   const built = withReadPriority(
     "interactive",
-    () => buildCatalog(adapter, request, { connection }),
+    () =>
+      buildCatalog(
+        adapter,
+        {
+          provider,
+          sourceRef,
+          savedMetas:
+            connectionAccountId && provider !== "imdb"
+              ? savedSourceMetas(connectionAccountId, { provider, sourceRef })
+              : undefined,
+        },
+        { connection },
+      ),
     queue,
   );
   const reading: Reading = {
