@@ -12,10 +12,14 @@ import {
   db,
   resetRpc,
   rpcCalls,
+  rpcHandlers,
 } from "../../test/helpers/mock-supabase";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { resetR2 } from "../../test/helpers/r2.test-utils";
-import { letterboxdGate } from "../../test/helpers/supabase/letterboxd-gate-rpcs";
+import {
+  letterboxdGate,
+  letterboxdGateRpcs,
+} from "../../test/helpers/supabase/letterboxd-gate-rpcs";
 import { FakeWikidata } from "../../test/helpers/wikidata.test-utils";
 import { forgetResolvedIds, resolveEntries } from "../../titles/resolver";
 import { letterboxdProvider } from "../letterboxd";
@@ -202,6 +206,35 @@ describe("Letterboxd pages read ahead", () => {
     expect(letterboxd.urls.length).toBe(sent);
     expect(sent).toBeLessThan(20);
     expect(await outcome).toMatchObject({ name: "AbortError" });
+  });
+
+  it("sends nothing for pages that wait for the gate when the refresh is cancelled", async () => {
+    serveList(10);
+    const controller = new AbortController();
+    const takeTurn = letterboxdGateRpcs.letterboxd_take_turn;
+    rpcHandlers.set("letterboxd_take_turn", (args) => {
+      if (args.p_priority === "background") controller.abort();
+      return takeTurn(args);
+    });
+    const read = withReadPriority(
+      "interactive",
+      () => letterboxdProvider.fetchSource(LIST, context),
+      readQueue({ maxWaitMs: 60_000 }, controller.signal),
+    ).catch((error: unknown) => error);
+    await untilSettled(read);
+    await untilSettled(background.settle());
+    expect(letterboxd.urls).toEqual([pageUrl(1)]);
+  });
+
+  it("keeps the server awake until the pages ahead of a failure are done", async () => {
+    serveList(10);
+    letterboxd.fail(pageUrl(2), 503);
+    await expect(
+      untilSettled(letterboxdProvider.fetchSource(LIST, context)),
+    ).rejects.toThrow();
+    expect(traffic.open).toBeGreaterThan(0);
+    await untilSettled(background.settle());
+    expect(traffic.open).toBe(0);
   });
 });
 

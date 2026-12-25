@@ -1,3 +1,4 @@
+import { scheduleBackgroundTask } from "../lib/background";
 import { parseSourceLink } from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
 import { createHash } from "node:crypto";
@@ -459,7 +460,9 @@ function pagesAhead(base: string, lastPage: number, forceRefresh?: boolean) {
       next < page + PARALLEL_READS &&
       next >= page
     ) {
-      started.set(next, readWithFreeSlot(next));
+      const read = readWithFreeSlot(next);
+      scheduleBackgroundTask(() => read);
+      started.set(next, read);
       next += 1;
     }
     const read = await started.get(page);
