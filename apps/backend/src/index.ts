@@ -2,6 +2,7 @@ import "./lib/env";
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { logger } from "hono/logger";
+import { logRequest } from "./lib/request-log";
 import { supabase } from "./lib/supabase";
 import { frontendUrl } from "./lib/urls";
 import actions from "./routes/actions";
@@ -16,15 +17,7 @@ import watch from "./routes/watch";
 const app = new Hono();
 
 app.use("*", cors({ origin: "*" }));
-app.use(
-  "*",
-  logger((message, ...rest) => {
-    console.log(
-      message.replace(/(\/oauth\/[^\s?]+)\?\S*/g, "$1?[redacted]"),
-      ...rest,
-    );
-  }),
-);
+app.use("*", logger(logRequest));
 
 app.route("", api);
 app.route("", watch);
