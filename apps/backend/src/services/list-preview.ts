@@ -379,13 +379,15 @@ export function toUnresolvedEntry(entry: SourceEntry) {
 }
 
 async function previewMetas(request: PreviewRequest, read: BuiltCatalog[]) {
-  const metas = mergeListCatalogs(
+  const metas = read.map((built) => built.data.metas);
+  return mergeListCatalogs(
     request,
-    read.map((built) => built.data.metas),
+    request.catalogSettings?.hideUnreleased === "digital"
+      ? await Promise.all(
+          metas.map((source) => withDigitalReleases(source, () => undefined)),
+        )
+      : metas,
   );
-  return request.catalogSettings?.hideUnreleased === "digital"
-    ? withDigitalReleases(metas, () => undefined)
-    : metas;
 }
 
 function catalogMetas(

@@ -155,3 +155,32 @@ it("previews wait for digital release dates only when the List hides by them", a
   expect(await preview("digital")).toEqual([STREAMING.id, CLASSIC.id]);
   expect(lookups).toHaveLength(2);
 });
+
+it("a preview of a merged List checks the recent movies of each Source list", async () => {
+  const recent = (from: number) =>
+    Array.from({ length: 30 }, (_, n) =>
+      movie(`tt92000${from + n}`, { released: daysAgo(10) }),
+    );
+  imdb.watchlists.set("ur12345678", recent(10));
+  imdb.watchlists.set("ur87654321", recent(50));
+  server.use(
+    http.get("https://api.themoviedb.org/3/find/:id", () =>
+      HttpResponse.json({}),
+    ),
+  );
+  const res = await app.request("/lists/preview", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      provider: "imdb",
+      sourceRef: "ur12345678",
+      mergedSources: [{ provider: "imdb", sourceRef: "ur87654321" }],
+      sortOption: "added_at-asc",
+      displayMode: "movie",
+      catalogSettings: { hideUnreleased: "digital" },
+    }),
+  });
+  const { catalogs } = await readJson(res, previewBody);
+  expect(new Set(lookups).size).toBe(60);
+  expect(catalogs.flatMap((row) => row.titles)).toEqual([]);
+});
