@@ -105,3 +105,61 @@ test("on a phone, Home adds a List that saves, installs and survives a reload", 
   await expectNoSidewaysScroll(browser);
   expect(created).toHaveLength(1);
 });
+
+test("on a phone, the page edges follow the dark panel without a restyle of the whole page", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await baseRoutes(browser);
+  await browser.setViewport({ width: 390, height: 844 });
+  await app.open("/");
+  await expect(
+    screen.getByLabel("Paste a link to a watchlist or list"),
+  ).toBeVisible();
+
+  const edges = () =>
+    browser.evaluate(() => {
+      const color = (element: Element | null) =>
+        element && getComputedStyle(element).backgroundColor;
+      return {
+        top: [
+          color(document.documentElement),
+          color(document.querySelector(".edge-top")),
+        ],
+        bottom: [
+          color(document.body),
+          color(document.querySelector(".edge-bottom")),
+        ],
+        theme: document.querySelector<HTMLMetaElement>(
+          'meta[name="theme-color"]',
+        )?.content,
+        inherited:
+          document.documentElement.style.getPropertyValue(
+            "--edge-top-background",
+          ) +
+          document.documentElement.style.getPropertyValue(
+            "--edge-bottom-background",
+          ),
+      };
+    });
+  const ink = "rgb(20, 20, 20)";
+  const paper = "rgb(240, 240, 240)";
+
+  await expect
+    .poll(edges)
+    .toMatchObject({ top: [ink, ink], theme: "#141414", inherited: "" });
+  await browser.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight),
+  );
+  await expect.poll(edges).toEqual({
+    top: [paper, paper],
+    bottom: [paper, paper],
+    theme: "#f0f0f0",
+    inherited: "",
+  });
+  await browser.evaluate(() => window.scrollTo(0, 0));
+  await expect
+    .poll(edges)
+    .toMatchObject({ top: [ink, ink], theme: "#141414", inherited: "" });
+});
