@@ -154,6 +154,18 @@ describe("the list cache that instances share", () => {
     expect(reads).toEqual([]);
   });
 
+  it("drops the shared titles of every earlier refresh when a list is deleted", async () => {
+    for (const name of ["First", "Second", "Third"]) {
+      await writeCachedList(LIST, { metas: [movie("tt0111161", { name })] });
+      await onAnotherInstance();
+      expect(await titles()).toEqual([name]);
+      await onAnotherInstance();
+    }
+    await deleteCachedList(LIST);
+    const kept = [...shared.entries.values()].map(({ value }) => value).join();
+    expect(kept).not.toContain("gzip");
+  });
+
   it("never shares that a list is missing, so a first opening stays new", async () => {
     expect(await titles()).toBeNull();
     await shared.settle();

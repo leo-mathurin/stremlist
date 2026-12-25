@@ -724,6 +724,7 @@ function canReuseGeneration(
 }
 
 async function deleteObsoleteGeneration(listId: string, key: string) {
+  await deleteShared(key);
   try {
     await getR2Client().send(
       new DeleteObjectCommand({
@@ -1074,8 +1075,6 @@ async function removeCachedList(listId: string, checked?: ManifestRead) {
   await Promise.all([
     shareManifest(listId, null),
     deleteShared(current.manifest.catalogKey),
-    current.manifest.previousCatalogKey &&
-      deleteShared(current.manifest.previousCatalogKey),
   ]);
 
   await getR2Client().send(
