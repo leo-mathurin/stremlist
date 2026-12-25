@@ -1,5 +1,6 @@
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
+import { z } from "zod";
 import app from "../../index.js";
 import { forgetDigitalReleases } from "../digital-release";
 import {
@@ -17,6 +18,7 @@ import { cache } from "../../test/helpers/list-cache.test-utils.js";
 import { db, resetRpc } from "../../test/helpers/mock-supabase.js";
 import { useMswServer } from "../../test/helpers/msw.test-utils.js";
 import { resetR2 } from "../../test/helpers/r2.test-utils.js";
+import { resetPreviewReadings } from "../../services/list-preview";
 
 const server = useMswServer();
 useBackgroundTasks();
@@ -33,6 +35,12 @@ const IN_CINEMAS = movie("tt9100002", { released: daysAgo(10) });
 const CLASSIC = movie("tt0111161", { released: "1994-10-14T00:00:00.000Z" });
 const DIGITAL = new Map([[STREAMING.id, daysAgo(20)]]);
 
+const previewBody = z.object({
+  catalogs: z.array(
+    z.object({ titles: z.array(z.object({ id: z.string() })) }),
+  ),
+});
+
 let lookups: string[] = [];
 
 beforeEach(() => {
@@ -41,6 +49,7 @@ beforeEach(() => {
   resetRpc();
   resetR2();
   cache.reset();
+  resetPreviewReadings();
   imdb.reset();
   forgetDigitalReleases();
   imdb.watchlists.set("ur12345678", [STREAMING, IN_CINEMAS, CLASSIC]);
@@ -109,4 +118,40 @@ it("hides recent movies until their digital release, and never serves the dates"
   expect(
     (await catalog(otherAccountId, cinema.id)).map((meta) => meta.id),
   ).toEqual([STREAMING.id, IN_CINEMAS.id, CLASSIC.id]);
+});
+
+it("previews wait for digital release dates only when the List hides by them", async () => {
+  server.use(
+    http.get("https://api.themoviedb.org/3/find/:id", () =>
+      HttpResponse.json({}),
+    ),
+  );
+  const preview = async (hideUnreleased: boolean | "digital") => {
+    const res = await app.request("/lists/preview", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        provider: "imdb",
+        sourceRef: "ur12345678",
+        sortOption: "added_at-asc",
+        displayMode: "movie",
+        catalogSettings: { hideUnreleased },
+      }),
+    });
+    const { catalogs } = await readJson(res, previewBody);
+    return catalogs.flatMap((row) => row.titles.map((title) => title.id));
+  };
+
+  expect(await preview(true)).toEqual([
+    STREAMING.id,
+    IN_CINEMAS.id,
+    CLASSIC.id,
+  ]);
+  expect(lookups).toEqual([]);
+
+  expect(await preview("digital")).toEqual([STREAMING.id, CLASSIC.id]);
+  expect(lookups.sort()).toEqual([STREAMING.id, IN_CINEMAS.id]);
+
+  expect(await preview("digital")).toEqual([STREAMING.id, CLASSIC.id]);
+  expect(lookups).toHaveLength(2);
 });

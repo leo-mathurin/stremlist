@@ -40,6 +40,7 @@ import {
 import { scheduleBackgroundTask } from "../lib/background";
 import { findTranslations } from "../titles/title-translations";
 import { CATALOG_PAGE_SIZE } from "./catalog-pages";
+import { withDigitalReleases } from "../titles/digital-release";
 import { findPosters } from "../titles/title-posters";
 import type { AccountAccess } from "./accounts";
 import { filterCatalog, resolveCatalogSelection } from "./catalog-filters";
@@ -377,11 +378,14 @@ export function toUnresolvedEntry(entry: SourceEntry) {
   } satisfies PreviewUnresolvedEntry;
 }
 
-function previewMetas(request: PreviewRequest, read: BuiltCatalog[]) {
-  return mergeListCatalogs(
+async function previewMetas(request: PreviewRequest, read: BuiltCatalog[]) {
+  const metas = mergeListCatalogs(
     request,
     read.map((built) => built.data.metas),
   );
+  return request.catalogSettings?.hideUnreleased === "digital"
+    ? withDigitalReleases(metas, () => undefined)
+    : metas;
 }
 
 function catalogMetas(
@@ -614,7 +618,7 @@ async function readPreviewSources(request: PreviewRequest) {
 export async function previewList(request: PreviewRequest) {
   const reads = await readPreviewSources(request);
   if (!reads.ok) return reads.answer;
-  const metas = previewMetas(request, reads.read);
+  const metas = await previewMetas(request, reads.read);
   return presentPreview(
     request.connectionAccountId,
     request,
@@ -637,7 +641,7 @@ export async function previewCatalogTitles(
   if (!reads.ok) return reads.answer;
   const matching = catalogMetas(
     request,
-    previewMetas(request, reads.read),
+    await previewMetas(request, reads.read),
     request.catalog,
   );
   const { hidden } = await watchVisibility(

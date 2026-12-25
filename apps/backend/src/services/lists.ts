@@ -353,7 +353,8 @@ export interface BuiltCatalog {
 
 /**
  * Turn a Provider snapshot into a canonical Catalog (provider order). Without
- * a `cacheKey` (a preview), no cached metadata is reused.
+ * a `cacheKey` (a preview), no cached metadata is reused and no digital
+ * release date is looked up: the caller asks for them when it needs them.
  */
 export async function buildCatalog(
   adapter: ProviderAdapter,
@@ -374,9 +375,10 @@ export async function buildCatalog(
     );
     return {
       data: {
-        metas: metas.some((meta) => isRecentMovie(meta))
-          ? await addDigitalReleases(metas, await previousMetas(config))
-          : metas,
+        metas:
+          config.cacheKey && metas.some((meta) => isRecentMovie(meta))
+            ? await addDigitalReleases(metas, await previousMetas(config))
+            : metas,
       },
       deferred: 0,
       unresolvedEntries: [],
@@ -434,7 +436,11 @@ export async function buildCatalog(
     );
   }
   return {
-    data: { metas: await addDigitalReleases(metas, previous) },
+    data: {
+      metas: config.cacheKey
+        ? await addDigitalReleases(metas, previous)
+        : metas,
+    },
     deferred,
     unresolvedEntries,
     withoutMetadata: unknown,
