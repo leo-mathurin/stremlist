@@ -184,8 +184,8 @@ export default function CatalogPreview({
         <PreviewQueued wait={state.wait} />
       ) : state.status === "problem" ? (
         <PreviewMessage
-          tone={state.reason === "unavailable" ? "error" : "info"}
-          onRetry={state.reason === "unavailable" ? retry : undefined}
+          tone={isTemporaryProblem(state.reason) ? "error" : "info"}
+          onRetry={isTemporaryProblem(state.reason) ? retry : undefined}
         >
           {state.source
             ? problemMessage(state.source, state.reason)
@@ -231,6 +231,10 @@ export default function CatalogPreview({
       )}
     </div>
   );
+}
+
+function isTemporaryProblem(reason: SourceProblemReason) {
+  return reason === "unavailable" || reason === "plex_server_unreachable";
 }
 
 function problemMessage(source: SourceId, reason: SourceProblemReason) {
@@ -445,7 +449,7 @@ function PreviewBody({
       {preview.sourceProblems?.map((problem) => (
         <PreviewMessage
           key={`${problem.provider}:${problem.sourceRef}`}
-          tone={problem.reason === "unavailable" ? "error" : "info"}
+          tone={isTemporaryProblem(problem.reason) ? "error" : "info"}
         >
           {`${problemMessage(problem, problem.reason)} Its titles are not in this catalog.`}
         </PreviewMessage>
