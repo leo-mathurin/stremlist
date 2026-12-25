@@ -1,8 +1,10 @@
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
-import { mapWithConcurrency } from "../lib/concurrency";
+import { mapWithConcurrency, shareBatchSlots } from "../lib/concurrency";
 import { LruCache } from "../lib/lru";
 import { providerFetch, RateLimiter } from "../providers/http";
+import type { ReadPriority } from "../providers/read-priority";
+import { currentReadPriority } from "../providers/read-priority";
 import { isProviderEnabled } from "../providers/registry";
 import { fetchTitlesByIds } from "../services/imdb-scraper";
 
@@ -13,6 +15,19 @@ const MEMORY_TTL_MS = 6 * 60 * 60_000;
 const MEMORY_MAX_ENTRIES = 50_000;
 const MEMORY_MAX_WEIGHT = 32 * 1024 * 1024;
 const MAX_CINEMETA_TITLES = 200;
+const IMDB_BATCH_SIZE = 250;
+const IMDB_MIN_BATCH_SIZE = 50;
+const IMDB_BATCHES_PER_READ = 4;
+const runImdbBatches = shareBatchSlots({
+  perRead: IMDB_BATCHES_PER_READ,
+  extraSlots: 9,
+});
+
+function imdbBatchSize(titles: number, priority: ReadPriority) {
+  if (priority === "background") return IMDB_BATCH_SIZE;
+  const share = Math.ceil(titles / IMDB_BATCHES_PER_READ);
+  return Math.min(IMDB_BATCH_SIZE, Math.max(IMDB_MIN_BATCH_SIZE, share));
+}
 
 export type EnrichedMeta = StremioMeta & { enrichedAt: string };
 type PreviousMeta = StremioMeta & { enrichedAt?: string };
@@ -159,23 +174,34 @@ export async function enrichTitles(
 
   if (isProviderEnabled("imdb")) {
     const imdbIds = missing.map((title) => title.imdbId);
-    for (let start = 0; start < imdbIds.length; start += 250) {
-      try {
-        const imdbMetas = await fetchTitlesByIds(
-          imdbIds.slice(start, start + 250),
-        );
-        for (const meta of imdbMetas.values()) {
-          result.set(meta.id, remember(meta));
-        }
-      } catch (error) {
-        options?.onImdbFailure?.();
-        console.error(
-          "IMDb title lookup failed, falling back to Cinemeta:",
-          error instanceof Error ? error.message : error,
-        );
-        break;
-      }
+    const priority = currentReadPriority();
+    const size = imdbBatchSize(imdbIds.length, priority);
+    const batches: string[][] = [];
+    for (let start = 0; start < imdbIds.length; start += size) {
+      batches.push(imdbIds.slice(start, start + size));
     }
+    let failed = false;
+    await runImdbBatches(
+      batches,
+      async (batch) => {
+        if (failed) return;
+        try {
+          const imdbMetas = await fetchTitlesByIds(batch);
+          for (const meta of imdbMetas.values()) {
+            result.set(meta.id, remember(meta));
+          }
+        } catch (error) {
+          if (failed) return;
+          failed = true;
+          options?.onImdbFailure?.();
+          console.error(
+            "IMDb title lookup failed, falling back to Cinemeta:",
+            error instanceof Error ? error.message : error,
+          );
+        }
+      },
+      priority,
+    );
   }
 
   const notFromImdb = missing
