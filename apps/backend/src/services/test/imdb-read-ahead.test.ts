@@ -18,11 +18,13 @@ const server = useMswServer();
 const requests: PageRequest[] = [];
 let active = 0;
 let mostActive = 0;
+let untitledId: string | null = null;
 
 beforeEach(() => {
   requests.length = 0;
   active = 0;
   mostActive = 0;
+  untitledId = null;
 });
 
 const titleId = (index: number) => `tt${String(index).padStart(7, "0")}`;
@@ -79,7 +81,7 @@ function serveList(
           advancedTitleSearch: {
             ...answer,
             edges: answer.edges.map(({ listItem }) => ({
-              node: { title: listItem },
+              node: { title: listItem.id === untitledId ? null : listItem },
             })),
           },
         },
@@ -175,7 +177,22 @@ describe("IMDb pages read ahead", () => {
     expect(idsOf(items)).toEqual(idsUpTo(9_000));
     expect(complete).toBe(true);
     expect(byCursor()).toHaveLength(11);
+    expect(mostActive).toBeLessThanOrEqual(5);
   });
+
+  it.each([10, 1_200])(
+    "reads each rating once when IMDb has no title for rating %i",
+    async (index) => {
+      untitledId = titleId(index);
+      serveList(3_000);
+
+      const { items } = await getImdbRatings("ur12345678");
+
+      expect(idsOf(items)).toEqual(
+        idsUpTo(3_000).filter((id) => id !== untitledId),
+      );
+    },
+  );
 
   it("fails like before and sends nothing new after a failed page", async () => {
     serveList(9_000, (page, { position }) =>

@@ -716,7 +716,10 @@ function readPagesAhead(readPage: ReadPage, offset: number, target: number) {
   }
 
   return {
-    stop: () => stop(new Error("The IMDb read has ended.")),
+    readByCursor(first: number, after: string | null) {
+      stop(new Error("The IMDb read goes on with its cursor."));
+      return run(() => readPage(first, after));
+    },
     async take(start: number, firstTitleId: string) {
       const page = pages.get(start);
       if (!page) return null;
@@ -733,21 +736,24 @@ function readPagesAhead(readPage: ReadPage, offset: number, target: number) {
 
 function pageReader(readPage: ReadPage, readsAhead: boolean) {
   let ahead: ReturnType<typeof readPagesAhead> | null = null;
-  let canStart = readsAhead;
+  let byPosition = readsAhead;
   return {
     startAhead(offset: number, target: number) {
-      if (!canStart) return;
-      canStart = false;
-      ahead = readPagesAhead(readPage, offset, target);
+      if (!byPosition || ahead) return;
+      if (offset === PAGE_SIZE) {
+        ahead = readPagesAhead(readPage, offset, target);
+      } else {
+        byPosition = false;
+      }
     },
     async read(first: number, after: string | null, edges: ImdbEdge[]) {
-      if (ahead && edges.length > 0) {
+      if (!ahead) return readPage(first, after);
+      if (byPosition && edges.length > 0) {
         const page = await ahead.take(edges.length, edges[0].listItem.id);
         if (page) return page;
-        ahead.stop();
-        ahead = null;
+        byPosition = false;
       }
-      return readPage(first, after);
+      return ahead.readByCursor(first, after);
     },
   };
 }
