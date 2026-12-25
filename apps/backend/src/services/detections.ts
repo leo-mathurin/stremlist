@@ -100,8 +100,12 @@ export async function recordSynchronization(
   read: {
     /** When the read started: a slower, older read never wins. */
     startedAt: Date;
-    /** The Connection user the read went through, if any. */
-    connectionUser: string | null;
+    /**
+     * The Connection the read went through, if any, as the check after the
+     * read found it. Never pass values loaded before the read: a late write
+     * of an old user could then replace the new user's history.
+     */
+    connection: HistoryConnection | null;
     onAdded?: (ids: ReadonlySet<string>) => void;
   },
 ) {
@@ -110,20 +114,17 @@ export async function recordSynchronization(
     return key ? [{ key, imdbId: imdbIds.get(entry) ?? null }] : [];
   });
   try {
-    let connection: HistoryConnection | null = null;
-    if (sourceRequiresConnection(source.provider, source.sourceRef)) {
-      const current = (await listConnections(source.accountId)).find(
-        (candidate) => candidate.provider === source.provider,
-      );
-      if (current?.username !== read.connectionUser) return;
-      connection = { user: current.username, connectedAt: current.connectedAt };
-    }
+    const required = sourceRequiresConnection(
+      source.provider,
+      source.sourceRef,
+    );
+    if (required && !read.connection) return;
     const added = await recordHistory(
       source.accountId,
       source,
       keyed,
       read.startedAt,
-      connection,
+      required ? read.connection : null,
       read.onAdded,
     );
     if (added) {

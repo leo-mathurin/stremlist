@@ -26,6 +26,7 @@ import type {
 import { readQueue, withReadPriority } from "../providers/read-priority";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type {
+  ConnectionAccess,
   ProviderAdapter,
   ProviderContext,
   SourceEntry,
@@ -52,7 +53,7 @@ import { CATALOG_PAGE_SIZE, LARGE_CATALOG_SIZE } from "./catalog-pages";
 import type { CatalogSort } from "./catalog-sort";
 import { sortCatalog } from "./catalog-sort";
 import type { KnownAuthorizations } from "./connection-identity";
-import { isCurrentConnection } from "./connection-identity";
+import { readCurrentConnection } from "./connection-identity";
 import { deleteConnection, getConnectionAccess } from "./connections";
 import type { OwnedConnectionAccess } from "./connections";
 import { recordSynchronization } from "./detections";
@@ -306,10 +307,27 @@ function toSourceMeta(
   return linked;
 }
 
-async function previousMetas(config: SourceId & { cacheKey?: string }) {
+async function previousMetas(
+  config: SourceId & { cacheKey?: string },
+  connection: ConnectionAccess | null,
+) {
   const previous = new Map<string, SourceMeta>();
   const cached = config.cacheKey
-    ? await getCachedList(config.cacheKey, config)
+    ? await getCachedList(
+        config.cacheKey,
+        config,
+        connection
+          ? {
+              accountId: connection.accountId,
+              byProvider: new Map([
+                [
+                  connection.provider,
+                  { authorization: connection.authorization },
+                ],
+              ]),
+            }
+          : undefined,
+      )
     : null;
   for (const meta of cached?.data.metas ?? []) previous.set(meta.id, meta);
   return previous;
@@ -360,7 +378,10 @@ export async function buildCatalog(
     return {
       data: {
         metas: metas.some((meta) => isRecentMovie(meta))
-          ? await addDigitalReleases(metas, await previousMetas(config))
+          ? await addDigitalReleases(
+              metas,
+              await previousMetas(config, ctx.connection),
+            )
           : metas,
       },
       deferred: 0,
@@ -381,7 +402,7 @@ export async function buildCatalog(
     { budgetMs: config.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS },
   );
 
-  const previous = await previousMetas(config);
+  const previous = await previousMetas(config, ctx.connection);
   let imdbFailed = false;
   const enriched = await enrichTitles(
     resolved
@@ -535,7 +556,10 @@ async function readAndCacheList(
     throw error;
   }
 
-  if (connection && !(await isCurrentConnection(connection.identity))) {
+  const checkedConnection = connection
+    ? await readCurrentConnection(connection.identity)
+    : null;
+  if (connection && !checkedConnection) {
     throw new ConnectionExpiredError(source.provider);
   }
   const { data, deferred } = built;
@@ -577,7 +601,7 @@ async function readAndCacheList(
           built.imdbIds,
           {
             startedAt,
-            connectionUser: connection?.username ?? null,
+            connection: checkedConnection,
             onAdded: read.onNewTitles
               ? (ids) => {
                   if (!signal.aborted) {

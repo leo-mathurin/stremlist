@@ -238,6 +238,42 @@ describe("Stremio hot path request counts and etag validation", () => {
     expect(spy.answers[4]).toEqual({ etag: firstAnswer.etag });
   });
 
+  it("reads the connection row twice for one refresh of a private list: to load it, and to check it before publishing", async () => {
+    const account = seedAccount();
+    seedConnection(account.id, "trakt");
+    seedList(account.id, {
+      id: LIST_IDS[0],
+      provider: "trakt",
+      source_ref: TRAKT_REF,
+    });
+    cache.seed(
+      LIST_IDS[0],
+      [SHAWSHANK],
+      new Date(Date.now() - 8 * 24 * 60 * 60_000),
+      { provider: "trakt", sourceRef: TRAKT_REF },
+    );
+    imdb.titles.set(SHAWSHANK.id, SHAWSHANK);
+    trakt.serve("/users/me/watchlist", [SHAWSHANK]);
+
+    clearLog();
+    const res = await app.request(
+      `/${account.id}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,
+    );
+    expect((await readJson(res, metasBody)).metas.map((m) => m.id)).toEqual([
+      SHAWSHANK.id,
+    ]);
+    await background.settle();
+
+    expect(
+      [...r2Objects.keys()].filter((key) => key.includes("/history/")),
+    ).toHaveLength(1);
+    expect(
+      postgrestRequests
+        .filter((r) => r.method === "GET" && r.table === "connections")
+        .map((r) => new URLSearchParams(r.query).get("select")),
+    ).toEqual(["*", "authorization_version,provider_username,created_at"]);
+  });
+
   it("adds one list_sync_status query per Plex source on /catalog, /manifest.json and matching /meta (zero on /meta miss)", async () => {
     const account = seedAccount();
     seedConnection(account.id, "plex", {
