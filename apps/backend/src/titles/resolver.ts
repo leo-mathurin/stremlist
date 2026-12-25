@@ -2,11 +2,13 @@ import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
 import { LruCache } from "../lib/lru";
 import { supabase } from "../lib/supabase";
 import { isProviderEnabled } from "../providers/kill-switch";
+import { currentReadPriority, withFreeSlots } from "../providers/read-priority";
 import type {
   ProviderAdapter,
   ResolutionKey,
   SourceEntry,
 } from "../providers/types";
+import { SourceBusyError } from "../providers/types";
 
 const UNRESOLVED_RETRY_MS = 24 * 60 * 60_000;
 const MAX_STRATEGY_ENTRIES_PER_REFRESH = 300;
@@ -189,30 +191,55 @@ export async function resolveEntries(
         1,
         Math.min(STRATEGY_CHUNK, strategy.batchSize ?? STRATEGY_CHUNK),
       );
-      for (let offset = 0; offset < remaining.length; offset += chunkSize) {
+      let parallel =
+        currentReadPriority() === "interactive"
+          ? (strategy.parallelBatches ?? 1)
+          : 1;
+      let waiting = remaining;
+      while (waiting.length > 0) {
         if (Date.now() - startedAt > options.budgetMs) {
-          for (const { index } of remaining.slice(offset)) retry.add(index);
+          for (const { index } of waiting) retry.add(index);
           break;
         }
-        const chunk = remaining.slice(offset, offset + chunkSize);
-        try {
-          const found = await strategy.resolve(
-            chunk.map(({ index }) => entries[index]),
-          );
-          for (const [position, imdbId] of found) {
-            const item = position >= 0 ? chunk.at(position) : undefined;
-            if (!item) continue;
-            if (imdbId === null) retry.add(item.index);
-            else if (IMDB_TITLE_ID_PATTERN.test(imdbId)) {
-              results.set(item.index, { imdbId, strategy: strategy.name });
+        const chunks = Array.from({ length: parallel }, (_, position) =>
+          waiting.slice(position * chunkSize, (position + 1) * chunkSize),
+        ).filter((chunk) => chunk.length > 0);
+        waiting = waiting.slice(parallel * chunkSize);
+        const reads = await Promise.allSettled(
+          chunks.map((chunk, position) => {
+            const read = async () =>
+              strategy.resolve(chunk.map(({ index }) => entries[index]));
+            return position === 0 ? read() : withFreeSlots(read);
+          }),
+        );
+        const noSlot: typeof remaining = [];
+        let failed = false;
+        for (const [position, chunk] of chunks.entries()) {
+          const read = reads[position];
+          if (read.status === "fulfilled") {
+            for (const [offset, imdbId] of read.value) {
+              const item = offset >= 0 ? chunk.at(offset) : undefined;
+              if (!item) continue;
+              if (imdbId === null) retry.add(item.index);
+              else if (IMDB_TITLE_ID_PATTERN.test(imdbId)) {
+                results.set(item.index, { imdbId, strategy: strategy.name });
+              }
             }
+          } else if (position > 0 && read.reason instanceof SourceBusyError) {
+            noSlot.push(...chunk);
+          } else {
+            failed = true;
+            console.error(
+              `ID resolver strategy ${strategy.name} failed:`,
+              read.reason instanceof Error ? read.reason.message : read.reason,
+            );
+            for (const { index } of chunk) retry.add(index);
           }
-        } catch (error) {
-          console.error(
-            `ID resolver strategy ${strategy.name} failed:`,
-            error instanceof Error ? error.message : error,
-          );
-          for (const { index } of remaining.slice(offset)) retry.add(index);
+        }
+        waiting = [...noSlot, ...waiting];
+        if (noSlot.length > 0) parallel = 1;
+        if (failed) {
+          for (const { index } of waiting) retry.add(index);
           break;
         }
       }

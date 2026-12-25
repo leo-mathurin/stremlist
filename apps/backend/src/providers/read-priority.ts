@@ -70,6 +70,15 @@ export function withReadPriority<T>(
   return storage.run({ priority, queue }, read);
 }
 
+/**
+ * Run a part of a read with the send slots that are free now. It never goes
+ * before someone who waits: without a free slot, it fails with a
+ * `SourceBusyError`.
+ */
+export function withFreeSlots<T>(read: () => Promise<T>) {
+  return withReadPriority("background", read, readQueue({ maxWaitMs: 0 }));
+}
+
 /** Reads started outside withReadPriority are interactive. */
 export function currentReadPriority() {
   return storage.getStore()?.priority ?? "interactive";
