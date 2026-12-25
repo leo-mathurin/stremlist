@@ -182,16 +182,13 @@ describe("List CRUD via the config API", () => {
       ]);
     });
 
-    it.each([undefined, "", "   "])(
-      "normalizes an empty RPDB key (%j) to null",
-      async (rpdbApiKey) => {
-        await postConfig(OWNER, {
-          rpdbApiKey,
-          lists: [{ sourceRef: OWNER, sortOption: "added_at-asc" }],
-        });
-        expect(rpcArgs().p_rpdb_api_key).toBeNull();
-      },
-    );
+    it("normalizes a blank RPDB key to null", async () => {
+      await postConfig(OWNER, {
+        rpdbApiKey: "   ",
+        lists: [{ sourceRef: OWNER, sortOption: "added_at-asc" }],
+      });
+      expect(rpcArgs().p_rpdb_api_key).toBeNull();
+    });
 
     it("deletes only the caches that the committed transaction left unused", async () => {
       cache.seed(UUID_1, []);

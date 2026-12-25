@@ -227,7 +227,8 @@ describe("simkl actions", () => {
         AbortSignal.timeout(60_000),
       );
       expect(lastPost().path).toBe("/sync/history");
-      expect(timeouts.mock.calls.slice(startedBeforeSlot)).toEqual([[15_000]]);
+      expect(startedBeforeSlot).toBe(1);
+      expect(timeouts.mock.calls).toEqual([[60_000], [15_000]]);
     } finally {
       limits.post = previous;
       timeouts.mockRestore();

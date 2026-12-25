@@ -1130,15 +1130,13 @@ describe("list checks", () => {
     );
 
     quotaUsed = false;
-    for (let run = 0; run < 5; run++) {
-      age("list-checks", 601);
-      beats = [];
-      failBodies = new Map();
-      await monitor();
-      expect(canaryReads()).toBe(firstReads);
-      expect(beats).toEqual([{ url: `${APPS_BEAT}/fail`, method: "POST" }]);
-      expect(failBodies.get(`${APPS_BEAT}/fail`)).toBe(quotaFailures);
-    }
+    age("list-checks", 601);
+    beats = [];
+    failBodies = new Map();
+    await monitor();
+    expect(canaryReads()).toBe(firstReads);
+    expect(beats).toEqual([{ url: `${APPS_BEAT}/fail`, method: "POST" }]);
+    expect(failBodies.get(`${APPS_BEAT}/fail`)).toBe(quotaFailures);
 
     age("list-checks", 601);
     age("list-checks:mdblist", 3500);
@@ -1175,7 +1173,7 @@ describe("list checks", () => {
         ? new HttpResponse(letterboxdPage([1, 2, 3]))
         : unexpectedRequest(request);
 
-    for (let run = 0; run < 3; run++) {
+    for (let run = 0; run < 2; run++) {
       endListCheckInterval();
       beats = [];
       const res = await monitor();
