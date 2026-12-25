@@ -143,6 +143,9 @@ function imdbWorld() {
 
 type Answer = (request: Request) => Response | Promise<Response>;
 
+const rateLimited = () =>
+  new HttpResponse(null, { status: 429, headers: { "Retry-After": "3600" } });
+
 const healthyLetterboxd: Answer = (request) =>
   request.url === OFFICIAL_LIST
     ? new HttpResponse(
@@ -724,7 +727,7 @@ describe("Provider outages", () => {
       "a rate limit",
       JUSTWATCH_PROBE,
       () => {
-        justwatch = () => new HttpResponse(null, { status: 429 });
+        justwatch = () => rateLimited();
       },
     ],
     [
@@ -784,7 +787,7 @@ describe("Provider outages", () => {
     justwatch = () => new HttpResponse(null, { status: 503 });
     await monitor();
     await monitor();
-    justwatch = () => new HttpResponse(null, { status: 429 });
+    justwatch = () => rateLimited();
     await monitor();
     expect(await outages()).toEqual(["justwatch"]);
   });
@@ -1109,7 +1112,10 @@ describe("list checks", () => {
       http.get("https://api.mdblist.com/*", ({ request }) => {
         if (!quotaUsed || !isCanaryRead(request.url)) return undefined;
         tick();
-        return HttpResponse.json({ error: "Rate limit" }, { status: 429 });
+        return HttpResponse.json(
+          { error: "Rate limit" },
+          { status: 429, headers: { "Retry-After": "3600" } },
+        );
       }),
     );
     const canaryReads = () => requests.filter(isCanaryRead).length;

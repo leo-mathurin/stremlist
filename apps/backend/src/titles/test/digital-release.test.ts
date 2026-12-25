@@ -10,6 +10,7 @@ import {
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { movie } from "../../test/helpers/account.fixture";
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
+import { onFakeClock } from "../../test/helpers/clock.test-utils";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import type { DigitalRelease } from "../digital-release";
 import {
@@ -164,18 +165,24 @@ describe("withDigitalReleases", () => {
       movie(`tt${100 + index}`, { released: iso(NOW - 30 * DAY) }),
     );
     const upcoming = movie("tt99", { released: iso(NOW + DAY) });
-    const first = await withDigitalReleases(
-      [upcoming, ...movies],
-      () => undefined,
-      NOW,
-    );
+    const lookUp = (
+      metas: StremioMeta[],
+      previous: (id: string) => DigitalRelease | undefined,
+      now: number,
+    ) =>
+      onFakeClock(async () => {
+        const checked = await withDigitalReleases(metas, previous, now);
+        await background.settle();
+        return checked;
+      });
+    const first = await lookUp([upcoming, ...movies], () => undefined, NOW);
     expect(lookups.sort()).toEqual(movies.slice(0, 50).map((meta) => meta.id));
 
     lookups = [];
     const known = new Map<string, StremioMeta & DigitalRelease>(
       first.map((meta) => [meta.id, meta]),
     );
-    await withDigitalReleases(movies, (id) => known.get(id), NOW + DAY);
+    await lookUp(movies, (id) => known.get(id), NOW + DAY);
     expect(lookups).toEqual(
       expect.arrayContaining(movies.slice(50).map((meta) => meta.id)),
     );
