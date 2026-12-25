@@ -44,8 +44,9 @@ import { getDetectedMetas, selectNewTitlesCatalog } from "./detections";
 import type { BuiltCatalog } from "./lists";
 import {
   buildCatalog,
+  previousMetas,
   providerContext,
-  savedSourceMetas,
+  savedSourceKey,
   sourceProblemReason,
 } from "./lists";
 import { mergeListCatalogs } from "./merged-lists";
@@ -154,13 +155,24 @@ async function sharedPreview(
   queue: ReadQueue,
   connection: ConnectionAccess | null,
 ) {
-  const scope = connection ? await connectionScope(connection) : "public";
-  const key = `${scope}:${request.provider}:${request.sourceRef}`;
-
-  const cached = readings.get(key);
-  if (cached) return cached.built;
-  const adapter = getProvider(request.provider);
   const { provider, sourceRef, connectionAccountId } = request;
+  const source = `${provider}:${sourceRef}`;
+  const sharedKey = `${connection ? await connectionScope(connection) : "public"}:${source}`;
+  const savedKey = `saved:${connectionAccountId}:${source}`;
+  const recent = () =>
+    (connection ? undefined : readings.get(savedKey)) ??
+    readings.get(sharedKey);
+
+  const cached = recent();
+  if (cached) return cached.built;
+  const cacheKey =
+    connectionAccountId && provider !== "imdb"
+      ? await savedSourceKey(connectionAccountId, { provider, sourceRef })
+      : undefined;
+  const readMeanwhile = recent();
+  if (readMeanwhile) return readMeanwhile.built;
+  const key = cacheKey && !connection ? savedKey : sharedKey;
+  const adapter = getProvider(request.provider);
 
   const built = withReadPriority(
     "interactive",
@@ -170,10 +182,9 @@ async function sharedPreview(
         {
           provider,
           sourceRef,
-          savedMetas:
-            connectionAccountId && provider !== "imdb"
-              ? savedSourceMetas(connectionAccountId, { provider, sourceRef })
-              : undefined,
+          savedMetas: cacheKey
+            ? previousMetas({ provider, sourceRef, cacheKey })
+            : undefined,
         },
         { connection },
       ),

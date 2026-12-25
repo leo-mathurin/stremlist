@@ -409,7 +409,8 @@ describe("POST /lists/preview", () => {
 
   it("does not reuse the saved details of another Account's List", async () => {
     const source = { provider: "trakt", sourceRef: "users/someone/watchlist" };
-    const list = seedList(seedAccount().id, {
+    const owner = seedAccount();
+    const list = seedList(owner.id, {
       provider: "trakt",
       source_ref: source.sourceRef,
     });
@@ -420,9 +421,31 @@ describe("POST /lists/preview", () => {
       source,
     );
 
-    expect(
-      await (await preview({ accountKey: seedAccount().id, ...source })).json(),
-    ).toMatchObject({ catalogs: [{ titles: [{ name: TITLE.name }] }, {}] });
+    for (const [accountKey, name] of [
+      [owner.id, "Private"],
+      [seedAccount().id, TITLE.name],
+      [undefined, TITLE.name],
+    ]) {
+      expect(
+        await (await preview({ accountKey, ...source })).json(),
+      ).toMatchObject({ catalogs: [{ titles: [{ name }] }, {}] });
+    }
+  });
+
+  it("reads a saved public List again once its Account is connected", async () => {
+    const source = { provider: "trakt", sourceRef: "users/someone/watchlist" };
+    const owner = seedAccount();
+    seedList(owner.id, { provider: "trakt", source_ref: source.sourceRef });
+    const tokens = () =>
+      trakt.requestsOf("/users/someone/watchlist").map(({ token }) => token);
+
+    await preview({ accountKey: owner.id, ...source });
+    await preview({ accountKey: owner.id, ...source });
+    expect(tokens()).toEqual([null]);
+
+    seedConnection(owner.id, "trakt", { accessToken: "token-of-owner" });
+    await preview({ accountKey: owner.id, ...source });
+    expect(tokens()).toEqual([null, "token-of-owner"]);
   });
 
   it("reads through the Connection of a private Account", async () => {

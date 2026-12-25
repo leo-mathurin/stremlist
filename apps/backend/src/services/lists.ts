@@ -307,7 +307,12 @@ function toSourceMeta(
   return linked;
 }
 
-async function previousMetas(config: SourceId & { cacheKey?: string }) {
+/**
+ * The metadata of the Titles in the Catalog cached at `cacheKey`. It gives
+ * only the details of a Title: which Titles a Source list has always comes
+ * from its Provider.
+ */
+export async function previousMetas(config: SourceId & { cacheKey?: string }) {
   const previous = new Map<string, SourceMeta>();
   const cached = config.cacheKey
     ? await getCachedList(config.cacheKey, config)
@@ -337,19 +342,14 @@ export interface BuiltCatalog {
   imdbIds: ReadonlyMap<SourceEntry, string>;
 }
 
-/**
- * The metadata of the Titles that an Account's saved copy of a Source list
- * holds, or none. A preview only takes the details of a Title from it: which
- * Titles a Source list has always comes from its Provider.
- */
-export async function savedSourceMetas(accountId: string, source: SourceId) {
+/** Where an Account keeps its saved Catalog of a Source list, if it has one. */
+export async function savedSourceKey(accountId: string, source: SourceId) {
   try {
-    const saved = (await getAccountLists(accountId))
+    return (await getAccountLists(accountId))
       .flatMap(sourceCaches)
-      .find((cache) => sourceKey(cache.source) === sourceKey(source));
-    return await previousMetas({ ...source, cacheKey: saved?.cacheKey });
+      .find((cache) => sourceKey(cache.source) === sourceKey(source))?.cacheKey;
   } catch {
-    return new Map<string, SourceMeta>();
+    return undefined;
   }
 }
 
