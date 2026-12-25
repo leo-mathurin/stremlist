@@ -1,3 +1,4 @@
+import type { Tables } from "@stremlist/shared/database";
 import type { ProviderId, SourceId } from "@stremlist/shared/providers";
 import { isProviderId } from "@stremlist/shared/providers";
 import { supabase } from "../lib/supabase";
@@ -58,24 +59,36 @@ export function listReadQueueMark(source: SourceId & { listId: string }) {
   };
 }
 
-/**
- * The waiting reads of each List, by List ID: the Provider and when the
- * read should end, from the latest current estimate of its Source lists.
- * Lists that wait for nothing are left out, also when the estimates cannot
- * be read.
- */
+/** The `list_read_queue` columns that `toReadQueue` reads. */
+export const READ_QUEUE_COLUMNS = "list_id, provider, ready_at, updated_at";
+
+export type ReadQueueRow = Pick<
+  Tables<"list_read_queue">,
+  "list_id" | "provider" | "ready_at" | "updated_at"
+>;
+
+/** `toReadQueue` of these Lists, empty when the estimates cannot be read. */
 export async function getListReadQueue(listIds: string[]) {
   if (listIds.length === 0) return {};
   const { data, error } = await supabase
     .from("list_read_queue")
-    .select("list_id, provider, ready_at, updated_at")
+    .select(READ_QUEUE_COLUMNS)
     .in("list_id", listIds);
   if (error) {
     console.error("Failed to read list queue estimates:", error.message);
     return {};
   }
+  return toReadQueue(data);
+}
+
+/**
+ * The waiting reads of each List, by List ID: the Provider and when the
+ * read should end, from the latest current estimate of its Source lists.
+ * Lists that wait for nothing are left out.
+ */
+export function toReadQueue(rows: ReadQueueRow[]) {
   const queue = new Map<string, { provider: ProviderId; readyAt: string }>();
-  for (const row of data) {
+  for (const row of rows) {
     if (Date.now() - Date.parse(row.updated_at) > STALE_AFTER_MS) continue;
     if (!isProviderId(row.provider)) continue;
     const current = queue.get(row.list_id);

@@ -6,6 +6,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { providerParam } from "../../services/account-config";
 import type { AccountAccess } from "../../services/accounts";
+import { readAccountPage } from "../../services/account-page";
 import { resolveAccountKey } from "../../services/accounts";
 
 /** `/:accountKey/…`: a private Account ID or a Legacy alias. */
@@ -23,6 +24,10 @@ type PrivateAccess = AccountAccess & { via: "private" };
 
 function notFound(c: Context, error: string) {
   return c.json({ error }, 404);
+}
+
+function unknownKey(c: Context) {
+  return notFound(c, "Addon not found. Install it first.");
 }
 
 /** The 404 answer of `requireAccess`. */
@@ -51,5 +56,10 @@ export async function requireAccess(
   if (privateOnly) {
     return access?.via === "private" ? access : notFound(c, "Addon not found.");
   }
-  return access ?? notFound(c, "Addon not found. Install it first.");
+  return access ?? unknownKey(c);
+}
+
+/** `readAccountPage`, or the same 404 answer as `requireAccess`. */
+export async function requireAccountPage(c: Context, key: string) {
+  return (await readAccountPage(key)) ?? unknownKey(c);
 }

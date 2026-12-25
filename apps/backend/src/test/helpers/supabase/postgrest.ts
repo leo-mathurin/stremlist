@@ -98,10 +98,12 @@ function filterOf(column: string, expression: string) {
   return negated ? (row: Row) => !matches(row) : matches;
 }
 
-function orderOf(builder: MockQueryBuilder, order: string) {
+function orderOf(builder: MockQueryBuilder, order: string, relation?: string) {
   for (const term of order.split(",")) {
     const [column, direction] = term.split(".");
-    builder.order(column, { ascending: direction !== "desc" });
+    const options = { ascending: direction !== "desc" };
+    if (relation) builder.orderEmbedded(relation, column, options);
+    else builder.order(column, options);
   }
 }
 
@@ -206,6 +208,10 @@ async function tableQuery(db: InMemoryDB, table: string, request: Request) {
   }
   for (const [name, value] of params) {
     if (RESERVED.has(name) || name === "on_conflict") continue;
+    if (name.endsWith(".order")) {
+      orderOf(builder, value, name.slice(0, -".order".length));
+      continue;
+    }
     builder.where(filterOf(name, value));
   }
   const order = params.get("order");

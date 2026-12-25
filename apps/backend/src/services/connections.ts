@@ -120,6 +120,10 @@ export interface KnownConnections extends KnownAuthorizations {
   readFailed: boolean;
 }
 
+/** The `connections` columns that `toKnownConnections` reads. */
+export const KNOWN_CONNECTION_COLUMNS =
+  "provider, provider_username, created_at, needs_renewal_since, authorization_version";
+
 /**
  * Every Connection with its authorization, in one read. Server side only:
  * the authorizations must never reach the browser. Never throws.
@@ -127,17 +131,32 @@ export interface KnownConnections extends KnownAuthorizations {
 export async function readKnownConnections(accountId: string) {
   const { data, error } = await supabase
     .from("connections")
-    .select(
-      "provider, provider_username, created_at, needs_renewal_since, authorization_version",
-    )
+    .select(KNOWN_CONNECTION_COLUMNS)
     .eq("account_id", accountId);
   if (error) {
     console.error(`Failed to list connections of ${accountId}:`, error.message);
   }
+  return toKnownConnections(accountId, data);
+}
+
+/** The Connections in these rows, or a failed read when they are null. */
+export function toKnownConnections(
+  accountId: string,
+  rows:
+    | Pick<
+        Tables<"connections">,
+        | "provider"
+        | "provider_username"
+        | "created_at"
+        | "needs_renewal_since"
+        | "authorization_version"
+      >[]
+    | null,
+) {
   const known: KnownConnections = {
     accountId,
     byProvider: new Map(
-      (data ?? []).flatMap((row) =>
+      (rows ?? []).flatMap((row) =>
         isProviderId(row.provider)
           ? [
               [
@@ -153,7 +172,7 @@ export async function readKnownConnections(accountId: string) {
           : [],
       ),
     ),
-    readFailed: !!error,
+    readFailed: rows === null,
   };
   return known;
 }

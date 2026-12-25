@@ -37,7 +37,9 @@ import type { KnownConnections } from "./connections";
 import { listConnections, readKnownConnections } from "./connections";
 import { getNewTitlesSummary } from "./detections";
 import { normalizeImdbUserId } from "./imdb-scraper";
-import { getListReadQueue } from "./read-queue";
+import type { ReadQueueRow } from "./read-queue";
+import { getListReadQueue, toReadQueue } from "./read-queue";
+import type { RecordedStatuses } from "./sync-status";
 import { getListSyncStatuses } from "./sync-status";
 
 export const providerParam = z.enum(PROVIDER_IDS);
@@ -290,6 +292,9 @@ export async function knownConnections(access: AccountAccess) {
     : undefined;
 }
 
+/** What one read of the Account recorded about its Lists. */
+type RecordedSync = RecordedStatuses & { queue: ReadQueueRow[] };
+
 function publicConnections(known: KnownConnections) {
   // WARNING: the browser gets this. Never spread: it would leak `authorization`.
   return [...known.byProvider].map(([provider, connection]) => ({
@@ -300,26 +305,26 @@ function publicConnections(known: KnownConnections) {
   }));
 }
 
-async function shownConnections(
-  access: AccountAccess,
-  known?: KnownConnections,
-) {
-  if (access.via !== "private") return [];
-  return known ? publicConnections(known) : listConnections(access.account.id);
-}
-
-/** The sync status of these Lists and the Account's Connections. */
+/**
+ * The sync status of these Lists and the Account's Connections. What the
+ * database records about the Lists is read here unless `recorded` has it.
+ */
 export async function syncSnapshot(
-  access: AccountAccess,
   lists: ConfigList[],
   known?: KnownConnections,
+  recorded?: RecordedSync,
 ) {
-  const [statuses, connections, readQueue] = await Promise.all([
-    getListSyncStatuses(lists, known),
-    shownConnections(access, known),
-    getListReadQueue(lists.map((list) => list.id)),
+  const [statuses, readQueue] = await Promise.all([
+    getListSyncStatuses(lists, known, recorded),
+    recorded
+      ? toReadQueue(recorded.queue)
+      : getListReadQueue(lists.map((list) => list.id)),
   ]);
-  return { ...statuses, connections, readQueue };
+  return {
+    ...statuses,
+    connections: known ? publicConnections(known) : [],
+    readQueue,
+  };
 }
 
 /**
@@ -331,10 +336,11 @@ export async function configSnapshot(
   access: AccountAccess,
   lists: ConfigList[],
   known?: KnownConnections,
+  recorded?: RecordedSync,
 ) {
   const [withGenres, sync, summary] = await Promise.all([
     withAvailableGenres(lists, known),
-    syncSnapshot(access, lists, known),
+    syncSnapshot(lists, known, recorded),
     getNewTitlesSummary(access, lists, known),
   ]);
   return { lists: withGenres, sync, summary };

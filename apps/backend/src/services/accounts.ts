@@ -146,28 +146,41 @@ export function mapAccount(row: AccountRowFields) {
   return account;
 }
 
+/** How an Addon URL key reaches its Account, and the column that holds it. */
+export function accountKeyLookup(key: string) {
+  if (ACCOUNT_ID_PATTERN.test(key)) {
+    return { via: "private", column: "id" } as const;
+  }
+  if (LEGACY_ALIAS_PATTERN.test(key)) {
+    return { via: "legacy", column: "legacy_imdb_user_id" } as const;
+  }
+  return null;
+}
+
+/**
+ * The access that a found Account row gives. An Account that has a Legacy
+ * alias is reachable only through that alias, so its internal ID is never a
+ * second way in.
+ */
+export function accessTo(row: AccountRowFields | null, via: AddonAccess) {
+  if (!row || (via === "private" && row.legacy_imdb_user_id)) return null;
+  return { account: mapAccount(row), via } satisfies AccountAccess;
+}
+
 /**
  * Find the Account behind an Addon URL key: a generated Account ID or a
- * Legacy alias. An Account that has a Legacy alias is reachable only through
- * that alias, so its internal ID is never a second way in.
+ * Legacy alias.
  */
 export async function resolveAccountKey(key: string) {
-  const via = ACCOUNT_ID_PATTERN.test(key)
-    ? "private"
-    : LEGACY_ALIAS_PATTERN.test(key)
-      ? "legacy"
-      : null;
-  if (!via) return null;
+  const lookup = accountKeyLookup(key);
+  if (!lookup) return null;
   const { data, error } = await supabase
     .from("accounts")
     .select("*")
-    .eq(via === "private" ? "id" : "legacy_imdb_user_id", key)
+    .eq(lookup.column, key)
     .maybeSingle();
   if (error) throw error;
-  if (!data || (via === "private" && data.legacy_imdb_user_id)) {
-    return null;
-  }
-  return { account: mapAccount(data), via } satisfies AccountAccess;
+  return accessTo(data, lookup.via);
 }
 
 /**
@@ -259,7 +272,7 @@ function toStoredLists(lists: ListInput[]) {
   }));
 }
 
-function mapLists(rows: unknown) {
+export function mapLists(rows: unknown) {
   return z
     .array(listRowSchema)
     .parse(rows)
