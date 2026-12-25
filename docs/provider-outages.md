@@ -80,7 +80,9 @@ nothing.
 Provider has no outage, when it is unavailable, when the last counted probe is
 more than one hour old (the monitor stopped), or when the table cannot be read.
 The configure page asks again every 2 minutes while it is visible. A failed
-request keeps the last answer.
+request keeps the last answer. The Vercel CDN keeps a complete answer for one
+minute, so a change can show up one minute later. It never keeps an answer
+made while the outages or the Letterboxd gate could not be read.
 
 ## List checks
 

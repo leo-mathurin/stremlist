@@ -1,4 +1,5 @@
 import type { ProviderId } from "@stremlist/shared/providers";
+import { PROVIDER_IDS } from "@stremlist/shared/providers";
 import { isProviderEnabled } from "./kill-switch";
 import { letterboxdReadStatus } from "./letterboxd-gate";
 
@@ -12,6 +13,25 @@ export async function isProviderAvailable(id: ProviderId) {
   if (!isProviderEnabled(id)) return false;
   if (id === "letterboxd") return !(await letterboxdReadStatus())?.halted;
   return true;
+}
+
+/**
+ * The Availability of every Provider. `confirmed` is false when Letterboxd's
+ * gate could not be read: it then counts as available, but only for now.
+ */
+export async function providerAvailability() {
+  const letterboxd = isProviderEnabled("letterboxd")
+    ? await letterboxdReadStatus()
+    : undefined;
+  return {
+    available: new Set(
+      PROVIDER_IDS.filter(
+        (id) =>
+          isProviderEnabled(id) && !(id === "letterboxd" && letterboxd?.halted),
+      ),
+    ),
+    confirmed: letterboxd !== null,
+  };
 }
 
 /** Check both reasons to skip a probe with one snapshot of the gate. */

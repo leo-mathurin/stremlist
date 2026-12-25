@@ -67,8 +67,8 @@ function isProviderId(value: string): value is ProviderId {
 
 /**
  * When each Provider's current outage started, for the Providers that have
- * one. When the outages cannot be read, none is reported: the configure page
- * must never claim an outage that it cannot confirm.
+ * one, or null when the outages cannot be read. The configure page must never
+ * claim an outage that it cannot confirm, so the caller then reports none.
  */
 export async function currentProviderOutages(now = Date.now()) {
   try {
@@ -89,6 +89,6 @@ export async function currentProviderOutages(now = Date.now()) {
       "Could not read Provider outages:",
       error instanceof Error ? error.message : error,
     );
-    return {};
+    return null;
   }
 }

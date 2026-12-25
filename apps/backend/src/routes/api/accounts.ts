@@ -80,6 +80,10 @@ const accounts = new Hono()
       return c.json({ activeUsers: 0 });
     }
 
+    c.header(
+      "Vercel-CDN-Cache-Control",
+      "public, s-maxage=300, stale-while-revalidate=3600",
+    );
     return c.json({ activeUsers: count ?? 0 });
   })
 

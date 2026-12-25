@@ -9,7 +9,10 @@ import { z } from "zod";
 import { scheduleBackgroundTask } from "../../lib/background";
 import { backendOrigin } from "../../lib/urls";
 import { registerPlexGrant } from "../../services/plex-grants";
-import { isProviderAvailable } from "../../providers/availability";
+import {
+  isProviderAvailable,
+  providerAvailability,
+} from "../../providers/availability";
 import { currentProviderOutages } from "../../providers/outages";
 import { getProvider, isProviderEnabled } from "../../providers/registry";
 import {
@@ -93,19 +96,23 @@ async function startFor(
 /** Providers and the Connections of an Account. */
 const connections = new Hono()
   .get("/providers", async (c) => {
-    const outages = await currentProviderOutages();
+    const [outages, { available, confirmed }] = await Promise.all([
+      currentProviderOutages(),
+      providerAvailability(),
+    ]);
+    if (outages && confirmed) {
+      c.header("Vercel-CDN-Cache-Control", "public, s-maxage=60");
+    }
     return c.json({
-      providers: await Promise.all(
-        PROVIDER_IDS.map(async (id) => {
-          const enabled = await isProviderAvailable(id);
-          return {
-            id,
-            enabled,
-            connectable: isOAuthConfigured(id),
-            outageSince: enabled ? (outages[id] ?? null) : null,
-          };
-        }),
-      ),
+      providers: PROVIDER_IDS.map((id) => {
+        const enabled = available.has(id);
+        return {
+          id,
+          enabled,
+          connectable: isOAuthConfigured(id),
+          outageSince: enabled ? (outages?.[id] ?? null) : null,
+        };
+      }),
     });
   })
 

@@ -383,4 +383,53 @@ describe("GET /providers", () => {
       db.reset();
     }
   });
+
+  it("lets the CDN keep a complete answer for one minute", async () => {
+    const res = await app.request("/providers");
+    expect(res.headers.get("Vercel-CDN-Cache-Control")).toBe(
+      "public, s-maxage=60",
+    );
+  });
+
+  it.each([
+    ["the outages", "get", "provider_outages"],
+    ["the Letterboxd gate", "post", "rpc/letterboxd_gate_status"],
+  ] as const)(
+    "keeps the answer out of the CDN when %s cannot be read",
+    async (_name, method, path) => {
+      server.use(
+        http[method](`http://supabase.test/rest/v1/${path}`, () =>
+          HttpResponse.json({ message: "down" }, { status: 400 }),
+        ),
+      );
+      const res = await app.request("/providers");
+      const { providers } = await readJson(res, providersBody);
+      expect(providers.every((provider) => provider.outageSince === null)).toBe(
+        true,
+      );
+      expect(res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();
+    },
+  );
+});
+
+describe("GET /stats", () => {
+  it("counts active Accounts and lets the CDN keep the count", async () => {
+    const res = await app.request("/stats");
+    expect(await res.json()).toEqual({ activeUsers: 1 });
+    expect(res.headers.get("Vercel-CDN-Cache-Control")).toBe(
+      "public, s-maxage=300, stale-while-revalidate=3600",
+    );
+  });
+
+  it("keeps the fallback count out of the CDN when the database fails", async () => {
+    server.use(
+      http.head(
+        "http://supabase.test/rest/v1/accounts",
+        () => new HttpResponse(null, { status: 400 }),
+      ),
+    );
+    const res = await app.request("/stats");
+    expect(await res.json()).toEqual({ activeUsers: 0 });
+    expect(res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();
+  });
 });
