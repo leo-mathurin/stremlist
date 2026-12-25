@@ -30,19 +30,6 @@ export class StremioNotLinkedError extends Error {
   }
 }
 
-export async function getStremioLink(accountId: string) {
-  const { data, error } = await supabase
-    .from("stremio_connections")
-    .select("email")
-    .eq("account_id", accountId)
-    .maybeSingle();
-  if (error) {
-    console.error(`Failed to read the Stremio link of ${accountId}:`, error);
-    return null;
-  }
-  return data ? { email: data.email } : null;
-}
-
 async function readKey(accountId: string) {
   const { data, error } = await supabase
     .from("stremio_connections")
