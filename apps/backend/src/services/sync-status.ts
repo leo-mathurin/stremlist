@@ -35,10 +35,38 @@ export async function recordRefreshOutcome(
   catalog?: { accountId: string; fetchedAt: Date },
 ) {
   const problem = outcome.kind === "failed" ? outcome.problem : null;
+  const writes: PromiseLike<void>[] = [];
+  if (connection && problem === "needs_connection") {
+    writes.push(connection.reportRefused());
+  }
+  if (
+    connection &&
+    outcome.kind !== "failed" &&
+    sourceRequiresConnection(source.provider, source.sourceRef)
+  ) {
+    writes.push(connection.reportWorking());
+  }
+  if (outcome.kind !== "unsaved") {
+    writes.push(recordStatus(source, outcome, catalog));
+  }
+  for (const result of await Promise.allSettled(writes)) {
+    if (result.status === "rejected") {
+      console.error(
+        `Failed to record the refresh of list ${source.listId}:`,
+        result.reason instanceof Error ? result.reason.message : result.reason,
+      );
+    }
+  }
+}
+
+async function recordStatus(
+  source: SourceId & { listId: string },
+  outcome: Exclude<RefreshOutcome, { kind: "unsaved" }>,
+  catalog?: { accountId: string; fetchedAt: Date },
+) {
   if (
     catalog &&
     outcome.kind === "saved" &&
-    !connection &&
     !recentlyFetched(catalog.accountId)
   ) {
     const { data, error } = await supabase.rpc("record_catalog_refresh", {
@@ -56,40 +84,14 @@ export async function recordRefreshOutcome(
       return;
     }
   }
-  const writes: PromiseLike<void>[] = [];
-  if (outcome.kind !== "unsaved") {
-    writes.push(
-      supabase
-        .rpc("record_list_refresh", {
-          p_list_id: source.listId,
-          p_provider: source.provider,
-          p_source_ref: source.sourceRef,
-          p_failure_reason: problem,
-          p_title_count: outcome.kind === "saved" ? outcome.titleCount : null,
-        })
-        .then(({ error }) => {
-          if (error) throw new Error(error.message);
-        }),
-    );
-  }
-  if (connection && problem === "needs_connection") {
-    writes.push(connection.reportRefused());
-  }
-  if (
-    connection &&
-    outcome.kind !== "failed" &&
-    sourceRequiresConnection(source.provider, source.sourceRef)
-  ) {
-    writes.push(connection.reportWorking());
-  }
-  for (const result of await Promise.allSettled(writes)) {
-    if (result.status === "rejected") {
-      console.error(
-        `Failed to record the refresh of list ${source.listId}:`,
-        result.reason instanceof Error ? result.reason.message : result.reason,
-      );
-    }
-  }
+  const { error } = await supabase.rpc("record_list_refresh", {
+    p_list_id: source.listId,
+    p_provider: source.provider,
+    p_source_ref: source.sourceRef,
+    p_failure_reason: outcome.kind === "failed" ? outcome.problem : null,
+    p_title_count: outcome.kind === "saved" ? outcome.titleCount : null,
+  });
+  if (error) throw new Error(error.message);
 }
 
 const publishing = new Map<string, Promise<void>>();

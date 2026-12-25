@@ -483,8 +483,7 @@ async function readAndCacheList(
           cacheKey === read.listId &&
           !adapter.queuedReads &&
           read.backgroundWrite !== "replace" &&
-          fetchedAt &&
-          !connection
+          fetchedAt
           ? { accountId: read.accountId, fetchedAt }
           : undefined,
       );

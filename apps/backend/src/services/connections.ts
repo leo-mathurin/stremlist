@@ -209,6 +209,7 @@ async function setNeedsRenewal(connection: StoredConnection, refused: boolean) {
       error.message,
     );
   }
+  return !error;
 }
 
 /**
@@ -373,8 +374,16 @@ export async function getConnectionAccess(
       if (!isFresh(current)) current = await refreshUnderLease(current);
       return current.accessToken;
     },
-    reportRefused: () => setNeedsRenewal(current, true),
-    reportWorking: () => setNeedsRenewal(current, false),
+    async reportRefused() {
+      current.needsRenewal = true;
+      await setNeedsRenewal(current, true);
+    },
+    async reportWorking() {
+      const working = current;
+      if (!working.needsRenewal) return;
+      working.needsRenewal = false;
+      if (!(await setNeedsRenewal(working, false))) working.needsRenewal = true;
+    },
   };
 }
 
