@@ -22,6 +22,7 @@ import {
   cinemetaWithoutTitles,
   FakeImdb,
   IMDB_GRAPHQL,
+  imdbRequest,
 } from "./helpers/imdb.test-utils.js";
 import { readJson } from "./helpers/json.js";
 import { cache } from "./helpers/list-cache.test-utils.js";
@@ -834,10 +835,26 @@ describe("POST /lists/preview after POST /links/resolve", () => {
   it("joins the read that the link check started", async () => {
     imdb.lists.set("ls123456789", [TITLE, GODFATHER]);
 
+    const held = Promise.withResolvers<undefined>();
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        const { operationName } = imdbRequest.parse(
+          await request.clone().json(),
+        );
+        const answer = await imdb.answer(request);
+        if (operationName === "ListPage") await held.promise;
+        return answer;
+      }),
+    );
+
     expect(await (await resolve()).json()).toMatchObject({ ok: true });
     await vi.waitFor(() => expect(listReads()).toBe(1));
+    const joined = preview(list);
+    expect(await (await resolve()).json()).toMatchObject({ ok: true });
+    expect(listReads()).toBe(1);
+    held.resolve(undefined);
 
-    expect(await (await preview(list)).json()).toMatchObject({
+    expect(await (await joined).json()).toMatchObject({
       ok: true,
       titleCount: 2,
     });
