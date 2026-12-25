@@ -215,7 +215,7 @@ describe("meta route privacy", () => {
 });
 
 describe("meta Vercel CDN cache headers", () => {
-  const META_CDN_HEADER = "public, s-maxage=60, stale-while-revalidate=300";
+  const META_CDN_HEADER = "public, s-maxage=60, stale-while-revalidate=285";
 
   it("caches series null responses at the Vercel CDN for 1 hour", async () => {
     seedUser();

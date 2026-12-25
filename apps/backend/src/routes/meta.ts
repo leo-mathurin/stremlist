@@ -5,6 +5,13 @@ import {
 } from "../services/account-context";
 import { findMetaInAccountCache } from "../services/lists";
 
+const CONTEXT_HOLD_SECONDS = 15;
+const MAX_STALE_SECONDS = 360;
+const CDN_FRESH_SECONDS = 60;
+const CDN_STALE_SECONDS =
+  MAX_STALE_SECONDS - CDN_FRESH_SECONDS - CONTEXT_HOLD_SECONDS;
+const CDN_CACHE = `public, s-maxage=${CDN_FRESH_SECONDS}, stale-while-revalidate=${CDN_STALE_SECONDS}`;
+
 const meta = new Hono();
 
 meta.get("/:accountKey/meta/:type/:id.json", async (c) => {
@@ -21,15 +28,16 @@ meta.get("/:accountKey/meta/:type/:id.json", async (c) => {
     "",
   );
 
-  const context = await getAccountContext(c.req.param("accountKey")).catch(
-    () => null,
-  );
+  let held = false;
+  const context = await getAccountContext(c.req.param("accountKey"), {
+    maxAgeMs: CONTEXT_HOLD_SECONDS * 1_000,
+    onHeld: () => {
+      held = true;
+    },
+  }).catch(() => null);
   if (!context) return c.json({ meta: null });
   if (context.access.account.metadataLanguage === "stremio") {
-    c.header(
-      "Vercel-CDN-Cache-Control",
-      "public, s-maxage=60, stale-while-revalidate=300",
-    );
+    if (!held) c.header("Vercel-CDN-Cache-Control", CDN_CACHE);
     return c.json({ meta: null });
   }
   let failed = false;
@@ -42,15 +50,14 @@ meta.get("/:accountKey/meta/:type/:id.json", async (c) => {
       failed = true;
     },
   );
+  const notFoundInHeldContext = held && !item;
   if (
     !failed &&
+    !notFoundInHeldContext &&
     isPublicContext(context) &&
     !context.access.account.rpdbApiKey
   ) {
-    c.header(
-      "Vercel-CDN-Cache-Control",
-      "public, s-maxage=60, stale-while-revalidate=300",
-    );
+    c.header("Vercel-CDN-Cache-Control", CDN_CACHE);
   }
   return c.json({ meta: item });
 });

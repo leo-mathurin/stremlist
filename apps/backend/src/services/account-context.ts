@@ -178,7 +178,10 @@ async function fetchAccountContext(
  * cached etag against Postgres (zero staleness). Public-only accounts may
  * reuse a validated context for 1.5 s on catalog/meta bursts unless
  * `revalidate` is true (e.g. `/manifest.json`, `/stream`) or `revalidateIf`
- * requests a refresh on a cached miss. While Postgres validates a held context,
+ * requests a refresh on a cached miss. `maxAgeMs` lengthens that reuse for
+ * public-only accounts without an RPDB key, the accounts whose answers the CDN
+ * may store; only `/meta` passes it, and `onHeld` tells it that the context is
+ * older than 1.5 s. While Postgres validates a held context,
  * `whileValidating` receives it: it may be out of date, so use it only to warm
  * caches, never to authorize or answer. Never caches null results, and
  * coalesces requests for the same key only with an RPC started < 50 ms ago.
@@ -188,10 +191,14 @@ export function getAccountContext(
   {
     revalidate = false,
     revalidateIf,
+    maxAgeMs = PUBLIC_CONTEXT_TTL_MS,
+    onHeld,
     whileValidating,
   }: {
     revalidate?: boolean;
     revalidateIf?: (context: AccountContext) => boolean;
+    maxAgeMs?: number;
+    onHeld?: () => void;
     whileValidating?: (held: AccountContext) => void;
   } = {},
 ) {
@@ -204,13 +211,16 @@ export function getAccountContext(
 
   const now = Date.now();
   const cached = cache.get(key);
+  const age = cached ? now - cached.validatedAt : Infinity;
   if (
     !revalidate &&
     cached &&
-    now - cached.validatedAt < PUBLIC_CONTEXT_TTL_MS &&
+    (age < PUBLIC_CONTEXT_TTL_MS ||
+      (age < maxAgeMs && !cached.context.access.account.rpdbApiKey)) &&
     isPublicContext(cached.context) &&
     !revalidateIf?.(cached.context)
   ) {
+    if (age >= PUBLIC_CONTEXT_TTL_MS) onHeld?.();
     return Promise.resolve(cached.context);
   }
   if (cached) whileValidating?.(cached.context);
