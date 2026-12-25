@@ -60,16 +60,20 @@ function readState(sha) {
 async function waitForDeploy(sha) {
   const start = Date.now();
   let lastReason;
+  let reasonStart = start;
   for (;;) {
     const state = readState(sha);
     if (state.status === "deployed") return state.run;
     if (state.status === "failed") throw new Error(state.reason);
-    if (state.reason !== lastReason) console.log(state.reason);
-    lastReason = state.reason;
-    const limit = state.reason.includes("not started")
-      ? START_TIMEOUT_MS
-      : TIMEOUT_MS;
-    if (Date.now() - start > limit) {
+    if (state.reason !== lastReason) {
+      console.log(state.reason);
+      lastReason = state.reason;
+      reasonStart = Date.now();
+    }
+    const neverStarted =
+      state.reason.includes("not started") &&
+      Date.now() - reasonStart > START_TIMEOUT_MS;
+    if (neverStarted || Date.now() - start > TIMEOUT_MS) {
       throw new Error(`Timed out. ${state.reason}`);
     }
     await sleep(POLL_MS);
