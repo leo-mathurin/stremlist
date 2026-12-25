@@ -6,6 +6,7 @@ const MANIFEST_URL = "https://api.stremlist.com/manifest.json";
 const RUNS =
   "[.workflow_runs[] | {status, conclusion, created_at, updated_at, head_sha, html_url}]";
 const POLL_MS = 10_000;
+const REQUEST_TIMEOUT_MS = 20_000;
 const START_TIMEOUT_MS = 2 * 60_000;
 const TIMEOUT_MS = 15 * 60_000;
 
@@ -15,6 +16,7 @@ function api(path, jq) {
   const output = execFileSync("gh", ["api", `${REPO}/${path}`, "--jq", jq], {
     encoding: "utf8",
     stdio: ["ignore", "pipe", "pipe"],
+    timeout: REQUEST_TIMEOUT_MS,
   });
   return JSON.parse(output);
 }
@@ -42,19 +44,25 @@ function readState(sha) {
     `actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=${sha}&per_page=1`,
     RUNS,
   );
-  if (ci?.status !== "completed") return productionState({ ci, deploys: [] });
+  if (!ci) return productionState({ ci, deploys: [] });
   const deploys = api(
     "actions/workflows/supabase-deploy.yml/runs?per_page=20",
     RUNS,
   ).filter((run) => Date.parse(run.created_at) >= Date.parse(ci.created_at));
   const newest = deploys.find((run) => run.conclusion === "success");
-  return productionState({
-    ci,
-    deploys:
-      newest && containsMerge(sha, newest.head_sha)
-        ? [newest]
-        : deploys.filter((run) => containsMerge(sha, run.head_sha)),
-  });
+  const covering =
+    newest && containsMerge(sha, newest.head_sha)
+      ? [newest]
+      : deploys.filter((run) => containsMerge(sha, run.head_sha));
+  const state = productionState({ ci, deploys: covering });
+  if (state.status !== "failed") return state;
+  const [latest] = api(
+    "actions/workflows/ci.yml/runs?event=push&branch=main&per_page=1",
+    RUNS,
+  );
+  return latest.head_sha !== sha && containsMerge(sha, latest.head_sha)
+    ? productionState({ ci: latest, deploys: covering })
+    : state;
 }
 
 async function waitForDeploy(sha) {
@@ -86,7 +94,7 @@ async function checkVersion(head) {
     Buffer.from(file.content, "base64").toString("utf8"),
   );
   const response = await fetch(`${MANIFEST_URL}?verify=${Date.now()}`, {
-    signal: AbortSignal.timeout(20_000),
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
   if (!response.ok) {
     throw new Error(`${MANIFEST_URL}: HTTP ${response.status}`);

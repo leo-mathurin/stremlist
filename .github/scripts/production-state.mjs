@@ -1,18 +1,19 @@
 /**
  * Decides what a merge into main waits for. `ci` is its CI run. `deploys` are
- * the `Supabase deploy` runs whose commit contains the merge. A deploy run
- * from before the end of that CI run tests an older merge, so it is ignored.
+ * the `Supabase deploy` runs whose commit contains the merge. A successful one
+ * always released the merge: release-sha.mjs stops a deploy that main overtook.
+ * Any other run from before the end of CI tests an older merge, so it is ignored.
  */
 export function productionState({ ci, deploys }) {
   if (!ci) return { status: "waiting", reason: "CI has not started" };
+  const deployed = deploys.find((run) => run.conclusion === "success");
+  if (deployed) return { status: "deployed", run: deployed };
   if (ci.status !== "completed") {
     return { status: "waiting", reason: `CI is ${ci.status}: ${ci.html_url}` };
   }
   const relevant = deploys.filter(
     (run) => Date.parse(run.created_at) >= Date.parse(ci.updated_at) - 5_000,
   );
-  const deployed = relevant.find((run) => run.conclusion === "success");
-  if (deployed) return { status: "deployed", run: deployed };
   const active = relevant.find((run) => run.status !== "completed");
   if (active) {
     return {

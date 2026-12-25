@@ -54,6 +54,16 @@ test("accepts the deploy of a newer merge that contains this one", () => {
   );
 });
 
+test("accepts the deploy when CI runs again after the release", () => {
+  const before = deploy("success", "2026-12-24T15:39:00Z");
+  for (const conclusion of ["success", "failure", null]) {
+    assert.equal(
+      statusOf({ ci: ci(conclusion), deploys: [before] }),
+      "deployed",
+    );
+  }
+});
+
 test("ignores a deploy of an older merge", () => {
   const older = deploy("failure", "2026-12-24T15:39:00Z");
   assert.equal(statusOf({ ci: ci("success"), deploys: [older] }), "waiting");
