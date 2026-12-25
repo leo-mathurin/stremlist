@@ -4,7 +4,8 @@ import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import middleware from "../middleware";
-import { pageHtml } from "./ai-pages";
+import { pageHtml, preloadPage } from "./ai-pages";
+import { markdownPath } from "../src/content/page-heads";
 import { SITE, absoluteUrl, structuredData } from "../src/content/site";
 import { VERSIONS } from "../src/content/changelog";
 import { LEGAL_SECTIONS } from "../src/content/terms";
@@ -17,7 +18,6 @@ import {
 import { sitemap } from "../src/lib/md/discovery";
 import {
   listMarkdownRoutes,
-  markdownPath,
   PASSTHROUGH_MARKDOWN_ROUTES,
   SKIPPED_HTML_ROUTES,
 } from "../src/lib/md/registry";
@@ -60,6 +60,37 @@ for (const [accept, expected] of cases) {
   });
 }
 
+test("a page's document preloads its own files, without those of the entry", () => {
+  const chunk = (fileName: string, module: string, imports: string[]) => ({
+    type: "chunk" as const,
+    fileName,
+    facadeModuleId: `/app/${module}`,
+    imports,
+  });
+  const outputs = [
+    chunk("assets/entry.js", "index.html", []),
+    chunk("assets/home.js", "src/pages/Home.tsx", [
+      "assets/entry.js",
+      "assets/shared.js",
+    ]),
+    chunk("assets/shared.js", "shared", ["assets/deep.js"]),
+    chunk("assets/deep.js", "deep", []),
+  ];
+  const html =
+    '<head><script type="module" src="/assets/entry.js"></script></head>';
+  const preloads = [
+    ...preloadPage(html, "/", outputs).matchAll(
+      /rel="modulepreload" crossorigin href="([^"]+)"/g,
+    ),
+  ].map((match) => match[1]);
+  assert.deepEqual(preloads, [
+    "/assets/home.js",
+    "/assets/shared.js",
+    "/assets/deep.js",
+  ]);
+  assert.equal(preloadPage(html, "/404", outputs), html);
+});
+
 test("every React HTML route is registered or has an explicit exclusion reason", async () => {
   const app = await readFile(
     new URL("../src/App.tsx", import.meta.url),
@@ -68,7 +99,7 @@ test("every React HTML route is registered or has an explicit exclusion reason",
   const routes = [...app.matchAll(/<Route\s+path="([^"]+)"/g)].map(
     (match) => match[1],
   );
-  const layoutRoutes = [...app.matchAll(/<Route\s+element=\{<\w+ \/>\}>/g)];
+  const layoutRoutes = [...app.matchAll(/<Route\s+element=\{<\w+ \/>\}/g)];
   assert.equal(
     routes.length + layoutRoutes.length,
     [...app.matchAll(/<Route\s/g)].length,

@@ -42,6 +42,48 @@ export function pageHtml(html: string, path: string) {
     .replace("<!-- page-head -->", `${tags}\n    <!-- page-head -->`);
 }
 
+type BuildOutput =
+  | { type: "asset" }
+  | {
+      type: "chunk";
+      fileName: string;
+      facadeModuleId: string | null;
+      imports: readonly string[];
+    };
+
+const PAGE_MODULES = new Map([
+  ["/", "src/pages/Home.tsx"],
+  ["/configure", "src/pages/ConfigureRoute.tsx"],
+  ["/terms", "src/pages/Terms.tsx"],
+  ["/changelog", "src/pages/Changelog.tsx"],
+]);
+
+/**
+ * Lets the browser download a page's own files together with the entry,
+ * instead of after the entry has run. The entry's files are already in the
+ * document.
+ */
+export function preloadPage(
+  html: string,
+  path: string,
+  outputs: readonly BuildOutput[],
+) {
+  const module = PAGE_MODULES.get(path);
+  if (!module) return html;
+  const chunks = outputs.filter((output) => output.type === "chunk");
+  const page = chunks.find((chunk) => chunk.facadeModuleId?.endsWith(module));
+  if (!page) throw new Error(`${module} has no chunk of its own`);
+  const files = new Set([page.fileName]);
+  for (const file of files)
+    for (const imported of chunks.find((chunk) => chunk.fileName === file)
+      ?.imports ?? [])
+      files.add(imported);
+  const links = [...files]
+    .filter((file) => !html.includes(`/${file}"`))
+    .map((file) => `<link rel="modulepreload" crossorigin href="/${file}">`);
+  return html.replace("</head>", `  ${links.join("\n    ")}\n  </head>`);
+}
+
 async function sendAiResponse(
   request: Request,
   backendUrl: string,
@@ -104,14 +146,19 @@ export function aiPages(backendUrl: string) {
         if (index?.type !== "asset" || typeof index.source !== "string")
           throw new Error("Missing frontend index.html");
         const template = index.source;
-        index.source = pageHtml(template, "/");
+        const outputs = Object.values(bundle);
+        index.source = preloadPage(pageHtml(template, "/"), "/", outputs);
         for (const page of listMarkdownRoutes().filter(
           (page) => page.path !== "/",
         )) {
           this.emitFile({
             type: "asset",
             fileName: `${page.path.slice(1)}/index.html`,
-            source: pageHtml(template, page.path),
+            source: preloadPage(
+              pageHtml(template, page.path),
+              page.path,
+              outputs,
+            ),
           });
         }
         this.emitFile({
@@ -122,7 +169,11 @@ export function aiPages(backendUrl: string) {
         this.emitFile({
           type: "asset",
           fileName: "configure/index.html",
-          source: pageHtml(template, "/configure"),
+          source: preloadPage(
+            pageHtml(template, "/configure"),
+            "/configure",
+            outputs,
+          ),
         });
       },
     },

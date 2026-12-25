@@ -1,3 +1,4 @@
+import { markdownPath } from "../../content/page-heads";
 import { absoluteUrl } from "../../content/site";
 import { publicUserCount } from "../public-stats";
 import {
@@ -12,7 +13,6 @@ import {
 } from "./discovery";
 import {
   getMarkdownPage,
-  markdownPath,
   PASSTHROUGH_MARKDOWN_ROUTES,
   renderMarkdownPage,
 } from "./registry";

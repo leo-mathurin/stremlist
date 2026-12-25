@@ -6,6 +6,7 @@ import type { ParsedSourceLink } from "@stremlist/shared/providers";
 import { api } from "@/lib/api";
 import { findLegacyInstall } from "@/lib/legacy-install";
 import type { LegacyInstallLookup } from "@/lib/legacy-install";
+import { preloadConfigure } from "@/lib/pages";
 import {
   detectedLinkHint,
   extractAccountKey,
@@ -127,7 +128,11 @@ export default function HomeEntry() {
   };
 
   return (
-    <div className="space-y-5">
+    <div
+      className="space-y-5"
+      onPointerEnter={preloadConfigure}
+      onFocus={preloadConfigure}
+    >
       <form
         onSubmit={(event) => {
           event.preventDefault();

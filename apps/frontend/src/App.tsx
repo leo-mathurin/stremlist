@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import type { ComponentType } from "react";
 import {
   createBrowserRouter,
   createRoutesFromElements,
@@ -6,24 +6,16 @@ import {
   Route,
   RouterProvider,
   ScrollRestoration,
-  useLocation,
 } from "react-router";
 import { Analytics } from "@vercel/analytics/react";
 import { Toaster } from "sonner";
 import { CircleCheck, CircleX, Info, TriangleAlert } from "lucide-react";
-import Home from "./pages/Home";
-import Terms from "./pages/Terms";
-import Changelog from "./pages/Changelog";
-import Configure from "./pages/Configure";
-import ConnectReturn from "./pages/ConnectReturn";
 import NotFound from "./pages/NotFound";
-import { parseConnectAnswer } from "./lib/connections";
+import PageError from "./pages/PageError";
+import { loadChangelog, loadConfigure, loadHome, loadTerms } from "./lib/pages";
 
-function ConfigureRoute() {
-  const { hash } = useLocation();
-  const answer = useMemo(() => parseConnectAnswer(hash), [hash]);
-  if (answer) return <ConnectReturn answer={answer} />;
-  return <Configure />;
+function page(load: () => Promise<{ default: ComponentType }>) {
+  return async () => ({ Component: (await load()).default });
 }
 
 function RootLayout() {
@@ -37,11 +29,15 @@ function RootLayout() {
 
 const router = createBrowserRouter(
   createRoutesFromElements(
-    <Route element={<RootLayout />}>
-      <Route path="/" element={<Home />} />
-      <Route path="/terms" element={<Terms />} />
-      <Route path="/changelog" element={<Changelog />} />
-      <Route path="/configure" element={<ConfigureRoute />} />
+    <Route
+      element={<RootLayout />}
+      errorElement={<PageError />}
+      hydrateFallbackElement={<></>}
+    >
+      <Route path="/" lazy={page(loadHome)} />
+      <Route path="/terms" lazy={page(loadTerms)} />
+      <Route path="/changelog" lazy={page(loadChangelog)} />
+      <Route path="/configure" lazy={page(loadConfigure)} />
       <Route path="*" element={<NotFound />} />
     </Route>,
   ),
