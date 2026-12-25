@@ -9,6 +9,31 @@ const LEGACY_PAGE =
 const PRIVATE_PAGE =
   `${LEGACY_PAGE}, connections(${KNOWN_CONNECTION_COLUMNS}), stremio_connections(email)` as const;
 
+async function readPageRow(
+  { via, column }: NonNullable<ReturnType<typeof accountKeyLookup>>,
+  key: string,
+) {
+  const accounts = supabase.from("accounts");
+  if (via === "private") {
+    const { data, error, status } = await accounts
+      .select(PRIVATE_PAGE)
+      .eq(column, key)
+      .order("position", { referencedTable: "lists", ascending: true })
+      .order("created_at", { referencedTable: "lists", ascending: true })
+      .maybeSingle();
+    if (error) throw supabaseError(error, status);
+    return data;
+  }
+  const { data, error, status } = await accounts
+    .select(LEGACY_PAGE)
+    .eq(column, key)
+    .order("position", { referencedTable: "lists", ascending: true })
+    .order("created_at", { referencedTable: "lists", ascending: true })
+    .maybeSingle();
+  if (error) throw supabaseError(error, status);
+  return data && { ...data, connections: null, stremio_connections: null };
+}
+
 /**
  * The Account behind an Addon URL key, with all that the configure page shows
  * of it from the database, in one request. Null when `resolveAccountKey` finds
@@ -19,17 +44,7 @@ export async function readAccountPage(key: string) {
   const lookup = accountKeyLookup(key);
   if (!lookup) return null;
   const publishing = publicationsNow();
-  const accounts = supabase.from("accounts");
-  const page =
-    lookup.via === "private"
-      ? accounts.select(PRIVATE_PAGE)
-      : accounts.select(LEGACY_PAGE);
-  const { data, error, status } = await page
-    .eq(lookup.column, key)
-    .order("position", { referencedTable: "lists", ascending: true })
-    .order("created_at", { referencedTable: "lists", ascending: true })
-    .maybeSingle();
-  if (error) throw supabaseError(error, status);
+  const data = await readPageRow(lookup, key);
   const access = accessTo(data, lookup.via);
   if (!data || !access) return null;
   const lists = visibleLists(access, mapLists(data.lists));
@@ -38,11 +53,10 @@ export async function readAccountPage(key: string) {
   return {
     access,
     lists,
-    known:
-      "connections" in data
-        ? toKnownConnections(data.id, data.connections)
-        : undefined,
-    stremio: "stremio_connections" in data ? data.stremio_connections : null,
+    known: data.connections
+      ? toKnownConnections(data.id, data.connections)
+      : undefined,
+    stremio: data.stremio_connections,
     recorded: {
       statuses: rows.flatMap((row) => row.list_sync_status),
       queue: rows.flatMap((row) => row.list_read_queue),
