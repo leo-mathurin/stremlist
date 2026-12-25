@@ -16,14 +16,14 @@ export function discoverUrl(
 }
 
 /**
- * Dismiss the "install the desktop app" prompt if it is showing. Its "Install"
- * link would otherwise collide with the addon modal's Install button.
+ * A button of the addon dialog that the deep link opens. The Board has an
+ * "Install" link too, in its prompt for the desktop app, so look only in the
+ * dialog.
  */
-export async function dismissDesktopAppPrompt(page: Page) {
-  const dismiss = page.getByText("Don't show again", { exact: true });
-  try {
-    await dismiss.click({ timeout: 3_000 });
-  } catch {}
+export function addonDialogButton(page: Page, name: "Install" | "Uninstall") {
+  return page
+    .locator('[class*="modal-dialog-container"]')
+    .getByText(name, { exact: true });
 }
 
 /**
@@ -34,8 +34,7 @@ export async function installAddon(page: Page, manifestUrl: string) {
   const origin = new URL(manifestUrl).origin;
   if (origin !== BACKEND_URL) await routeAddonRequests(page.context(), origin);
   await page.goto(addonsDeepLink(manifestUrl));
-  await dismissDesktopAppPrompt(page);
-  const installButton = page.getByText("Install", { exact: true }).last();
+  const installButton = addonDialogButton(page, "Install");
   await expect(installButton).toBeVisible();
   await installButton.click();
   await expect(
@@ -46,8 +45,7 @@ export async function installAddon(page: Page, manifestUrl: string) {
 /** Uninstall the addon from the Addons page, confirming in the modal. */
 export async function uninstallAddon(page: Page, manifestUrl: string) {
   await page.goto(addonsDeepLink(manifestUrl));
-  await dismissDesktopAppPrompt(page);
-  const uninstallButton = page.getByText("Uninstall", { exact: true }).last();
+  const uninstallButton = addonDialogButton(page, "Uninstall");
   await expect(uninstallButton).toBeVisible();
   await uninstallButton.click();
 }
