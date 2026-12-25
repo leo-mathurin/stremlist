@@ -2,10 +2,21 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "bunVersion": "1.4.x",
   "relatedProjects": ["prj_fVi6V61cW0jAnYhC7FJLOAH0Xzug"],
+  "headers": [
+    {
+      "source": "/assets/(.*)",
+      "headers": [
+        {
+          "key": "Cache-Control",
+          "value": "public, max-age=31536000, immutable"
+        }
+      ]
+    }
+  ],
   "rewrites": [
     { "source": "/", "destination": "/index.html" },
     { "source": "/configure", "destination": "/configure/index.html" },
-    { "source": "/(.*)", "destination": "/404.html" }
+    { "source": "/((?!assets/).*)", "destination": "/404.html" }
   ],
   "git": { "deploymentEnabled": { "main": false } }
 }
