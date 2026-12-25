@@ -114,11 +114,13 @@ export function useCatalogPreview({
   accountKey,
   enabled,
   stremioLinked,
+  refreshRevision = 0,
 }: {
   subject: PreviewSubject;
   accountKey: string | null;
   enabled: boolean;
   stremioLinked: boolean;
+  refreshRevision?: number;
 }) {
   const [state, setState] = useState<CatalogPreviewState>({
     status: "loading",
@@ -189,7 +191,15 @@ export function useCatalogPreview({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [enabled, bodyKey, source, connectionKey, attempt, stremioLinked]);
+  }, [
+    enabled,
+    bodyKey,
+    source,
+    connectionKey,
+    attempt,
+    stremioLinked,
+    refreshRevision,
+  ]);
 
   const retry = () => {
     shownSource.current = null;

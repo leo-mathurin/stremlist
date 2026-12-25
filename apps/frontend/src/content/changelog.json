@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.18",
+    "date": "December 25, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Reload open list previews after a manual refresh."
+      }
+    ]
+  },
+  {
     "version": "v2.31.17",
     "date": "December 25, 2026",
     "changes": [

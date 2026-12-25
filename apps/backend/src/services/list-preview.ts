@@ -21,9 +21,13 @@ import { listCatalogs } from "@stremlist/shared/manifest-catalogs";
 import type { ListCatalog } from "@stremlist/shared/manifest-catalogs";
 import { QUEUE_STATE_MIN_MS } from "@stremlist/shared/provider-queue";
 import type { ProviderId, SourceId } from "@stremlist/shared/providers";
-import { PROVIDERS } from "@stremlist/shared/providers";
+import {
+  PROVIDERS,
+  sourceRequiresConnection,
+} from "@stremlist/shared/providers";
 import { createHash } from "node:crypto";
 import { LruCache } from "../lib/lru";
+import { supabase } from "../lib/supabase";
 import type { ReadQueue } from "../providers/read-priority";
 import { readQueue, withReadPriority } from "../providers/read-priority";
 import { getProvider, isProviderEnabled } from "../providers/registry";
@@ -41,7 +45,7 @@ import type { AccountAccess } from "./accounts";
 import { filterCatalog, resolveCatalogSelection } from "./catalog-filters";
 import { sortCatalog } from "./catalog-sort";
 import { getDetectedMetas, selectNewTitlesCatalog } from "./detections";
-import type { BuiltCatalog } from "./lists";
+import type { BuiltCatalog, SourceReadEvent } from "./lists";
 import {
   buildCatalog,
   previousMetas,
@@ -73,12 +77,19 @@ export interface PreviewRequest {
    * Legacy alias reads public Source lists only (ADR 0001).
    */
   connectionAccountId: string | null;
+  /** The resolved Account ID (private or Legacy), used for refresh cutoffs. */
+  accountId?: string | null;
   sortOption: string;
   /** Absent: split, like a List saved without one. */
   displayMode?: DisplayMode;
   catalogSettings?: CatalogSettings;
   /** The place in a Provider's queue from a queued answer. */
   ticket?: string | null;
+  /**
+   * Ignore cached preview readings older than this epoch timestamp (ms), e.g.
+   * after the Account refreshed its Lists on another server instance.
+   */
+  minFetchedAt?: number | null;
 }
 
 type NewTitlesPreview = Pick<
@@ -88,6 +99,8 @@ type NewTitlesPreview = Pick<
 
 interface Reading {
   built: Promise<BuiltCatalog>;
+  startedAt: number;
+  fetchedAt: number;
   expiresAt: number;
 }
 
@@ -123,8 +136,142 @@ async function connectionScope(connection: ConnectionAccess) {
   return `account:${connection.accountId}:${fingerprint}`;
 }
 
+function previewSourceSuffix(source: ListSource) {
+  return `:${source.provider}:${source.sourceRef}`;
+}
+
+function savedReadingKey(source: ListSource, accountId: string) {
+  return `saved:${accountId}${previewSourceSuffix(source)}`;
+}
+
+async function previewReadingKey(
+  source: ListSource,
+  connection: ConnectionAccess | null,
+) {
+  const scope = connection ? await connectionScope(connection) : "public";
+  return `${scope}${previewSourceSuffix(source)}`;
+}
+
+function forgetPreviewReading(source: ListSource, accountId: string | null) {
+  const suffix = previewSourceSuffix(source);
+  if (!sourceRequiresConnection(source.provider, source.sourceRef)) {
+    readings.delete(`public${suffix}`);
+  }
+  if (!accountId) return;
+  readings.delete(savedReadingKey(source, accountId));
+  const prefix = `account:${accountId}:`;
+  for (const key of readings.keys()) {
+    if (key.startsWith(prefix) && key.endsWith(suffix)) {
+      readings.delete(key);
+    }
+  }
+}
+
+async function rememberPreviewReading(
+  source: ListSource,
+  connection: ConnectionAccess | null,
+  built: BuiltCatalog,
+  finishedAt: number,
+  fetchedAt: number,
+) {
+  if (built.snapshot.interrupted) {
+    forgetPreviewReading(source, connection?.accountId ?? null);
+    return;
+  }
+  let key: string;
+  try {
+    key = await previewReadingKey(source, connection);
+  } catch {
+    forgetPreviewReading(source, connection?.accountId ?? null);
+    return;
+  }
+  const existing = readings.get(key);
+  if (existing && existing.startedAt > finishedAt) {
+    existing.fetchedAt = Math.max(existing.fetchedAt, fetchedAt);
+    return;
+  }
+  const ttlMs = built.deferred > 0 ? UNFINISHED_READING_TTL_MS : READING_TTL_MS;
+  const reading: Reading = {
+    built: Promise.resolve(built),
+    startedAt: finishedAt,
+    fetchedAt,
+    expiresAt: Date.now() + ttlMs,
+  };
+  readings.set(key, reading, {
+    weight: readingWeight(built),
+    ttlMs,
+  });
+}
+
+/**
+ * Update or evict cached preview readings after a manual refresh finishes,
+ * stamping warmed readings with `completedAt` so this instance reuses them.
+ */
+export async function applyManualRefreshToPreviews(
+  events: SourceReadEvent[],
+  completedAt: number,
+) {
+  await Promise.all(
+    events.map(async (event) => {
+      if (event.kind === "built") {
+        await rememberPreviewReading(
+          event.source,
+          event.connection,
+          event.built,
+          event.finishedAt,
+          completedAt,
+        );
+      } else {
+        forgetPreviewReading(event.source, event.accountId);
+      }
+    }),
+  );
+}
+
+async function loadSourceAttemptTimes(
+  accountId: string,
+  sources: ListSource[],
+) {
+  const result = new Map<string, number>();
+  try {
+    const { data: lists, error: listsError } = await supabase
+      .from("lists")
+      .select("id")
+      .eq("account_id", accountId);
+    if (listsError || !lists?.length) return result;
+    const providers = [...new Set(sources.map((source) => source.provider))];
+    const sourceRefs = [...new Set(sources.map((source) => source.sourceRef))];
+    const { data: rows, error: statusError } = await supabase
+      .from("list_sync_status")
+      .select("provider, source_ref, last_attempt_at")
+      .in(
+        "list_id",
+        lists.map((list) => list.id),
+      )
+      .in("provider", providers)
+      .in("source_ref", sourceRefs);
+    if (statusError || !rows) return result;
+    for (const row of rows) {
+      const time = Date.parse(row.last_attempt_at);
+      if (!Number.isFinite(time)) continue;
+      const key = `${row.provider}:${row.source_ref}`;
+      const previous = result.get(key);
+      if (previous === undefined || time > previous) {
+        result.set(key, time);
+      }
+    }
+  } catch {
+    return result;
+  }
+  return result;
+}
+
 async function readSource(
-  request: ListSource & { connectionAccountId: string | null },
+  request: ListSource & {
+    connectionAccountId: string | null;
+    minFetchedAt: number | null;
+    getAttemptAt: () => Promise<number | null>;
+  },
   queue: ReadQueue,
 ) {
   if (PROVIDERS[request.provider].availability !== "available") {
@@ -144,7 +291,13 @@ async function readSource(
     request.connectionAccountId,
   );
   try {
-    return await sharedPreview(request, queue, connection);
+    return await sharedPreview(
+      request,
+      queue,
+      connection,
+      request.minFetchedAt,
+      request.getAttemptAt,
+    );
   } catch (error) {
     throw connectionError ?? error;
   }
@@ -154,24 +307,43 @@ async function sharedPreview(
   request: ListSource & { connectionAccountId: string | null },
   queue: ReadQueue,
   connection: ConnectionAccess | null,
+  minFetchedAt: number | null = null,
+  getAttemptAt: () => Promise<number | null> = () => Promise.resolve(null),
 ) {
   const { provider, sourceRef, connectionAccountId } = request;
-  const source = `${provider}:${sourceRef}`;
-  const sharedKey = `${connection ? await connectionScope(connection) : "public"}:${source}`;
-  const savedKey = `saved:${connectionAccountId}:${source}`;
-  const recent = () =>
-    (connection ? undefined : readings.get(savedKey)) ??
-    readings.get(sharedKey);
+  const sharedKey = await previewReadingKey(request, connection);
+  const savedKey =
+    connection || !connectionAccountId
+      ? null
+      : savedReadingKey(request, connectionAccountId);
+  const latest = () => {
+    const shared = readings.get(sharedKey);
+    const saved = savedKey ? readings.get(savedKey) : undefined;
+    return saved && saved.fetchedAt >= (shared?.fetchedAt ?? 0)
+      ? saved
+      : shared;
+  };
 
-  const cached = recent();
-  if (cached) return cached.built;
+  let cached = latest();
+  let cutoff = minFetchedAt;
+  if (cached && (cutoff === null || cached.fetchedAt >= cutoff)) {
+    const attemptAt = await getAttemptAt();
+    if (attemptAt !== null && (cutoff === null || attemptAt > cutoff)) {
+      cutoff = attemptAt;
+    }
+    cached = latest();
+  }
+  const isStale = (reading: Reading) =>
+    cutoff !== null && reading.fetchedAt < cutoff;
+  if (cached && !isStale(cached)) return cached.built;
   const cacheKey =
     connectionAccountId && provider !== "imdb"
       ? await savedSourceKey(connectionAccountId, { provider, sourceRef })
       : undefined;
-  const readMeanwhile = recent();
-  if (readMeanwhile) return readMeanwhile.built;
-  const key = cacheKey && !connection ? savedKey : sharedKey;
+  cached = latest();
+  if (cached && !isStale(cached)) return cached.built;
+  const stale = cached !== undefined;
+  const key = cacheKey && savedKey ? savedKey : sharedKey;
   const adapter = getProvider(request.provider);
 
   const built = withReadPriority(
@@ -186,13 +358,20 @@ async function sharedPreview(
             ? previousMetas({ provider, sourceRef, cacheKey })
             : undefined,
         },
-        { connection },
+        {
+          connection,
+          ...(stale ? { forceRefresh: true } : {}),
+          ...(cutoff !== null ? { minFetchedAt: cutoff } : {}),
+        },
       ),
     queue,
   );
+  const now = Date.now();
   const reading: Reading = {
     built,
-    expiresAt: Date.now() + READING_TTL_MS,
+    startedAt: now,
+    fetchedAt: Math.max(now, cutoff ?? 0),
+    expiresAt: now + READING_TTL_MS,
   };
   readings.set(key, reading, { ttlMs: READING_TTL_MS });
   built.then(
@@ -398,12 +577,21 @@ async function readPreviewSources(request: PreviewRequest) {
     answerAtMs: QUEUE_STATE_MIN_MS,
     ticket: request.ticket ?? null,
   });
+  const accountId = request.accountId ?? request.connectionAccountId;
+  let attempts: Promise<ReadonlyMap<string, number>> | null = null;
+  const attemptAtOf = (source: ListSource) => {
+    if (!accountId) return Promise.resolve(null);
+    attempts ??= loadSourceAttemptTimes(accountId, sources);
+    return attempts.then((map) => map.get(sourceKey(source)) ?? null);
+  };
   const results = await Promise.allSettled(
     sources.map((source) =>
       readSource(
         {
           ...source,
           connectionAccountId: request.connectionAccountId,
+          minFetchedAt: request.minFetchedAt ?? null,
+          getAttemptAt: () => attemptAtOf(source),
         },
         queue,
       ),
