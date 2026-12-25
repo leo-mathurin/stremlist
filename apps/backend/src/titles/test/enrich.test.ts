@@ -180,6 +180,77 @@ describe("enrichTitles", () => {
     expect(await batchSizes("background", 200)).toEqual([200]);
   });
 
+  it("reads the whole list one batch at a time once IMDb refuses parallel batches", async () => {
+    const ids = Array.from({ length: 1_500 }, freshId);
+    for (const id of ids) imdb.titles.set(id, meta(id));
+    let inFlight = 0;
+    const refusals: number[] = [];
+    const answered: number[] = [];
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        const { variables } = imdbRequest.parse(await request.clone().json());
+        const size = z.array(z.string()).parse(variables.ids).length;
+        inFlight += 1;
+        await delay(10);
+        const refused = inFlight > 1;
+        await delay(10);
+        inFlight -= 1;
+        (refused ? refusals : answered).push(size);
+        return refused ? new HttpResponse(null, { status: 429 }) : undefined;
+      }),
+    );
+    let imdbFailures = 0;
+    const read = (part: string[]) =>
+      enrichTitles(
+        part.map((imdbId) => ({ imdbId })),
+        new Map(),
+        { onImdbFailure: () => (imdbFailures += 1) },
+      );
+
+    const first = await read(ids.slice(0, 1_250));
+    expect(first.size).toBe(1_250);
+    expect(refusals).toEqual([250, 250, 250, 250]);
+    expect(answered).toEqual([250, 250, 250, 250, 250]);
+
+    const next = await read(ids.slice(1_250));
+    expect(next.size).toBe(250);
+    expect(refusals).toHaveLength(4);
+    expect(answered).toHaveLength(6);
+    expect(imdbFailures).toBe(0);
+    expect(requestedUrls()).toEqual([]);
+  });
+
+  it("cancels a stuck parallel batch and reads its titles again", async () => {
+    const ids = Array.from({ length: 100 }, freshId);
+    for (const id of ids) imdb.titles.set(id, meta(id));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const stuck = Promise.withResolvers<void>();
+    const requests: Request[] = [];
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        requests.push(request);
+        if (requests.length === 2) {
+          stuck.resolve();
+          await delay(60_000);
+        }
+        return undefined;
+      }),
+    );
+
+    const reading = enrichTitles(ids.map((imdbId) => ({ imdbId })));
+    await stuck.promise;
+    await vi.advanceTimersByTimeAsync(10_000);
+    const result = await reading;
+
+    expect(result.size).toBe(100);
+    expect(requests.map(({ signal }) => signal.aborted)).toEqual([
+      false,
+      true,
+      false,
+    ]);
+    expect(requestedUrls()).toEqual([]);
+  });
+
   it("remembers IMDb answers for the next refresh", async () => {
     const id = freshId();
     imdb.titles.set(id, meta(id));
@@ -198,7 +269,7 @@ describe("enrichTitles", () => {
     server.use(
       http.post(IMDB_GRAPHQL, () => {
         batchCalls++;
-        if (batchCalls === 2) return new HttpResponse(null, { status: 503 });
+        if (batchCalls >= 2) return new HttpResponse(null, { status: 503 });
         return undefined;
       }),
     );
@@ -344,7 +415,7 @@ describe("enrichTitles", () => {
 });
 
 // WARNING: keep last in the file, its fake clock leaves the Cinemeta limiter ahead of real time.
-describe("enrichTitles when IMDb stops in the middle of a large list", () => {
+describe("enrichTitles when its refresh is cancelled", () => {
   beforeEach(() => {
     vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
   });
@@ -360,48 +431,6 @@ describe("enrichTitles when IMDb stops in the middle of a large list", () => {
       )
       .toBe(200);
   }
-
-  it("keeps the batches in flight and starts no other when one IMDb batch fails", async () => {
-    const ids = Array.from({ length: 2_000 }, freshId);
-    for (const id of ids) imdb.titles.set(id, meta(id));
-    const inFlight: string[] = [];
-    const othersStarted = Promise.withResolvers<void>();
-    const failed = Promise.withResolvers<void>();
-    server.use(
-      http.post(IMDB_GRAPHQL, async ({ request }) => {
-        const { variables } = imdbRequest.parse(await request.clone().json());
-        const first = z.array(z.string()).parse(variables.ids)[0];
-        inFlight.push(first);
-        if (inFlight.length === 4) othersStarted.resolve();
-        if (first === ids[250]) {
-          await othersStarted.promise;
-          return new HttpResponse(null, { status: 503 });
-        }
-        await failed.promise;
-        return undefined;
-      }),
-    );
-    let imdbFailures = 0;
-    const onImdbFailure = () => {
-      imdbFailures += 1;
-      failed.resolve();
-    };
-
-    const reading = enrichTitles(
-      ids.map((imdbId) => ({ imdbId, type: "movie" })),
-      new Map(),
-      { onImdbFailure },
-    );
-    await passCinemetaPacing();
-    const result = await reading;
-
-    expect(inFlight.toSorted()).toEqual([0, 250, 500, 750].map((i) => ids[i]));
-    expect(imdbFailures).toBe(1);
-    expect([...result.keys()].toSorted()).toEqual([
-      ...ids.slice(0, 250),
-      ...ids.slice(500, 1_000),
-    ]);
-  });
 
   it("cancels every IMDb batch in flight with the refresh that asked for it", async () => {
     const ids = Array.from({ length: 1_500 }, freshId);

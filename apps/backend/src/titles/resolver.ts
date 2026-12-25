@@ -14,7 +14,7 @@ const UNRESOLVED_RETRY_MS = 24 * 60 * 60_000;
 const MAX_STRATEGY_ENTRIES_PER_REFRESH = 300;
 const CACHE_QUERY_CHUNK = 200;
 const STRATEGY_CHUNK = 50;
-const runCacheBatches = shareBatchSlots({ perRead: 6, extraSlots: 10 });
+const cacheBatches = shareBatchSlots({ perRead: 6, extraSlots: 10 });
 
 const resolvedIds = new LruCache<string, string>({
   maxEntries: 100_000,
@@ -76,9 +76,9 @@ async function readCache(keys: ResolutionKey[]) {
 
   const rows = new Map<string, CacheRow>();
   let acceptedSize = CACHE_QUERY_CHUNK;
-  await runCacheBatches(
+  await cacheBatches.run(
     batches,
-    async ({ namespace, externalIds }) => {
+    async ([{ namespace, externalIds }]) => {
       for (let start = 0; start < externalIds.length;) {
         const ids = externalIds.slice(start, start + acceptedSize);
         const { data, error, status } = await supabase
@@ -102,7 +102,7 @@ async function readCache(keys: ResolutionKey[]) {
         start += ids.length;
       }
     },
-    currentReadPriority(),
+    { priority: currentReadPriority() },
   );
   return rows;
 }

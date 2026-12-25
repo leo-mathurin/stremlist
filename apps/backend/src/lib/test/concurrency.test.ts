@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import {
   limitConcurrency,
   mapWithConcurrency,
@@ -96,6 +96,10 @@ describe("mapWithConcurrency", () => {
 });
 
 describe("shareBatchSlots", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   function heldBatches() {
     const started: string[] = [];
     const batches = new Map<
@@ -113,7 +117,7 @@ describe("shareBatchSlots", () => {
     return {
       started,
       begun: (name: string) => batch(name).begun.promise,
-      run: (name: string) => {
+      run: ([name]: string[]) => {
         started.push(name);
         batch(name).begun.resolve();
         return batch(name).held.promise;
@@ -128,7 +132,7 @@ describe("shareBatchSlots", () => {
   }
 
   it("limits one read and hands a free slot to its next batch", async () => {
-    const runBatches = shareBatchSlots({ perRead: 3, extraSlots: 10 });
+    const { run: runBatches } = shareBatchSlots({ perRead: 3, extraSlots: 10 });
     const batches = heldBatches();
     const read = runBatches(["a", "b", "c", "d", "e"], batches.run);
     expect(batches.started).toEqual(["a", "b", "c"]);
@@ -142,7 +146,7 @@ describe("shareBatchSlots", () => {
   });
 
   it("starts a small read at once while stuck reads hold every shared slot", async () => {
-    const runBatches = shareBatchSlots({ perRead: 3, extraSlots: 3 });
+    const { run: runBatches } = shareBatchSlots({ perRead: 3, extraSlots: 3 });
     const batches = heldBatches();
     const large = ["a", "b"].map((read) =>
       runBatches(
@@ -164,10 +168,14 @@ describe("shareBatchSlots", () => {
   });
 
   it("keeps half of the shared slots away from background reads", async () => {
-    const runBatches = shareBatchSlots({ perRead: 4, extraSlots: 2 });
+    const { run: runBatches } = shareBatchSlots({ perRead: 4, extraSlots: 2 });
     const batches = heldBatches();
-    const background = runBatches(["b1", "b2"], batches.run, "background");
-    const second = runBatches(["c1", "c2"], batches.run, "background");
+    const background = runBatches(["b1", "b2"], batches.run, {
+      priority: "background",
+    });
+    const second = runBatches(["c1", "c2"], batches.run, {
+      priority: "background",
+    });
     const interactive = runBatches(["i1", "i2"], batches.run);
     expect(batches.started).toEqual(["b1", "b2", "c1", "i1", "i2"]);
     batches.finish("b1", "b2", "c1", "i1", "i2");
@@ -176,17 +184,156 @@ describe("shareBatchSlots", () => {
     await Promise.all([background, second, interactive]);
   });
 
-  it("rejects when a batch throws and gives its slot back", async () => {
-    const runBatches = shareBatchSlots({ perRead: 2, extraSlots: 1 });
-    const batches = heldBatches();
-    const read = runBatches(["a", "b"], batches.run);
-    batches.fail("b");
-    batches.finish("a");
-    await expect(read).rejects.toThrow("offline");
+  it("splits a short read over the slots that are free when it starts", async () => {
+    const { run } = shareBatchSlots({
+      perRead: 4,
+      extraSlots: 4,
+      batchSize: 100,
+      minBatchSize: 10,
+    });
+    const items = Array.from({ length: 100 }, (_, index) => index);
+    const sizesOf = (priority: "interactive" | "background") => {
+      const sizes: number[] = [];
+      const held = Promise.withResolvers<void>();
+      const read = run(
+        items,
+        (batch) => {
+          sizes.push(batch.length);
+          return held.promise;
+        },
+        { priority },
+      );
+      return { sizes, end: () => (held.resolve(), read) };
+    };
 
-    const next = runBatches(["c", "d"], batches.run);
-    expect(batches.started).toEqual(["a", "b", "c", "d"]);
-    batches.finish("c", "d");
+    const reads = [
+      sizesOf("background"),
+      sizesOf("interactive"),
+      sizesOf("interactive"),
+      sizesOf("interactive"),
+    ];
+
+    expect(reads.map(({ sizes }) => sizes)).toEqual([
+      [100],
+      [25, 25, 25, 25],
+      [50, 50],
+      [100],
+    ]);
+    await Promise.all(reads.map(({ end }) => end()));
+  });
+
+  it("closes the extra slots after a refusal and reads everything one batch at a time", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const closings: unknown[] = [];
+    const { run } = shareBatchSlots({
+      perRead: 4,
+      extraSlots: 9,
+      batchSize: 4,
+      minBatchSize: 1,
+      closedMs: 60_000,
+      onClose: (error) => closings.push(error),
+    });
+    const refusal = new Error("HTTP 429");
+    let inFlight = 0;
+    const upstream = (limit: number) => {
+      const sizes: number[] = [];
+      const read: number[] = [];
+      return {
+        sizes,
+        read,
+        task: async (batch: number[]) => {
+          sizes.push(batch.length);
+          inFlight += 1;
+          const refused = inFlight > limit;
+          await Promise.resolve();
+          await Promise.resolve();
+          inFlight -= 1;
+          if (refused) throw refusal;
+          read.push(...batch);
+        },
+      };
+    };
+
+    const first = upstream(1);
+    await run([1, 2, 3, 4], first.task);
+    expect(first.sizes).toEqual([1, 1, 1, 1, 3]);
+    expect(first.read.toSorted((a, b) => a - b)).toEqual([1, 2, 3, 4]);
+    expect(closings).toEqual([refusal]);
+
+    const closed = upstream(1);
+    await run([1, 2, 3, 4, 5], closed.task);
+    expect(closed.sizes).toEqual([4, 1]);
+
+    vi.advanceTimersByTime(60_000);
+    const open = upstream(4);
+    await run([1, 2, 3, 4], open.task);
+    expect(open.sizes).toEqual([1, 1, 1, 1]);
+  });
+
+  it("tries its own batch again when it failed next to other batches", async () => {
+    const { run } = shareBatchSlots({ perRead: 2, extraSlots: 1 });
+    const tried: string[] = [];
+    await run(["own", "extra"], async ([name]) => {
+      tried.push(name);
+      if (tried.length === 1) throw new Error("HTTP 429");
+    });
+    expect(tried).toEqual(["own", "extra", "own"]);
+  });
+
+  it("rejects at once when a batch fails alone, and at the second try otherwise", async () => {
+    const tries = async (items: string[]) => {
+      const { run } = shareBatchSlots({ perRead: 3, extraSlots: 3 });
+      let count = 0;
+      const read = run(items, async () => {
+        count += 1;
+        throw new Error("offline");
+      });
+      await expect(read).rejects.toThrow("offline");
+      return count;
+    };
+    expect(await tries(["a"])).toBe(1);
+    expect(await tries(["a", "b", "c", "d", "e"])).toBe(4);
+  });
+
+  it("drops a stuck extra batch and reads it again without a time limit", async () => {
+    const { run } = shareBatchSlots({
+      perRead: 2,
+      extraSlots: 1,
+      extraTimeoutMs: 20,
+    });
+    const limited: [string, boolean][] = [];
+    await run(["own", "stuck"], async ([name], signal) => {
+      limited.push([name, signal !== undefined]);
+      if (!signal) return;
+      await new Promise((_, reject) => {
+        signal.addEventListener("abort", () => reject(new Error("timeout")));
+      });
+    });
+    expect(limited).toEqual([
+      ["own", false],
+      ["stuck", true],
+      ["stuck", false],
+    ]);
+  });
+
+  it("keeps the extra slots open when the caller cancels its read", async () => {
+    const { run } = shareBatchSlots({ perRead: 2, extraSlots: 1 });
+    const cancel = new AbortController();
+    const cancelled = run(
+      ["a", "b", "c"],
+      async (_batch, signal) => {
+        cancel.abort();
+        await Promise.resolve();
+        signal?.throwIfAborted();
+      },
+      { signal: cancel.signal },
+    );
+    await expect(cancelled).rejects.toThrow("aborted");
+
+    const batches = heldBatches();
+    const next = run(["d", "e"], batches.run);
+    expect(batches.started).toEqual(["d", "e"]);
+    batches.finish("d", "e");
     await next;
   });
 });
