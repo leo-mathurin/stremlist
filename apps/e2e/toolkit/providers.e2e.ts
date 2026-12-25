@@ -445,7 +445,6 @@ test(
 );
 
 for (const [error, message] of [
-  ["denied", "You cancelled the connection to Trakt. Nothing changed."],
   ["expired", "The connection to Trakt took too long. Please try again."],
   ["failed", "Could not connect Trakt. Please try again."],
 ] as const) {

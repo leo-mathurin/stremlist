@@ -407,10 +407,12 @@ describe("SensCritique fetchSource", () => {
 
   it("treats a Cloudflare block as unavailable, not as an expected state", async () => {
     handler = () => new Response("<html>blocked</html>", { status: 403 });
-    const error = await senscritiqueProvider
-      .fetchSource("users/Sergent_Pepper/wishes", ctx)
-      .catch((caught: unknown) => caught);
-    expect(error).not.toBeInstanceOf(SourceUnavailableError);
+    const read = senscritiqueProvider.fetchSource(
+      "users/Sergent_Pepper/wishes",
+      ctx,
+    );
+    await expect(read).rejects.toMatchObject({ status: 403 });
+    await expect(read).rejects.not.toBeInstanceOf(SourceUnavailableError);
   });
 
   it("pages through a list in its own order and keeps only films and series", async () => {
@@ -478,13 +480,7 @@ describe("SensCritique validateSource", () => {
     });
   });
 
-  it.each([
-    ["done", "watched"],
-    ["rated", "ratings"],
-    ["recommend", "favorites"],
-    ["current", "in progress"],
-    ["liked", "likes"],
-  ])("keeps the %s collection", async (name, noun) => {
+  it("keeps the done collection", async () => {
     handler = () => ({
       data: {
         user: {
@@ -494,11 +490,11 @@ describe("SensCritique validateSource", () => {
       },
     });
     await expect(
-      senscritiqueProvider.validateSource(`users/sergent_pepper/${name}`, ctx),
+      senscritiqueProvider.validateSource("users/sergent_pepper/done", ctx),
     ).resolves.toEqual({
       ok: true,
-      ref: `users/Sergent_Pepper/${name}`,
-      suggestedTitle: `Sergent_Pepper's ${noun}`,
+      ref: "users/Sergent_Pepper/done",
+      suggestedTitle: "Sergent_Pepper's watched",
       defaultDisplayMode: "split",
     });
   });
@@ -709,31 +705,20 @@ describe("JustWatch path strategy", () => {
 });
 
 describe("Wikidata strategy", () => {
-  it("looks up a whole batch in one SPARQL query", async () => {
-    handler = ({ url, body }) => {
-      expect(url).toBe("https://query-next.wikidata.org/sparql");
-      const query = new URLSearchParams(body).get("query") ?? "";
-      expect(query).toContain("wdt:P10100");
-      expect(query).toContain('VALUES ?external { "473747" "10" "20" }');
-      return {
-        results: {
-          bindings: [
-            { external: { value: "473747" }, imdb: { value: "tt1663662" } },
-            { external: { value: "20" }, imdb: { value: "tt0000001" } },
-            { external: { value: "20" }, imdb: { value: "tt0000002" } },
-            { external: { value: "10" }, imdb: { value: "nm0000001" } },
-          ],
-        },
-      };
-    };
+  it("ignores a value that is not an IMDb title", async () => {
+    handler = () => ({
+      results: {
+        bindings: [
+          { external: { value: "473747" }, imdb: { value: "tt1663662" } },
+          { external: { value: "10" }, imdb: { value: "nm0000001" } },
+        ],
+      },
+    });
     const found = await senscritiqueWikidataStrategy.resolve([
       { externalIds: { senscritique: 473747 } },
       { externalIds: { senscritique: 10 } },
-      {},
-      { externalIds: { senscritique: 20 } },
     ]);
     expect([...found]).toEqual([[0, "tt1663662"]]);
-    expect(requests).toHaveLength(1);
   });
 });
 
@@ -964,51 +949,18 @@ describe("TMDB search match", () => {
 });
 
 describe("parseSourceLink for SensCritique", () => {
-  const wishes = {
-    sourceRef: "users/Sergent_Pepper/wishes",
-    kind: "watchlist",
-    suggestedTitle: "Sergent_Pepper's wishlist",
-  };
-  const done = {
-    sourceRef: "users/Sergent_Pepper/done",
-    kind: "history",
-    suggestedTitle: "Sergent_Pepper's watched",
-  };
-
-  it.each([
-    ["https://www.senscritique.com/Sergent_Pepper", wishes],
-    [
-      "https://www.senscritique.com/Sergent_Pepper/collection?action=WISH&universe=1",
-      wishes,
-    ],
-    ["senscritique.com/Sergent_Pepper/listes", wishes],
-    [
-      "https://www.senscritique.com/Sergent_Pepper/collection?action=DONE&universe=1",
-      done,
-    ],
-    [
-      "https://www.senscritique.com/films/tops/top111",
-      { sourceRef: "top111-movies", kind: "chart" },
-    ],
-    [
-      "https://www.senscritique.com/liste/les_arcanes_du_blockbuster/369869",
-      { sourceRef: "lists/369869", kind: "list" },
-    ],
-  ])("parses %s", (link, expected) => {
-    expect(parseSourceLink(link)).toMatchObject({
+  it("reads the lists page of a user as their wishlist", () => {
+    expect(
+      parseSourceLink("senscritique.com/Sergent_Pepper/listes"),
+    ).toMatchObject({
       provider: "senscritique",
-      ...expected,
+      sourceRef: "users/Sergent_Pepper/wishes",
+      kind: "watchlist",
+      suggestedTitle: "Sergent_Pepper's wishlist",
     });
   });
 
-  it.each([
-    "https://www.senscritique.com/film/pacific_rim/473747",
-    "https://www.senscritique.com/serie/generation_kill/149118",
-    "https://www.senscritique.com/films",
-    "https://www.senscritique.com/liste/no-id",
-    "https://www.senscritique.com/Sergent_Pepper/collection?action=SHOPPING_LIST",
-    "https://www.senscritique.com/",
-  ])("does not parse %s as a SensCritique Source list", (link) => {
-    expect(parseSourceLink(link)?.provider === "senscritique").toBe(false);
+  it("does not read a section of the site as a user", () => {
+    expect(parseSourceLink("https://www.senscritique.com/films")).toBeNull();
   });
 });

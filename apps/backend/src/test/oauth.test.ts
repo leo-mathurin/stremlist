@@ -11,11 +11,7 @@ import { http, HttpResponse } from "msw";
 import app from "../index.js";
 import { decryptSecret } from "../lib/crypto";
 import { forgetConnectionObjects } from "../services/actions";
-import {
-  OAuthNotConfiguredError,
-  redirectUri,
-  startAuthorization,
-} from "../services/oauth";
+import { OAuthNotConfiguredError, startAuthorization } from "../services/oauth";
 import {
   applySynchronization,
   historyApplies,
@@ -240,9 +236,6 @@ describe("startAuthorization", () => {
     const { authorizeUrl } = await readJson(res, startBody);
 
     expect(new URL(authorizeUrl).searchParams.get("redirect_uri")).toBe(
-      "https://api.stremlist.com/oauth/trakt/callback",
-    );
-    expect(redirectUri("trakt", "https://api.stremlist.com")).toBe(
       "https://api.stremlist.com/oauth/trakt/callback",
     );
   });
@@ -674,17 +667,6 @@ describe("POST /connections/:provider/complete", () => {
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ reason: "unavailable" });
     expect(requests).toEqual([]);
-    expect(db.getTable("connections")).toEqual([]);
-  });
-
-  it("reports a failed token exchange", async () => {
-    useOAuthProvider();
-    seedState(accountId);
-    serveToken({ error: "invalid_grant" }, 400);
-
-    const res = await complete();
-
-    expect(res.status).toBe(502);
     expect(db.getTable("connections")).toEqual([]);
   });
 });

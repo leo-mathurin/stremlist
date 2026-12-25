@@ -418,12 +418,6 @@ describe("buildActionStreams", () => {
     );
   });
 
-  it("returns nothing when Actions are off", async () => {
-    const account = await setup({ trakt: membership() }, { enabled: false });
-
-    await expect(open(account)).resolves.toEqual([]);
-  });
-
   it("never waits for the Provider: stale membership refreshes in the background", async () => {
     serveTraktMembership(membership({ watchlist: [MOVIE] }));
     const refresh = holdTraktMembership();

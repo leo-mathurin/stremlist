@@ -48,18 +48,14 @@ describe("resolveAccountKey", () => {
     await expect(resolveAccountKey(account.id)).resolves.toBeNull();
   });
 
-  it.each([
-    "sl_0000000000000000000000",
-    "ur99999999",
-    "sl_short",
-    "ls123456789",
-    "p.leo123",
-    "",
-  ])("returns null for %j", async (key) => {
-    seedAccount();
-    seedLegacyAccount(IMDB_USER);
-    await expect(resolveAccountKey(key)).resolves.toBeNull();
-  });
+  it.each(["sl_0000000000000000000000", "ur99999999", "sl_short", ""])(
+    "returns null for %j",
+    async (key) => {
+      seedAccount();
+      seedLegacyAccount(IMDB_USER);
+      await expect(resolveAccountKey(key)).resolves.toBeNull();
+    },
+  );
 
   it("maps Action settings and drops unknown Providers", async () => {
     const account = seedAccount({

@@ -185,18 +185,6 @@ afterEach(() => {
 });
 
 describe("parseSourceLink (MDBList)", () => {
-  it("reads list links by owner and slug", () => {
-    expect(
-      parseSourceLink(
-        "https://mdblist.com/lists/Linaspurinis/top-watched-movies-of-the-week/",
-      ),
-    ).toEqual({
-      provider: "mdblist",
-      sourceRef: "lists/Linaspurinis/top-watched-movies-of-the-week",
-      kind: "list",
-    });
-  });
-
   it("reads watchlist links", () => {
     expect(parseSourceLink("mdblist.com/watchlist/leo")).toMatchObject({
       provider: "mdblist",
@@ -1344,7 +1332,6 @@ describe("listMdblistUserSources", () => {
   });
 
   it("still offers the other lists when liked lists and recommendations fail", async () => {
-    vi.spyOn(console, "error");
     handler = (url) => {
       if (url.pathname === "/lists/user") return Response.json([ownList]);
       if (

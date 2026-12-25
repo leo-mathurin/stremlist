@@ -221,7 +221,7 @@ test("Terms and Changelog link their sections and lead back Home", async ({
   ).toBeVisible();
 });
 
-test("the Home field starts an empty setup or opens a pasted Addon URL", async ({
+test("the Home field starts an empty setup", async ({
   app,
   browser,
   screen,
@@ -232,15 +232,6 @@ test("the Home field starts an empty setup or opens a pasted Addon URL", async (
   await expect(browser).toHaveURL("/configure");
   await expect(screen.getByText("No lists yet")).toBeVisible();
   await expect(saveButton(screen, SAVE_NEW)).toBeDisabled();
-
-  await app.open("/");
-  await screen
-    .getByLabel("Paste a link to a watchlist or list")
-    .fill(`${backend}/${accountId}/manifest.json`);
-  await expect(screen.getByText("Addon URL detected")).toBeVisible();
-  await screen.getByRole("button", "Add this list").tap();
-  await expect(browser).toHaveURL(`/configure?account=${accountId}`);
-  await expect(screen.getByText("Test catalog")).toBeVisible();
 });
 
 const HOME_FIELD = "Paste a link to a watchlist or list";

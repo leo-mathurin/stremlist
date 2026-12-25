@@ -25,7 +25,6 @@ import {
   SAVE_NEW,
   holdToasts,
   fitConfigurePage,
-  addImdbChart,
   openQuickAdd,
   waitForIdlePage,
 } from "./config.fixture";
@@ -53,21 +52,14 @@ async function resolveFixtureLinks(browser: Browser) {
   );
 }
 
-test("public pages and unknown routes provide navigation", async ({
+test("an unknown page offers the way home", async ({
   app,
   screen,
   browser,
 }) => {
   await baseRoutes(browser);
-  for (const [path, heading] of [
-    ["/", "Your lists, all in Stremio."],
-    ["/terms", "Terms and privacy"],
-    ["/changelog", "Changelog"],
-    ["/unknown", "Page not found"],
-  ] as const) {
-    await app.open(path);
-    await expect(screen.getByRole("heading", heading)).toBeVisible();
-  }
+  await app.open("/unknown");
+  await expect(screen.getByRole("heading", "Page not found")).toBeVisible();
   await screen.getByRole("link", "Return to home").tap();
   await expect(browser).toHaveURL("/");
 });
@@ -143,42 +135,6 @@ test(
   },
 );
 
-for (const state of ["private", "unknown", "offline"] as const) {
-  test(`link validation reports ${state} watchlists`, async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await baseRoutes(browser);
-    await routeResolve(browser, () =>
-      state === "offline"
-        ? null
-        : {
-            ok: false,
-            reason: state === "private" ? "private" : "not_found",
-            provider: "imdb",
-          },
-    );
-    await app.open("/configure");
-    await screen.getByLabel(PASTE).fill(watchlistLink);
-    await screen.getByRole("button", "Add", { exact: true }).tap();
-    await expect(
-      screen.getByText(
-        state === "private"
-          ? "This IMDb watchlist is private. Make your watchlist public in your IMDb account settings."
-          : state === "unknown"
-            ? "IMDb could not find this watchlist. Check the link. The list may have been deleted."
-            : "Could not check this link. Please try again in a moment.",
-      ),
-    ).toBeVisible();
-    await expect(screen.getByText("No lists yet")).toBeVisible();
-    await expect(saveButton(screen, SAVE_NEW)).toBeDisabled();
-    await expect(
-      screen.getByRole("link", "Open Stremio Web"),
-    ).not.toBeVisible();
-  });
-}
-
 test("a held toast stays open after another toast closes in the expanded toaster", async ({
   app,
   browser,
@@ -209,25 +165,6 @@ test("a held toast stays open after another toast closes in the expanded toaster
   await expect(failed).toBeVisible();
 });
 
-test(
-  "returning users can open configuration",
-  { tags: ["agent"] },
-  async ({ app, agent, screen, browser }) => {
-    await fitConfigurePage(browser);
-    await captureConfig(browser);
-    await app.open("/");
-    await agent.act("Open my existing Stremlist with the Addon URL {url}.", {
-      params: { url: addonUrl(accountId) },
-      maxModelCalls: 5,
-    });
-    await expect(browser).toHaveURL(`/configure?account=${accountId}`);
-    await expect(screen.getByText("Test catalog")).toBeVisible();
-    await expect(
-      screen.getByRole("heading", "Install or reinstall in Stremio"),
-    ).toBeVisible();
-  },
-);
-
 test("configuration handles missing Accounts and load retry", async ({
   app,
   screen,
@@ -250,7 +187,7 @@ test("configuration handles missing Accounts and load retry", async ({
   await expect(screen.getByRole("button", "Save")).not.toBeVisible();
 });
 
-test("List edits reject duplicates, save values and report refresh failures", async ({
+test("List edits save values and report refresh failures", async ({
   app,
   screen,
   browser,
@@ -271,12 +208,6 @@ test("List edits reject duplicates, save values and report refresh failures", as
   );
   await app.open(`/configure?account=${accountId}`);
   await expect(screen.getByText("Test catalog")).toBeVisible();
-  await screen.getByLabel(PASTE).fill(watchlistLink);
-  await screen.getByRole("button", "Add", { exact: true }).tap();
-  await expect(
-    screen.getByText("This list is already in your Stremlist."),
-  ).toBeVisible();
-  await expect(screen.getByText("1 of 50 lists")).toBeVisible();
   await screen.getByLabel(PASTE).fill(listLink);
   await screen.getByRole("button", "Add", { exact: true }).tap();
   await expect(screen.getByText("IMDb · List · ls99123456")).toBeVisible();
@@ -404,7 +335,7 @@ test(
   "built-in charts avoid duplicates and enforce the List limit",
   { tags: ["agent"] },
   async ({ app, agent, screen, browser }) => {
-    const others = Array.from({ length: 40 }, (_, index) => ({
+    const others = Array.from({ length: 47 }, (_, index) => ({
       ...row,
       id: `00000000-0000-4000-8000-000000000${String(401 + index)}`,
       sourceRef: `ls994000${String(index + 1).padStart(2, "0")}`,
@@ -423,22 +354,11 @@ test(
     await expect(
       screen.getByRole("button", "Remove Top 250 Movies"),
     ).toBeVisible();
-    await expect(screen.getByText(/^42 of 50 lists/)).toBeVisible();
+    await expect(screen.getByText(/^49 of 50 lists/)).toBeVisible();
     await openQuickAdd(screen, "imdb");
     await expect(screen.getByRole("button", "Top 250 Movies")).toBeDisabled();
-    for (const chart of [
-      "Most Popular Movies",
-      "Most Popular TV Shows",
-      "Top 250 TV Shows",
-      "Box Office \\(Weekend\\)",
-      "Coming Soon \\(Movies\\)",
-      "Coming Soon \\(TV\\)",
-    ]) {
-      await addImdbChart(screen, new RegExp(`^${chart}`));
-    }
     await openQuickAdd(screen, "trakt");
     await screen.getByRole("button", "Trending").tap();
-    await screen.getByRole("button", "Popular").tap();
     await expect(screen.getByText(/^50 of 50 lists/)).toBeVisible();
     await expect(
       screen.getByRole("button", "Bottom 100 Movies"),

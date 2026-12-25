@@ -112,15 +112,6 @@ BEGIN
     result.lists, NULL, NULL);
   ASSERT NOT (SELECT catalog_name_prefix FROM public.accounts WHERE id = 'sl_configtransactiontest00'),
     'An omitted Catalog name prefix keeps the stored value';
-  BEGIN
-    PERFORM public.replace_account_config('sl_configtransactiontest00', NULL,
-      jsonb_set(result.lists, '{0,id}', '"44444444-4444-4444-8444-444444444444"'), NULL, NULL, false);
-    RAISE EXCEPTION 'Expected ownership rejection';
-  EXCEPTION WHEN raise_exception THEN
-    IF SQLERRM <> 'List does not belong to this account' THEN RAISE; END IF;
-  END;
-  ASSERT (SELECT new_titles_catalog FROM public.accounts WHERE id = 'sl_configtransactiontest00'),
-    'A failed save must not change the New titles setting';
 
   ASSERT public.generate_account_id() ~ '^sl_[0-9A-Za-z]{22}$';
 

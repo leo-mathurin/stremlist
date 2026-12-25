@@ -64,8 +64,8 @@ test(
 
 test(
   "newsletter retry keeps the email and accepts already-subscribed confirmation",
-  { tags: ["agent", "new-journeys"] },
-  async ({ app, agent, browser, screen }) => {
+  { tags: ["new-journeys"] },
+  async ({ app, browser, screen }) => {
     await holdToasts(browser);
     let attempts = 0;
     await browser.route(`${backend}/newsletter/subscribe`, async (route) => {
@@ -93,10 +93,7 @@ test(
       screen.getByText("Newsletter temporarily unavailable"),
     ).toBeVisible();
     await expect(email).toHaveValue("retry@example.test");
-    await agent.act(
-      "Retry the newsletter subscription using the email already in the form.",
-      { maxModelCalls: 4 },
-    );
+    await screen.getByRole("button", "Subscribe", { exact: true }).tap();
     await expect(screen.getByText(/You're already subscribed!/)).toBeVisible();
     await expect(
       screen.getByText("Newsletter temporarily unavailable"),

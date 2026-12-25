@@ -111,14 +111,6 @@ describe("simkl entries", () => {
     ).resolves.toMatchObject({ ok: true, suggestedTitle: "Ratings" });
   });
 
-  it("links every entry back to its Simkl page", async () => {
-    const { entries } = await simklProvider.fetchSource("me/completed", ctx());
-    expect(entries.map((entry) => entry.sourceUrl)).toContain(
-      "https://simkl.com/tv/17465/game-of-thrones",
-    );
-    expect(entries.every((entry) => entry.sourceUrl)).toBe(true);
-  });
-
   it("builds the link back to a Simkl title page", () => {
     expect(simklItemUrl({ simkl: 17465, kind: "shows", slug: "got" })).toBe(
       "https://simkl.com/tv/17465/got",

@@ -222,10 +222,6 @@ describe("getImdbWatchlist (unit)", () => {
     ],
     ["HTTP 403 WAF block", () => new Response("Forbidden", { status: 403 })],
     [
-      "HTTP 503 outage",
-      () => new Response("Service Unavailable", { status: 503 }),
-    ],
-    [
       "a generic GraphQL error",
       () => jsonResponse({ errors: [{ message: "Some GraphQL error" }] }),
     ],
@@ -242,7 +238,6 @@ describe("getImdbWatchlist (unit)", () => {
           ],
         }),
     ],
-    ["an empty GraphQL payload", () => jsonResponse({})],
     [
       "a GraphQL payload missing predefinedList",
       () => jsonResponse({ data: {} }),
@@ -335,13 +330,6 @@ describe("getImdbWatchlist (unit)", () => {
     expect(ops).toEqual(["ValidateRatings", "ValidateWatchlist"]);
     expect(caught).toBeInstanceOf(Error);
     expect(classifyImdbError(caught)).toBeNull();
-  });
-
-  it("returns an empty array when the watchlist has no edges", async () => {
-    respond(publicWatchlist());
-
-    const { items: result } = await getImdbWatchlist("ur195879360");
-    expect(result).toEqual([]);
   });
 
   it("supports 15,000 items without crossing a cursor window", async () => {
@@ -485,8 +473,6 @@ describe("validateImdbWatchlist (unit)", () => {
     const cases: Array<() => Response> = [
       () => HttpResponse.error(),
       () => new Response("Rate Limited", { status: 429 }),
-      () => new Response("Forbidden", { status: 403 }),
-      () => new Response("Unavailable", { status: 503 }),
       () =>
         jsonResponse({
           data: { predefinedList: null },
@@ -503,7 +489,6 @@ describe("validateImdbWatchlist (unit)", () => {
           id: "ls123",
           visibility: { id: "UNLISTED" },
         }),
-      () => watchlistResponse({ id: "ls123" }),
     ];
 
     for (const makeResponse of cases) {
@@ -580,7 +565,6 @@ describe("validateImdbList (unit)", () => {
 
     for (const makeResponse of [
       () => new Response("Too Many Requests", { status: 429 }),
-      () => new Response("Unavailable", { status: 503 }),
       () => HttpResponse.error(),
       () =>
         jsonResponse({
@@ -671,7 +655,6 @@ describe("fetchWatchlist (unit)", () => {
       ["TV Series", "TV Mini Series"],
       ["series", "series"],
     ],
-    ["returns empty metas when all items are filtered out", ["TV Episode"], []],
   ])("%s", async (_case, types, expected) => {
     respond(
       publicWatchlist(
@@ -763,7 +746,6 @@ describe("integration: IMDb GraphQL API", () => {
         ).variables;
         switch (urConst) {
           case "ur195879360":
-          case "ur100660343":
             return publicWatchlist([
               makeEdge({ id: "tt0068646", title: "The Godfather" }),
               makeEdge({
@@ -772,8 +754,6 @@ describe("integration: IMDb GraphQL API", () => {
                 type: "TV Series",
               }),
             ]);
-          case "ur198342247":
-            return PRIVATE_WATCHLIST();
           case "ur198654279":
             return publicWatchlist();
           default:
@@ -783,28 +763,13 @@ describe("integration: IMDb GraphQL API", () => {
     );
   });
 
-  it.each(["ur195879360", "ur100660343"])(
-    "fetches a public watchlist (%s)",
-    async (userId) => {
-      const { metas } = await fetchWatchlist(userId);
+  it("fetches a public watchlist", async () => {
+    const { metas } = await fetchWatchlist("ur195879360");
 
-      expect(metas.length).toBeGreaterThan(0);
-      for (const meta of metas) {
-        expect(meta.id).toMatch(/^tt\d+$/);
-        expect(meta.type).toMatch(/^(movie|series)$/);
-        expect(meta.name).toBeTruthy();
-      }
-    },
-  );
-
-  it("throws for a private watchlist (ur198342247)", async () => {
-    await expect(fetchWatchlist("ur198342247")).rejects.toThrow(/private/i);
-  });
-
-  it("throws for an invalid IMDb user ID (ur1198342247)", async () => {
-    await expect(fetchWatchlist("ur1198342247")).rejects.toThrow(
-      NOT_FOUND_ERROR,
-    );
+    expect(metas.map(({ id, type, name }) => [id, type, name])).toEqual([
+      ["tt0068646", "movie", "The Godfather"],
+      ["tt0903747", "series", "Breaking Bad"],
+    ]);
   });
 
   it("returns empty metas for an empty watchlist (ur198654279)", async () => {

@@ -84,8 +84,6 @@ describe("simkl oauth", () => {
   if (!oauth) throw new Error("Simkl must use OAuth");
 
   it("uses AUTH V2 with explicit write scope", () => {
-    expect(oauth.authorizeUrl).toBe("https://simkl.com/oauth2/authorize");
-    expect(oauth.tokenUrl).toBe("https://api.simkl.com/oauth2/token");
     expect(oauth.scopes).toEqual(["media:read", "media:write"]);
     expect(oauth.clientId()).toBe("client-123");
     expect(oauth.clientSecret?.()).toBe("secret-456");

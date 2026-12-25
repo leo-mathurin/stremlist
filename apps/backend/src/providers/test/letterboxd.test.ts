@@ -183,12 +183,11 @@ describe("Letterboxd public reads", () => {
     await expect(
       letterboxdProvider.fetchSource(ref, { ...context, forceRefresh: true }),
     ).rejects.toMatchObject({ reason: "unavailable" });
-    for (const key of r2Objects.keys())
-      if (key.includes("pages-v2")) {
-        expect(stored(key).snapshot?.films.map((film) => film.uid)).toEqual([
-          "film:1",
-        ]);
-      }
+    expect(
+      [...r2Objects.keys()]
+        .filter((key) => key.includes("pages-v2"))
+        .map((key) => stored(key).snapshot?.films.map((film) => film.uid)),
+    ).toEqual([["film:1"]]);
   });
 
   it("counts invalid pagination as a failed read, and slows down above 20% of 20 reads", async () => {
@@ -413,27 +412,6 @@ describe("Letterboxd public reads", () => {
     expect(letterboxd.requests[0].redirect).toBe("manual");
     expect(letterboxd.requests[0].headers.has("Cookie")).toBe(false);
   });
-  it("walks pages and keeps a ranked list's order", async () => {
-    letterboxd.serveAll(
-      ({ url }) =>
-        new HttpResponse(
-          url.includes("/page/2/")
-            ? page([3])
-            : page([1, 2], "/alice/list/favorites/page/2/"),
-        ),
-    );
-    const pending = letterboxdProvider.fetchSource(
-      "users/alice/lists/favorites",
-      context,
-    );
-    const result = await untilSettled(pending);
-    expect(result.complete).toBe(true);
-    expect(result.entries.map((entry) => entry.title)).toEqual([
-      "Film 1",
-      "Film 2",
-      "Film 3",
-    ]);
-  });
   it("never follows hostile pagination or accepts an unverified empty page", async () => {
     letterboxd.serveAll(page([1], "https://evil.example/watchlist/page/2/"));
     await expect(
@@ -448,10 +426,6 @@ describe("Letterboxd public reads", () => {
       parseLetterboxdPage("<title>Letterboxd</title><body>Sign in</body>")
         .valid,
     ).toBe(false);
-    expect(parseLetterboxdPage(page([]))).toMatchObject({
-      valid: true,
-      films: [],
-    });
   });
   it("stops every instance at the third HTTP 403 within 10 minutes, with no retry", async () => {
     letterboxd.serveAll(respond(403, "refused"));

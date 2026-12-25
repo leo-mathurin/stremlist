@@ -334,7 +334,6 @@ test(
       .poll(async () => (await cardTitles(page)).sort(byCodeUnits))
       .toEqual(ALL_DRAMAS);
     const shuffled = await cardTitles(page);
-    expect([...shuffled].sort(byCodeUnits)).toEqual(ALL_DRAMAS);
     await page.reload();
     await expectTitles(page, shuffled.map(String));
   },

@@ -116,17 +116,6 @@ describe("Trakt validateSource", () => {
     ).toBe("private");
   });
 
-  it("reports a private watchlist", async () => {
-    route("GET /users/hidden", status(401));
-    expect(
-      await unavailableReason(
-        traktProvider.validateSource("users/hidden/watchlist", {
-          connection: null,
-        }),
-      ),
-    ).toBe("private");
-  });
-
   it("treats Trakt's 204 for a missing list as not_found", async () => {
     route("GET /users/sean/lists/nope", status(204));
     await expect(

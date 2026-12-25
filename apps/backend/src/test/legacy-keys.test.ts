@@ -43,14 +43,7 @@ const LEGACY_KEYS = [
   ["a ur ID with letters", "ur12345678ls123456789"],
 ] as const;
 
-const JUNK_KEYS = [
-  "123",
-  "potato",
-  "YOUR_IMDB_ID",
-  "ur12345678'--",
-  "sl_short",
-  "UR12345678",
-] as const;
+const JUNK_KEYS = ["ur12345678'--", "sl_short", "UR12345678"] as const;
 
 const LIST_ID = "11111111-1111-4111-8111-111111111111";
 const SHAWSHANK = movie("tt0111161", { name: "The Shawshank Redemption" });

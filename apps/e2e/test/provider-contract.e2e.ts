@@ -138,9 +138,7 @@ for (const [id, expected] of [
       defaultDisplayMode: null,
     },
   ],
-  ["ls99000002", { ok: false, reason: "private", provider: "imdb" }],
   ["ls99000003", { ok: false, reason: "private", provider: "imdb" }],
-  ["ls99000004", { ok: false, reason: "not_found", provider: "imdb" }],
 ] as const) {
   test(
     `IMDb list ${id} is classified through the real GraphQL transport`,

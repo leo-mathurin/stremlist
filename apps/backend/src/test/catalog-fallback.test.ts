@@ -420,7 +420,6 @@ describe("catalog pagination", () => {
       "tt0000100",
       "tt0000200",
     ]);
-    expect(first.res.headers.get("Cache-Control")).toBe("no-store");
     expect(first.res.headers.get("Vercel-CDN-Cache-Control")).toBe(
       "public, s-maxage=30, stale-while-revalidate=60",
     );

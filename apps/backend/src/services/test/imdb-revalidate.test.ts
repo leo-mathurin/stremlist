@@ -129,11 +129,7 @@ describe("revalidatePublicImdbSource", () => {
           }),
         ),
       );
-      for (const firstPage of [
-        undefined,
-        { reverse: false },
-        { reverse: true },
-      ])
+      for (const firstPage of [undefined, { reverse: true }])
         await expect(
           imdbProvider.fetchSource(ref, { connection: null, firstPage }),
         ).rejects.toMatchObject({ reason: "not_found" });

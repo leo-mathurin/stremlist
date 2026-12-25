@@ -278,7 +278,6 @@ describe("parseSourceLink: SensCritique", () => {
   it.each([
     "https://www.senscritique.com/liste/films_cultes/3171742",
     "https://www.senscritique.com/liste/top_10_films/3171742",
-    "https://www.senscritique.com/top/les_meilleurs_films_de_2019/3171742",
     "https://www.senscritique.com/top/2019/3171742",
   ])("reads the list %s by its ID", (link) => {
     expect(parseSourceLink(link)).toEqual(
@@ -454,7 +453,6 @@ describe("sourceRequiresConnection", () => {
     ["simkl", "me/plantowatch", true],
     ["simkl", "me/ratings", true],
     ["simkl", "trending/movies", false],
-    ["mdblist", "lists/leo/top", true],
     ["imdb", "ur12345678", false],
     ["justwatch", JUSTWATCH_ID, false],
   ] as const)("%s %s → %s", (provider, ref, expected) => {

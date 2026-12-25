@@ -21,7 +21,11 @@ import {
   rpcCallsOf,
   rpcHandlers,
 } from "../../test/helpers/mock-supabase";
-import { oneSecondLater } from "../../test/helpers/clock.test-utils";
+import {
+  oneSecondLater,
+  onFakeClock,
+  untilSettled,
+} from "../../test/helpers/clock.test-utils";
 import { connectionRpcs } from "../../test/helpers/supabase/connection-rpcs";
 import { useBingersApp } from "../../test/helpers/bingers.test-utils";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
@@ -413,6 +417,7 @@ describe("getConnectionAccess", () => {
   });
 
   it("refreshes only once when two requests need a new token at the same time", async () => {
+    vi.useFakeTimers({ now: Date.now() });
     seedConnection(accountId, "trakt", {
       accessToken: "old",
       expiresAt: new Date(Date.now() + MINUTE),
@@ -455,7 +460,8 @@ describe("getConnectionAccess", () => {
     }
 
     await expect(firstToken).resolves.toBe("new");
-    await expect(secondToken).resolves.toBe("new");
+    if (!secondToken) throw new Error("The second caller never started");
+    await expect(untilSettled(secondToken)).resolves.toBe("new");
     expect(tokenRequests).toHaveLength(1);
     expect(rpcCallsOf("claim_connection_refresh")).toHaveLength(2);
   });
@@ -470,7 +476,9 @@ describe("getConnectionAccess", () => {
       connectionRow().expires_at = inAnHour().toISOString();
     });
 
-    await expect(accessToken()).resolves.toBe("from-other-instance");
+    await expect(onFakeClock(() => accessToken())).resolves.toBe(
+      "from-other-instance",
+    );
     expect(tokenRequests).toEqual([]);
   });
 
@@ -478,7 +486,7 @@ describe("getConnectionAccess", () => {
     seedConnection(accountId, "trakt", { expiresAt: ago() });
     leaseTaken(() => db.tableErrors.set("connections", "ECONNRESET"));
 
-    await expect(accessToken()).rejects.toMatchObject({
+    await expect(onFakeClock(() => accessToken())).rejects.toMatchObject({
       message: "ECONNRESET",
     });
     expect(connectionRow().needs_renewal_since).toBeNull();

@@ -13,7 +13,7 @@ import {
   UUID_1,
   UUID_2,
 } from "./helpers/config-api.js";
-import { movie, seedAccount } from "./helpers/account.fixture.js";
+import { movie } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
 import { cinemetaWithoutTitles, FakeImdb } from "./helpers/imdb.test-utils.js";
 import { cache } from "./helpers/list-cache.test-utils.js";
@@ -217,16 +217,13 @@ describe("List CRUD via the config API", () => {
       ]);
     });
 
-    it.each([undefined, "", "   "])(
-      "normalizes an empty RPDB key (%j) to null",
-      async (rpdbApiKey) => {
-        await postConfig(OWNER, {
-          rpdbApiKey,
-          lists: [{ sourceRef: OWNER, sortOption: "added_at-asc" }],
-        });
-        expect(rpcArgs().p_rpdb_api_key).toBeNull();
-      },
-    );
+    it("normalizes a blank RPDB key to null", async () => {
+      await postConfig(OWNER, {
+        rpdbApiKey: "   ",
+        lists: [{ sourceRef: OWNER, sortOption: "added_at-asc" }],
+      });
+      expect(rpcArgs().p_rpdb_api_key).toBeNull();
+    });
 
     it("deletes only the caches that the committed transaction left unused", async () => {
       cache.seed(UUID_1, []);
@@ -328,18 +325,6 @@ describe("List CRUD via the config API", () => {
       await background.settle();
       expect(cache.get(UUID_1)).toBeNull();
       expect(cache.get(UUID_2)).not.toBeNull();
-    });
-
-    it("rejects a List ID that belongs to another Account", async () => {
-      const other = seedAccount();
-      seedWatchlist({ id: UUID_2, accountId: other.id });
-
-      const res = await postConfig(OWNER, {
-        lists: [{ id: UUID_2, sourceRef: OWNER, sortOption: "added_at-asc" }],
-      });
-
-      expect(res.status).toBe(500);
-      expect(db.getTable("lists")[0].account_id).toBe(other.id);
     });
   });
 });

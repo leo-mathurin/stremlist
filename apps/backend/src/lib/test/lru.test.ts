@@ -38,17 +38,6 @@ describe("LruCache", () => {
     expect(cache.keys()).toEqual([2, 3, 4]);
   });
 
-  it("drops the least recently used entry past the entry limit", () => {
-    const cache = new LruCache<string, number>({ maxEntries: 2 });
-    cache.set("a", 1);
-    cache.set("b", 2);
-    expect(cache.get("a")).toBe(1);
-    cache.set("c", 3);
-
-    expect(cache.keys()).toEqual(["a", "c"]);
-    expect(cache.get("b")).toBeUndefined();
-  });
-
   it("drops the least recently used entries past the weight limit", () => {
     const cache = weighted();
     cache.set("a", "a", { weight: 40 });

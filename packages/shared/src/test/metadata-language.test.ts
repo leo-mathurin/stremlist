@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  LANGUAGE_OPTIONS,
   DEFAULT_METADATA_LANGUAGE,
   filterLanguageOptions,
   findLanguageOption,
@@ -48,6 +49,6 @@ describe("metadata-language", () => {
       "pt-BR",
       "pt-PT",
     ]);
-    expect(filterLanguageOptions("   ").length).toBeGreaterThan(20);
+    expect(filterLanguageOptions("   ")).toEqual(LANGUAGE_OPTIONS);
   });
 });

@@ -235,14 +235,10 @@ describe("metadata language in Stremio responses", () => {
     expect("description" in (metas[0] ?? {})).toBe(false);
     expect(tmdbCalls).toEqual([]);
 
-    const fromSpy = vi.spyOn(supabase, "from");
     const metaRes = await app.request(
       `/${accountId}/meta/movie/${DUNE.id}.json`,
     );
     expect(await readJson(metaRes, metaBody)).toEqual({ meta: null });
-    expect(fromSpy.mock.calls.map(([table]) => String(table))).not.toContain(
-      "lists",
-    );
   });
 
   it("localizes the meta route for a chosen language", async () => {

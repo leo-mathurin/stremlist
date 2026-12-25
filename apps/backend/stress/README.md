@@ -2,7 +2,7 @@
 
 `stress:load` runs the real backend against the local stack with k6 and fake
 IMDb GraphQL responses. Other external hosts return 503, so Trakt is tested as
-an outage. This differs from `test:stress`, the IMDb scraper's Vitest test.
+an outage.
 
 Requires Docker, the local stack (`bun run dev:local` in `apps/backend`), and k6
 on `PATH` (or set `K6`). The load test uses its own `stremlist-stress` bucket and

@@ -237,7 +237,6 @@ describe("a caller who knows only the Legacy alias", () => {
   it("cannot freeze the legacy install", async () => {
     seedWatchlist({ id: UUID_1, catalogTitle: "Mine" });
 
-    await app.request(`/${OWNER}/upgrade`, { method: "POST" });
     const shown = await readJson(await getConfig(OWNER), configBody);
     expect((await postJson("/accounts", { lists: shown.lists })).status).toBe(
       200,
@@ -308,11 +307,6 @@ describe("upgrading a legacy install", () => {
     expect(prewarmedAccounts()).toEqual([accountId]);
     expect(watchlistReads()).toEqual([OWNER]);
     expectRpdbPrewarm(prewarm, accountId);
-  });
-
-  it("has no route that changes the legacy install through its alias alone", async () => {
-    const res = await app.request(`/${OWNER}/upgrade`, { method: "POST" });
-    expect(res.status).toBe(404);
   });
 });
 

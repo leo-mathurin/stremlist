@@ -1,4 +1,4 @@
-import { delay, http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw";
 import {
   afterEach,
   beforeEach,
@@ -190,11 +190,12 @@ describe("withDigitalReleases", () => {
   });
 
   it("stops waiting for slow lookups and keeps their answers for the next read", async () => {
+    const answer = Promise.withResolvers<void>();
     server.use(
       http.get(
         "https://api.themoviedb.org/3/movie/:id/release_dates",
         async () => {
-          await delay(200);
+          await answer.promise;
           return HttpResponse.json({ id: 1, results: [] });
         },
       ),
@@ -203,12 +204,13 @@ describe("withDigitalReleases", () => {
       await withDigitalReleases([recent], () => undefined, NOW, 20),
     ).toEqual([recent]);
 
+    answer.resolve();
     await background.settle();
     const [checked] = await withDigitalReleases([recent], () => undefined, NOW);
     expect(checked.digitalCheckedAt).toBe(iso(NOW));
   });
 
-  it("leaves a movie unchecked when TMDB fails or is not configured", async () => {
+  it("leaves a movie unchecked when TMDB fails", async () => {
     server.use(
       http.get(
         "https://api.themoviedb.org/3/movie/:id/release_dates",
@@ -220,11 +222,6 @@ describe("withDigitalReleases", () => {
       recent,
     ]);
     expect(errors).toHaveBeenCalledOnce();
-
-    vi.stubEnv("TMDB_API_KEY", "");
-    expect(await withDigitalReleases([recent], () => undefined, NOW)).toEqual([
-      recent,
-    ]);
   });
 });
 

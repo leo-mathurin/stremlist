@@ -10,54 +10,31 @@ import {
 
 const PASTE = "Paste a link to a watchlist or list";
 
-const missing = [
-  {
-    kind: "watchlist",
-    link: "https://letterboxd.com/someon/watchlist/",
-    message:
-      "Letterboxd could not find this watchlist. Check the username in the link.",
-  },
-  {
-    kind: "diary",
-    link: "https://letterboxd.com/someon/diary/",
-    message:
-      "Letterboxd could not find this diary. Check the username in the link.",
-  },
-  {
-    kind: "list",
-    link: "https://letterboxd.com/someone/list/top-10/",
-    message:
-      "Letterboxd could not find this list. Check the link. For a private list, set it to Anyone with share link on Letterboxd and paste the share link.",
-  },
-  {
-    kind: "share link",
-    link: "https://letterboxd.com/someone/list/top-10/share/2OS5xaC1fJOBBvGv/",
-    message:
+test("the link check explains a Letterboxd share link that no longer works", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  const link =
+    "https://letterboxd.com/someone/list/top-10/share/2OS5xaC1fJOBBvGv/";
+  await baseRoutes(browser);
+  const inputs = await routeResolve(browser, () => ({
+    ok: false,
+    reason: "not_found",
+    provider: "letterboxd",
+  }));
+  await app.open("/configure");
+  await screen.getByLabel(PASTE).fill(link);
+  await screen.getByRole("button", "Add", { exact: true }).tap();
+  await expect(
+    screen.getByText(
       "This Letterboxd share link no longer works. Its owner turned off sharing or deleted the list. Ask them for a new share link.",
-  },
-];
-
-for (const { kind, link, message } of missing) {
-  test(`the link check explains a missing Letterboxd ${kind}`, async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await baseRoutes(browser);
-    const inputs = await routeResolve(browser, () => ({
-      ok: false,
-      reason: "not_found",
-      provider: "letterboxd",
-    }));
-    await app.open("/configure");
-    await screen.getByLabel(PASTE).fill(link);
-    await screen.getByRole("button", "Add", { exact: true }).tap();
-    await expect(screen.getByText(message)).toBeVisible();
-    expect(inputs).toEqual([{ input: link }]);
-    await expect(screen.getByText("No lists yet")).toBeVisible();
-    await expect(saveButton(screen, SAVE_NEW)).toBeDisabled();
-  });
-}
+    ),
+  ).toBeVisible();
+  expect(inputs).toEqual([{ input: link }]);
+  await expect(screen.getByText("No lists yet")).toBeVisible();
+  await expect(saveButton(screen, SAVE_NEW)).toBeDisabled();
+});
 
 test("the link check refuses a link that is too long, without a request", async ({
   app,

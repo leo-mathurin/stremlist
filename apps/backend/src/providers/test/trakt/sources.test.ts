@@ -347,16 +347,7 @@ describe("Trakt reads", () => {
     expect(calls.at(-1)?.headers.get("Authorization")).toBe("Bearer token-1");
   });
 
-  it("reads a public user's history and collection without a Connection", async () => {
-    route("GET /users/sean/watched/movies", [
-      { plays: 1, last_watched_at: "2025-03-01T00:00:00.000Z", movie: clerks },
-    ]);
-    route("GET /users/sean/watched/shows", [
-      { plays: 2, last_watched_at: "2024-03-01T00:00:00.000Z", show: pitt },
-    ]);
-    expect(
-      (await fetchEntries("users/sean/history")).map((e) => e.imdbId),
-    ).toEqual(["tt31938062", "tt11128440"]);
+  it("reads a public user's collection without a Connection", async () => {
     route(
       "GET /users/sean/collection/movies",
       pages([

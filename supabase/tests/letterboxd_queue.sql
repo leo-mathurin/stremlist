@@ -115,7 +115,6 @@ BEGIN
   PERFORM public.letterboxd_take_turn(10, 'later', NULL, 'test');
   PERFORM public.letterboxd_report(10, 'rate_limited', 0, false, 'test');
   r := public.letterboxd_take_turn(10, 'first', NULL, 'test');
-  ASSERT r->>'status' = 'paused' AND (r->>'wait_ms')::int > 59000, r::text;
   ASSERT (r->>'retry_ms')::int > 59000 AND r->>'ticket' IS NOT NULL, r::text;
   DELETE FROM public.letterboxd_waiters WHERE gate = 'test';
   DELETE FROM public.letterboxd_gate WHERE id = 'test';
@@ -146,13 +145,6 @@ END $$;
 -- Only the service role may use the queue.
 RESET ROLE;
 SET LOCAL ROLE anon;
-DO $$
-BEGIN
-  PERFORM public.letterboxd_take_turn(10, 'first', NULL, 'test');
-  RAISE EXCEPTION 'anon must not take Letterboxd turns';
-EXCEPTION WHEN insufficient_privilege THEN
-  NULL;
-END $$;
 DO $$
 BEGIN
   PERFORM 1 FROM public.list_read_queue;

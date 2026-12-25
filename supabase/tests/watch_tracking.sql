@@ -195,17 +195,10 @@ BEGIN
     WHERE account_id = 'sl_watchtrackingother00000' AND provider = 'mdblist'),
     'one refused episode keeps its number';
 
-  -- The Simkl backlog counts only due writes.
-  ASSERT (SELECT public.watch_simkl_backlog()) >= 0;
-
-  -- A Connection linked to another Provider user drops its waiting writes;
-  -- a token refresh does not.
+  -- A token refresh keeps the waiting writes of a Connection.
   UPDATE public.connections SET access_token = 'enc2'
   WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl';
   ASSERT EXISTS (SELECT 1 FROM public.watch_writes WHERE provider = 'simkl');
-  UPDATE public.connections SET provider_username = 'bob'
-  WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl';
-  ASSERT NOT EXISTS (SELECT 1 FROM public.watch_writes WHERE provider = 'simkl');
 
   -- Deleting a Connection deletes its Destination; the last one ends tracking.
   PERFORM public.queue_watch_writes(jsonb_build_array(

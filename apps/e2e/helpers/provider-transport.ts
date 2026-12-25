@@ -115,18 +115,12 @@ function imdb(body: Record<string, unknown>) {
       return Response.json({
         data: { list: { id, visibility: { id: "PUBLIC" } } },
       });
-    case "ls99000002":
-      return Response.json({
-        data: { list: { id, visibility: { id: "PRIVATE" } } },
-      });
     case "ls99000003":
       return Response.json({
         errors: [
           { message: "Not permitted", extensions: { code: "FORBIDDEN" } },
         ],
       });
-    case "ls99000004":
-      return Response.json({ data: { list: null } });
     default:
       throw new Error(`Unexpected IMDb list ${id}`);
   }

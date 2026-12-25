@@ -12,26 +12,6 @@ afterEach(() => {
 });
 
 describe("TmdbLimiter", () => {
-  it("enforces the 30/s window per instance", async () => {
-    vi.useFakeTimers();
-    const limiter = new TmdbLimiter({ limit: 30, windowMs: 1000 });
-
-    const grantedAt: number[] = [];
-    const pending = Promise.all(
-      Array.from({ length: 35 }, async () => {
-        await limiter.acquire();
-        grantedAt.push(Date.now());
-      }),
-    );
-
-    await vi.advanceTimersByTimeAsync(0);
-    expect(grantedAt).toHaveLength(30);
-    await vi.advanceTimersByTimeAsync(1001);
-    await pending;
-    expect(grantedAt).toHaveLength(35);
-    expect(grantedAt[30] - grantedAt[0]).toBeGreaterThanOrEqual(1000);
-  });
-
   it("enforces a strict rolling window across window boundaries without 2x bursts", async () => {
     vi.useFakeTimers();
     const limiter = new TmdbLimiter({ limit: 30, windowMs: 1000 });

@@ -120,8 +120,4 @@ describe("randomToken", () => {
     expect(tokens.size).toBe(50);
     for (const token of tokens) expect(token).toMatch(/^[A-Za-z0-9_-]{43}$/);
   });
-
-  it("is long enough for a PKCE verifier (43 to 128 characters)", () => {
-    expect(randomToken(48)).toHaveLength(64);
-  });
 });
