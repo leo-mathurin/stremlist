@@ -1,7 +1,15 @@
 import { parseSourceLink } from "@stremlist/shared/providers";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 import { z } from "zod";
+import { onFakeClock } from "../../test/helpers/clock.test-utils";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { justwatchRecheckStrategy } from "../../titles/justwatch-lookup";
 import { justwatchProvider } from "../justwatch";
@@ -136,8 +144,16 @@ function requestBodies() {
 
 const ctx = { connection: null };
 
+let clock = Date.now();
+
 beforeEach(() => {
   requests = [];
+  clock += 60_000;
+  vi.useFakeTimers({ now: clock, toFake: ["Date"] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("justwatchProvider.fetchSource", () => {
@@ -241,9 +257,8 @@ describe("justwatchProvider.fetchSource", () => {
       });
     });
 
-    const { entries, complete } = await justwatchProvider.fetchSource(
-      PUBLIC_LIST_ID,
-      ctx,
+    const { entries, complete } = await onFakeClock(() =>
+      justwatchProvider.fetchSource(PUBLIC_LIST_ID, ctx),
     );
 
     expect(entries).toHaveLength(2_000);

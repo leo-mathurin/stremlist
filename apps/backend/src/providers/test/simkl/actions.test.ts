@@ -235,13 +235,19 @@ describe("simkl actions", () => {
     ).toEqual([]);
   });
 
-  it("starts the HTTP timeout after waiting more than 15 seconds for a POST slot", async () => {
+  it("starts the HTTP timeout only once it has a POST slot", async () => {
     acceptWrites();
     const limits = simklLimiters(await connection.getAccessToken());
     const previous = limits.post;
-    limits.post = new RateLimiter(1, 16_000);
+    const timeouts = vi.spyOn(AbortSignal, "timeout");
+    let startedBeforeSlot = -1;
+    limits.post = new (class extends RateLimiter {
+      override async acquire() {
+        await super.acquire();
+        startedBeforeSlot = timeouts.mock.calls.length;
+      }
+    })(1, 1000);
     try {
-      await limits.post.acquire();
       await actions.perform(
         connection,
         { kind: "watched", add: true },
@@ -249,8 +255,10 @@ describe("simkl actions", () => {
         AbortSignal.timeout(60_000),
       );
       expect(lastPost().path).toBe("/sync/history");
+      expect(timeouts.mock.calls.slice(startedBeforeSlot)).toEqual([[15_000]]);
     } finally {
       limits.post = previous;
+      timeouts.mockRestore();
     }
   });
 

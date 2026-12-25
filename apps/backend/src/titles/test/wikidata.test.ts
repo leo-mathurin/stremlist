@@ -79,7 +79,9 @@ describe.each([
       wikidata.link(property, externalId(1), tt(1), tt(2));
       wikidata.link(property, externalId(2), tt(3), tt(3));
 
-      const found = await wikidataImdbIds(property, [1, 2, 3].map(externalId));
+      const found = await onFakeClock(() =>
+        wikidataImdbIds(property, [1, 2, 3].map(externalId)),
+      );
 
       expect([...found]).toEqual([[externalId(2), tt(3)]]);
     });
@@ -99,7 +101,9 @@ describe.each([
         }),
       );
 
-      await expect(wikidataImdbIds(property, ids)).rejects.toThrow("HTTP 504");
+      await expect(
+        onFakeClock(() => wikidataImdbIds(property, ids)),
+      ).rejects.toThrow("HTTP 504");
       expect(calls).toBe(2);
     });
 
@@ -107,12 +111,16 @@ describe.each([
       wikidata.link(property, externalId(1), tt(1));
       wikidata.failStatus = 503;
 
-      const during = await resolveEntries(adapter, [entry(1)]);
+      const during = await onFakeClock(() =>
+        resolveEntries(adapter, [entry(1)]),
+      );
       expect(during).toMatchObject({ resolved: [], deferred: 1 });
       expect(db.getTable("title_id_map")).toEqual([]);
 
       wikidata.failStatus = null;
-      const after = await resolveEntries(adapter, [entry(1)]);
+      const after = await onFakeClock(() =>
+        resolveEntries(adapter, [entry(1)]),
+      );
       expect(after.deferred).toBe(0);
       expect(after.resolved.map(({ imdbId }) => imdbId)).toEqual([tt(1)]);
       expect(db.getTable("title_id_map")).toMatchObject([{ imdb_id: tt(1) }]);
@@ -130,7 +138,7 @@ describe("Wikidata requests", () => {
       }),
     );
 
-    await wikidataImdbIds("P6127", ["inception"]);
+    await onFakeClock(() => wikidataImdbIds("P6127", ["inception"]));
 
     expect(sent).toHaveLength(1);
     expect(sent[0].headers.get("Content-Type")).toBe(
