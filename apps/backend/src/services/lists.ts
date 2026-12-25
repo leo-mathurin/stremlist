@@ -57,10 +57,12 @@ import { deleteConnection, getConnectionAccess } from "./connections";
 import type { OwnedConnectionAccess } from "./connections";
 import { recordSynchronization } from "./detections";
 import { FIRST_CATALOG_PAGE_SIZE } from "./imdb-scraper";
+import type { PublicImdbValidation } from "./imdb-stale-refresh";
 import {
   cancelImdbBackgroundRefresh,
   IMDB_STALE_FALLBACK_MAX_AGE_MS,
   IMDB_STALE_REVALIDATE_MAX_AGE_MS,
+  IMDB_VISIBILITY_WAIT_MS,
   isPublicImdbStaleRefreshSource,
   isWithinImdbStaleWindow,
   revalidatePublicImdbSource,
@@ -937,6 +939,48 @@ async function purgeImdbCatalog(cacheKey: string, ref: string) {
 
 const imdbFailureReports = new WeakMap<object, Map<string, Promise<void>>>();
 
+function reportImdbFailureOnce(
+  read: SourceRead,
+  validation: Exclude<PublicImdbValidation, { status: "public" }>,
+) {
+  const { source, cacheKey } = read;
+  const revoked = validation.status === "revoked";
+  const reports =
+    imdbFailureReports.get(validation) ?? new Map<string, Promise<void>>();
+  let pending = reports.get(cacheKey);
+  if (!pending) {
+    pending = Promise.all([
+      revoked ? purgeImdbCatalog(cacheKey, source.sourceRef) : undefined,
+      recordRefreshOutcome(
+        { ...source, listId: read.listId },
+        {
+          kind: "failed",
+          problem: revoked ? validation.reason : "unavailable",
+        },
+        null,
+      ),
+    ]).then(() => undefined);
+    reports.set(cacheKey, pending);
+    imdbFailureReports.set(validation, reports);
+  }
+  return pending;
+}
+
+function finishImdbCheckInBackground(
+  read: SourceRead,
+  check: Promise<PublicImdbValidation>,
+  freshnessMs: number,
+) {
+  scheduleBackgroundTask(async () => {
+    const validation = await check;
+    if (validation.status === "public") {
+      schedulePublicImdbBackgroundRefresh(read, freshnessMs);
+    } else {
+      await reportImdbFailureOnce(read, validation);
+    }
+  });
+}
+
 async function loadSourceCatalog(
   read: SourceRead,
   hooks?: {
@@ -977,30 +1021,28 @@ async function loadSourceCatalog(
     const loading = validate
       ? getCachedList(cacheKey, source, read.authorizations)
       : null;
-    const validation = validate
-      ? await revalidatePublicImdbSource(adapter, source.sourceRef)
+    const check = validate
+      ? revalidatePublicImdbSource(adapter, source.sourceRef)
       : null;
-    if (validation && validation.status !== "public") {
-      const reason =
-        validation.status === "revoked" ? validation.reason : "unavailable";
-      const revoked = reason !== "unavailable";
-      const reports =
-        imdbFailureReports.get(validation) ?? new Map<string, Promise<void>>();
-      let pending = reports.get(cacheKey);
-      if (!pending) {
-        pending = Promise.all([
-          revoked ? purgeImdbCatalog(cacheKey, source.sourceRef) : undefined,
-          recordRefreshOutcome(
-            { ...source, listId: read.listId },
-            { kind: "failed", problem: reason },
-            null,
-          ),
-        ]).then(() => undefined);
-        reports.set(cacheKey, pending);
-        imdbFailureReports.set(validation, reports);
-      }
-      await pending;
-      if (revoked) {
+    const servableUnchecked =
+      manifest !== null &&
+      manifest.metaCount > 0 &&
+      Date.now() - manifest.cachedAt.getTime() <=
+        IMDB_STALE_FALLBACK_MAX_AGE_MS;
+    const slowCheck =
+      check !== null &&
+      servableUnchecked &&
+      !(await settlesWithin(check, IMDB_VISIBILITY_WAIT_MS));
+    if (slowCheck) finishImdbCheckInBackground(read, check, freshnessMs);
+    const validation = slowCheck
+      ? ({ status: "pending" } as const)
+      : await check;
+    if (
+      validation?.status === "revoked" ||
+      validation?.status === "unavailable"
+    ) {
+      await reportImdbFailureOnce(read, validation);
+      if (validation.status === "revoked") {
         report({
           provider: source.provider,
           cache: "expired",
@@ -1012,7 +1054,11 @@ async function loadSourceCatalog(
           blockingReason: "validation_uncertain",
           metaCount: manifest?.metaCount,
         });
-        throw new ListUnavailableError(source, reason, "IMDb access revoked");
+        throw new ListUnavailableError(
+          source,
+          validation.reason,
+          "IMDb access revoked",
+        );
       }
     }
 

@@ -16,6 +16,7 @@ import {
   seedList,
 } from "../../test/helpers/account.fixture";
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
+import { untilSettled } from "../../test/helpers/clock.test-utils";
 import { FakeImdb, IMDB_GRAPHQL } from "../../test/helpers/imdb.test-utils";
 import { db, resetRpc } from "../../test/helpers/mock-supabase";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
@@ -344,6 +345,91 @@ describe("public IMDb stale-while-revalidate lifecycle", () => {
     expect((await getCachedList(listId, source))?.data.metas[0]?.id).toBe(
       cachedMovie.id,
     );
+  });
+
+  describe("when IMDb answers the visibility check slowly", () => {
+    const now = Date.parse("2026-12-10T12:00:00.000Z");
+    const saved = movie("tt0111161", { name: "Saved" });
+    const fresh = movie("tt0068646", { name: "Fresh" });
+
+    async function visitWithHeldCheck(sourceRef: string, ageMs: number) {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      vi.setSystemTime(now);
+      const { accountId, listId, source, list } = seedImdbList(sourceRef);
+      await writeCachedList(
+        listId,
+        { metas: [saved] },
+        new Date(now - ageMs),
+        source,
+      );
+      forgetMemoryCache();
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      server.use(
+        http.post(IMDB_GRAPHQL, async ({ request }) => {
+          started.resolve();
+          await release.promise;
+          return imdb.answer(request);
+        }),
+      );
+      let answered = false;
+      const visit = getListCatalog(list, {
+        accountId,
+        sort: DEFAULT_SORT,
+        allowConnection: false,
+        policy: "catalog",
+      }).finally(() => (answered = true));
+      await started.promise;
+      return {
+        visit,
+        release: release.resolve,
+        isAnswered: () => answered,
+        cached: () => getCachedList(listId, source),
+      };
+    }
+
+    it("serves the saved copy after 2.5 s and refreshes it once access is confirmed", async () => {
+      imdb.lists.set("ls9500021", [fresh]);
+      const { visit, release, isAnswered, cached } = await visitWithHeldCheck(
+        "ls9500021",
+        OWN_LIST_FRESHNESS_MS + 60_000,
+      );
+      await vi.advanceTimersByTimeAsync(2_400);
+      expect(isAnswered()).toBe(false);
+      await vi.advanceTimersByTimeAsync(101);
+      expect((await visit).metas.map((m) => m.id)).toEqual([saved.id]);
+
+      release();
+      await untilSettled(background.settle());
+      expect((await cached())?.data.metas[0]?.id).toBe(fresh.id);
+    });
+
+    it("purges the saved copy when the late answer is private", async () => {
+      imdb.lists.set("ls9500022", "private");
+      const { visit, release, cached } = await visitWithHeldCheck(
+        "ls9500022",
+        OWN_LIST_FRESHNESS_MS + 60_000,
+      );
+      await vi.advanceTimersByTimeAsync(2_501);
+      await visit;
+
+      release();
+      await untilSettled(background.settle());
+      expect(await cached()).toBeNull();
+    });
+
+    it("keeps waiting when the saved copy is over 24 hours old", async () => {
+      imdb.lists.set("ls9500023", [fresh]);
+      const { visit, release, isAnswered } = await visitWithHeldCheck(
+        "ls9500023",
+        3 * 24 * 60 * 60_000,
+      );
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(isAnswered()).toBe(false);
+      release();
+      expect((await visit).metas.map((m) => m.id)).toEqual([saved.id]);
+      await untilSettled(background.settle());
+    });
   });
 
   it("serves expired 3-day-old cache immediately after confirmed public access, but refuses > 24h on uncertain access", async () => {
