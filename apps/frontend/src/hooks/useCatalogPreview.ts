@@ -14,6 +14,8 @@ import {
 } from "@stremlist/shared/metadata-language";
 import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import { listSourcesKey } from "@stremlist/shared/list-merge";
+import { posterLookup } from "@stremlist/shared/poster";
+import type { PosterSource } from "@stremlist/shared/poster";
 import type { SourceId } from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
 import type {
@@ -64,12 +66,14 @@ function withoutDiscoverOnly(settings: CatalogSettings = {}) {
 export function previewBody(
   subject: PreviewSubject,
   accountKey: string | null,
+  posterSource: PosterSource,
 ) {
   if (subject.kind === "new-titles") {
     const { sortOption, displayMode, catalogSettings } = subject.settings;
     return {
       kind: "new-titles",
       accountKey: accountKey ?? undefined,
+      posterLookup: posterLookup(posterSource),
       sortOption: newTitlesSort(sortOption),
       displayMode,
       catalogSettings: withoutDiscoverOnly(catalogSettings),
@@ -79,6 +83,7 @@ export function previewBody(
   const { list } = subject;
   return {
     accountKey: accountKey ?? undefined,
+    posterLookup: posterLookup(posterSource),
     metadataLanguage:
       subject.metadataLanguage && isLocalizedLanguage(subject.metadataLanguage)
         ? subject.metadataLanguage
@@ -107,16 +112,19 @@ function subjectSource(subject: PreviewSubject) {
  * the current preview on screen (marked `updating`) until the new one comes;
  * a change of Source lists starts again from the loading state. A change of
  * the Account's Connection to a Provider of the List (see
- * `previewConnectionKey`) reads the preview again.
+ * `previewConnectionKey`) reads the preview again. So does a poster source
+ * that the backend has to look up.
  */
 export function useCatalogPreview({
   subject,
   accountKey,
+  posterSource,
   enabled,
   stremioLinked,
 }: {
   subject: PreviewSubject;
   accountKey: string | null;
+  posterSource: PosterSource;
   enabled: boolean;
   stremioLinked: boolean;
 }) {
@@ -131,7 +139,7 @@ export function useCatalogPreview({
     subject.kind === "list"
       ? previewConnectionKey(subject.list, connections)
       : "";
-  const nextBody = previewBody(subject, accountKey);
+  const nextBody = previewBody(subject, accountKey, posterSource);
   const histories = nextBody.catalogSettings.hideWatched;
   const connectionKey = Array.isArray(histories)
     ? JSON.stringify([

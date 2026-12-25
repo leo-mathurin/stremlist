@@ -160,6 +160,66 @@ describe("POST /lists/preview", () => {
     ).toBe(400);
   });
 
+  it("looks up only the posters that the page asks for", async () => {
+    vi.stubEnv("TMDB_API_KEY", "test");
+    vi.stubEnv("TVDB_API_KEY", "test");
+    const hosts: string[] = [];
+    server.use(
+      http.get("https://api.themoviedb.org/3/find/:id", ({ request }) => {
+        hosts.push(new URL(request.url).host);
+        return HttpResponse.json({
+          movie_results: [{ poster_path: "/film.jpg" }],
+        });
+      }),
+      http.post("https://api4.thetvdb.com/v4/login", () =>
+        HttpResponse.json({ data: { token: "token" } }),
+      ),
+      http.get(
+        "https://api4.thetvdb.com/v4/search/remoteid/:id",
+        ({ request }) => {
+          hosts.push(new URL(request.url).host);
+          return HttpResponse.json({ data: [] });
+        },
+      ),
+    );
+    const ref = "ls8300103";
+    imdb.lists.set(ref, [TITLE]);
+    const tile = async (body: Record<string, unknown>) => {
+      hosts.length = 0;
+      const { catalogs } = z
+        .object({
+          catalogs: z.array(z.object({ titles: z.array(z.looseObject({})) })),
+        })
+        .parse(
+          await (
+            await preview({
+              provider: "imdb",
+              sourceRef: ref,
+              displayMode: "movie",
+              ...body,
+            })
+          ).json(),
+        );
+      return catalogs[0].titles[0];
+    };
+
+    const plain = await tile({ posterLookup: null });
+    expect(plain).toMatchObject({ id: TITLE.id });
+    expect(plain).not.toHaveProperty("tmdbPoster");
+    expect(plain).not.toHaveProperty("tvdbPoster");
+    expect(hosts).toEqual([]);
+
+    const tmdb = await tile({ posterLookup: "tmdb" });
+    expect(tmdb.tmdbPoster).toMatch(/film\.jpg$/);
+    expect(tmdb).not.toHaveProperty("tvdbPoster");
+    expect(hosts).toEqual(["api.themoviedb.org"]);
+
+    const olderPage = await tile({});
+    expect(olderPage.tmdbPoster).toMatch(/film\.jpg$/);
+    expect(olderPage.tvdbPoster).toBeNull();
+    expect(hosts).toEqual(["api4.thetvdb.com"]);
+  });
+
   it("prepares only the first matching page per type, in the chosen order and language", async () => {
     vi.stubEnv("TMDB_API_KEY", "test");
     const ref = "ls8300101";

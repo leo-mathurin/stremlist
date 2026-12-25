@@ -129,6 +129,7 @@ export default function CatalogPreview({
   const { state, retry } = useCatalogPreview({
     subject,
     accountKey,
+    posterSource,
     enabled: open && !unsavedNewTitles,
     stremioLinked: linked,
   });
@@ -736,6 +737,7 @@ function CatalogTitlesContent({
   const { titles, total, status, hasMore, loadMore } = useCatalogTitles({
     subject,
     accountKey,
+    posterSource,
     row,
   });
 
