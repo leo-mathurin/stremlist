@@ -18,7 +18,7 @@ import {
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
 import { untilSettled } from "../../test/helpers/clock.test-utils";
 import { FakeImdb, IMDB_GRAPHQL } from "../../test/helpers/imdb.test-utils";
-import { db, resetRpc } from "../../test/helpers/mock-supabase";
+import { db, resetRpc, rpcCallsOf } from "../../test/helpers/mock-supabase";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { resetR2 } from "../../test/helpers/r2.test-utils";
 import { OWN_LIST_FRESHNESS_MS } from "../../providers/freshness";
@@ -416,6 +416,56 @@ describe("public IMDb stale-while-revalidate lifecycle", () => {
       release();
       await untilSettled(background.settle());
       expect(await cached()).toBeNull();
+    });
+
+    it("reports no failure of a dead check after a newer visit refreshed the list", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
+      vi.setSystemTime(now);
+      const { accountId, listId, source, list } = seedImdbList("ls9500024");
+      await writeCachedList(
+        listId,
+        { metas: [saved] },
+        new Date(now - OWN_LIST_FRESHNESS_MS - 60_000),
+        source,
+      );
+      forgetMemoryCache();
+      imdb.lists.set(source.sourceRef, [fresh]);
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      server.use(
+        http.post(
+          IMDB_GRAPHQL,
+          async () => {
+            started.resolve();
+            await release.promise;
+            return new HttpResponse("Unavailable", { status: 503 });
+          },
+          { once: true },
+        ),
+      );
+      const visit = () =>
+        getListCatalog(list, {
+          accountId,
+          sort: DEFAULT_SORT,
+          allowConnection: false,
+          policy: "catalog",
+        });
+
+      const first = visit();
+      await started.promise;
+      await vi.advanceTimersByTimeAsync(2_501);
+      await first;
+      await untilSettled(visit());
+      while (
+        (await getCachedList(listId, source))?.data.metas[0]?.id !== fresh.id
+      )
+        await vi.advanceTimersByTimeAsync(10);
+
+      release.resolve();
+      await untilSettled(background.settle());
+      expect(rpcCallsOf("record_list_refresh")).toEqual([
+        expect.objectContaining({ p_failure_reason: null, p_title_count: 1 }),
+      ]);
     });
 
     it("keeps waiting when the saved copy is over 24 hours old", async () => {

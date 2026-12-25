@@ -970,14 +970,21 @@ function finishImdbCheckInBackground(
   read: SourceRead,
   check: Promise<PublicImdbValidation>,
   freshnessMs: number,
+  servedCopyAt: Date,
 ) {
   scheduleBackgroundTask(async () => {
     const validation = await check;
     if (validation.status === "public") {
       schedulePublicImdbBackgroundRefresh(read, freshnessMs);
-    } else {
-      await reportImdbFailureOnce(read, validation);
+      return;
     }
+    if (validation.status === "unavailable") {
+      const current = await getCachedListMeta(read.cacheKey, read.source);
+      const refreshedSince =
+        current !== null && current.cachedAt > servedCopyAt;
+      if (refreshedSince) return;
+    }
+    await reportImdbFailureOnce(read, validation);
   });
 }
 
@@ -1024,16 +1031,16 @@ async function loadSourceCatalog(
     const check = validate
       ? revalidatePublicImdbSource(adapter, source.sourceRef)
       : null;
-    const servableUnchecked =
+    const slowCheck =
+      check !== null &&
       manifest !== null &&
       manifest.metaCount > 0 &&
       Date.now() - manifest.cachedAt.getTime() <=
-        IMDB_STALE_FALLBACK_MAX_AGE_MS;
-    const slowCheck =
-      check !== null &&
-      servableUnchecked &&
+        IMDB_STALE_FALLBACK_MAX_AGE_MS &&
       !(await settlesWithin(check, IMDB_VISIBILITY_WAIT_MS));
-    if (slowCheck) finishImdbCheckInBackground(read, check, freshnessMs);
+    if (slowCheck) {
+      finishImdbCheckInBackground(read, check, freshnessMs, manifest.cachedAt);
+    }
     const validation = slowCheck
       ? ({ status: "pending" } as const)
       : await check;
