@@ -755,6 +755,73 @@ describe("POST /lists/preview", () => {
     });
     expect(simklFetches).toBe(2);
   });
+
+  it("applies the refresh cutoff to Simkl's cached chart even after the preview reading expires", async () => {
+    vi.stubEnv("SIMKL_CLIENT_ID", "test-simkl-client");
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+    const account = seedAccount({ last_fetched_at: tenMinutesAgo });
+    seedList(account.id, {
+      provider: "simkl",
+      source_ref: "trending/movies",
+    });
+    let simklFetches = 0;
+    let items = [{ title: TITLE.name, ids: { simkl_id: 1, imdb: TITLE.id } }];
+    server.use(
+      http.get(
+        "https://data.simkl.in/discover/trending/movies/week_100.json",
+        () => {
+          simklFetches += 1;
+          return HttpResponse.json(items);
+        },
+      ),
+    );
+
+    const first = await preview({
+      accountKey: account.id,
+      provider: "simkl",
+      sourceRef: "trending/movies",
+    });
+    expect(await first.json()).toMatchObject({ ok: true, titleCount: 1 });
+    expect(simklFetches).toBe(1);
+
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    items = [
+      { title: TITLE.name, ids: { simkl_id: 1, imdb: TITLE.id } },
+      { title: GODFATHER.name, ids: { simkl_id: 2, imdb: GODFATHER.id } },
+    ];
+    const accountRow = db
+      .getTable("accounts")
+      .find((entry) => entry.id === account.id);
+    if (!accountRow) throw new Error("Account missing");
+    accountRow.last_fetched_at = new Date().toISOString();
+
+    const afterExpiry = await preview({
+      accountKey: account.id,
+      provider: "simkl",
+      sourceRef: "trending/movies",
+    });
+    expect(await afterExpiry.json()).toMatchObject({
+      ok: true,
+      titleCount: 2,
+      catalogs: [
+        { titles: [{ id: TITLE.id }, { id: GODFATHER.id }] },
+        { titles: [] },
+      ],
+    });
+    expect(simklFetches).toBe(2);
+
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    const reusedSimklCache = await preview({
+      accountKey: account.id,
+      provider: "simkl",
+      sourceRef: "trending/movies",
+    });
+    expect(await reusedSimklCache.json()).toMatchObject({
+      ok: true,
+      titleCount: 2,
+    });
+    expect(simklFetches).toBe(2);
+  });
 });
 
 describe("POST /lists/preview/titles", () => {

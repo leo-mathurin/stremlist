@@ -317,11 +317,11 @@ async function sharedPreview(
   const built = withReadPriority(
     "interactive",
     () =>
-      buildCatalog(
-        adapter,
-        request,
-        stale ? { connection, forceRefresh: true } : { connection },
-      ),
+      buildCatalog(adapter, request, {
+        connection,
+        ...(stale ? { forceRefresh: true } : {}),
+        ...(cutoff !== null ? { minFetchedAt: cutoff } : {}),
+      }),
     queue,
   );
   const now = Date.now();

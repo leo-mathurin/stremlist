@@ -97,6 +97,7 @@ function isUpcoming({ time, dayOnly }: Airing, kind: SimklKind, now: number) {
 export async function airingSoonEntries(
   items: LibraryItem[],
   forceRefresh = false,
+  minFetchedAt?: number,
 ) {
   const wanted = items.filter(wantsAirings);
   const kinds = [...new Set(wanted.map((item) => item.kind))];
@@ -108,6 +109,7 @@ export async function airingSoonEntries(
             kind,
             await sharedRead(reads, kind, () => readCalendar(kind), {
               forceRefresh,
+              minFetchedAt,
             }),
           ] as const,
       ),
