@@ -231,6 +231,17 @@ test(
       { movies: [{ ids: { imdb: MOVIE }, watched_at: LAST_WATCHED }] },
     ]);
     expect(watchedWrites("api.simkl.com")).toEqual([]);
+    const queued = await call(`/${accountId}/watch-tracking`);
+    expect(
+      parsed(
+        queued.body,
+        isWatchStatus,
+        "watch tracking status",
+      ).destinations.map((d) => [d.provider, d.pending]),
+    ).toEqual([
+      ["trakt", 0],
+      ["simkl", 1],
+    ]);
     expect((await runCron()).simkl?.sent).toBe(1);
     expect(watchedWrites("api.simkl.com")).toEqual([
       { movies: [{ ids: { imdb: MOVIE }, watched_at: LAST_WATCHED }] },

@@ -5,6 +5,8 @@ interface ForeignJoin {
   column: string;
   target: string;
   targetColumn: string;
+  shared?: string[];
+  many?: boolean;
 }
 
 const FOREIGN_JOINS = new Map<string, Map<string, ForeignJoin>>([
@@ -14,12 +16,67 @@ const FOREIGN_JOINS = new Map<string, Map<string, ForeignJoin>>([
       ["lists", { column: "list_id", target: "lists", targetColumn: "id" }],
     ]),
   ],
+  [
+    "accounts",
+    new Map([
+      [
+        "connections",
+        {
+          column: "id",
+          target: "connections",
+          targetColumn: "account_id",
+          many: true,
+        },
+      ],
+      [
+        "stremio_connections",
+        {
+          column: "id",
+          target: "stremio_connections",
+          targetColumn: "account_id",
+        },
+      ],
+      [
+        "watch_tracking",
+        { column: "id", target: "watch_tracking", targetColumn: "account_id" },
+      ],
+    ]),
+  ],
+  [
+    "watch_tracking",
+    new Map([
+      [
+        "watch_destinations",
+        {
+          column: "account_id",
+          target: "watch_destinations",
+          targetColumn: "account_id",
+          many: true,
+        },
+      ],
+    ]),
+  ],
+  [
+    "watch_destinations",
+    new Map([
+      [
+        "watch_writes",
+        {
+          column: "account_id",
+          target: "watch_writes",
+          targetColumn: "account_id",
+          shared: ["provider"],
+          many: true,
+        },
+      ],
+    ]),
+  ],
 ]);
 
 interface EmbeddedJoin {
   relation: string;
   inner: boolean;
-  cols: string[];
+  select: string;
   fk: ForeignJoin;
 }
 
@@ -46,7 +103,7 @@ function parseSelect(table: string, select: string | null) {
   const cols: string[] = [];
   const joins: EmbeddedJoin[] = [];
   for (const term of splitSelectTerms(select)) {
-    const match = /^([a-z_]+)(!inner)?\(([^)]+)\)$/.exec(term);
+    const match = /^([a-z_]+)(!inner)?\((.+)\)$/s.exec(term);
     if (!match) {
       cols.push(term);
       continue;
@@ -61,11 +118,27 @@ function parseSelect(table: string, select: string | null) {
     joins.push({
       relation,
       inner: Boolean(inner),
-      cols: innerCols.split(",").map((c) => c.trim()),
+      select: innerCols,
       fk,
     });
   }
   return { cols, joins };
+}
+
+const embeddedTables: (table: string, select: string | null) => string[] = (
+  table,
+  select,
+) =>
+  parseSelect(table, select).joins.flatMap(({ fk, select: inner }) => [
+    fk.target,
+    ...embeddedTables(fk.target, inner),
+  ]);
+
+function joinMatches(fk: ForeignJoin, row: Row, candidate: Row) {
+  return (
+    candidate[fk.targetColumn] === row[fk.column] &&
+    (fk.shared ?? []).every((column) => candidate[column] === row[column])
+  );
 }
 
 function compareValues(a: unknown, b: unknown) {
@@ -227,22 +300,15 @@ export class MockQueryBuilder {
       }
     }
     for (const join of joins) {
+      const nested = parseSelect(join.fk.target, join.select);
       const joined = this.db
         .getTable(join.fk.target)
-        .find(
-          (candidate) =>
-            candidate[join.fk.targetColumn] === row[join.fk.column],
+        .filter((candidate) => joinMatches(join.fk, row, candidate))
+        .flatMap(
+          (found) => this.pickColumns(found, nested.cols, nested.joins) ?? [],
         );
-      if (!joined) {
-        if (join.inner) return null;
-        result[join.relation] = null;
-        continue;
-      }
-      const picked: Row = {};
-      for (const col of join.cols) {
-        if (col in joined) picked[col] = joined[col];
-      }
-      result[join.relation] = picked;
+      if (join.inner && joined.length === 0) return null;
+      result[join.relation] = join.fk.many ? joined : (joined[0] ?? null);
     }
     return result;
   }
@@ -276,7 +342,12 @@ export class MockQueryBuilder {
   }
 
   private execute() {
-    const outage = this.db.outageError(this.tableName);
+    const outage = [
+      this.tableName,
+      ...embeddedTables(this.tableName, this.selectCols),
+    ]
+      .map((table) => this.db.outageError(table))
+      .find((error) => error !== null);
     if (outage) return { data: null, error: outage };
     const table = this.db.getTable(this.tableName);
 
@@ -288,10 +359,7 @@ export class MockQueryBuilder {
           innerJoins.every((join) =>
             this.db
               .getTable(join.fk.target)
-              .some(
-                (candidate) =>
-                  candidate[join.fk.targetColumn] === row[join.fk.column],
-              ),
+              .some((candidate) => joinMatches(join.fk, row, candidate)),
           );
 
         if (this.headOnly && this.countMode) {

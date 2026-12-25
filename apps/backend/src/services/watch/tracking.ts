@@ -14,7 +14,6 @@ import { decryptSecret } from "../../lib/crypto";
 import { supabase } from "../../lib/supabase";
 import { isProviderEnabled } from "../../providers/registry";
 import { invalidateAccountContext } from "../account-context";
-import { listConnections } from "../connections";
 import { readStremioTrakt } from "./pace";
 import { titleName } from "./library";
 import { deleteState } from "./state";
@@ -63,37 +62,34 @@ export async function isTrackedNow(accountId: string) {
   return data !== null;
 }
 
+/**
+ * One request for the whole status. A failed read throws: an empty answer
+ * would show the member's Connections and Destinations as gone.
+ */
 export async function getWatchTracking(accountId: string) {
-  const [connections, link, tracking, destinations, pending] =
-    await Promise.all([
-      listConnections(accountId),
-      supabase
-        .from("stremio_connections")
-        .select("account_id")
-        .eq("account_id", accountId)
-        .maybeSingle(),
-      supabase
-        .from("watch_tracking")
-        .select("stremio_trakt, consented_at")
-        .eq("account_id", accountId)
-        .maybeSingle(),
-      supabase
-        .from("watch_destinations")
-        .select("*")
-        .eq("account_id", accountId),
-      supabase
-        .from("watch_writes")
-        .select("provider")
-        .eq("account_id", accountId),
-    ]);
-  for (const result of [link, tracking, destinations, pending]) {
-    if (result.error) throw result.error;
-  }
-  const stremioTrakt = tracking.data?.stremio_trakt ?? false;
+  const { data, error } = await supabase
+    .from("accounts")
+    .select(
+      `connections(provider),
+      stremio_connections(account_id),
+      watch_tracking(
+        stremio_trakt, consented_at,
+        watch_destinations(
+          provider, watched_enabled, watchlist_enabled, last_kind, last_title,
+          last_success_at, last_error, last_error_at, last_error_title,
+          watch_writes(provider)
+        )
+      )`,
+    )
+    .eq("id", accountId)
+    .maybeSingle();
+  if (error) throw error;
+  const tracking = data?.watch_tracking;
+  const stremioTrakt = tracking?.stremio_trakt ?? false;
   const rows = new Map(
-    (destinations.data ?? []).map((row) => [row.provider, row]),
+    (tracking?.watch_destinations ?? []).map((row) => [row.provider, row]),
   );
-  const connected = new Set(connections.map(({ provider }) => provider));
+  const connected = new Set(data?.connections.map(({ provider }) => provider));
   const shown = WATCH_PROVIDERS.filter(
     (provider) => connected.has(provider) && isProviderEnabled(provider),
   );
@@ -111,8 +107,8 @@ export async function getWatchTracking(accountId: string) {
     ),
   );
   return {
-    consented: tracking.data?.consented_at != null,
-    stremioLinked: link.data !== null,
+    consented: tracking?.consented_at != null,
+    stremioLinked: data?.stremio_connections != null,
     stremioTrakt,
     destinations: shown.map((provider) => {
       const row = rows.get(provider);
@@ -127,8 +123,7 @@ export async function getWatchTracking(accountId: string) {
         lastError: lastErrorSchema.parse(row?.last_error ?? null),
         lastErrorAt: row?.last_error_at ?? null,
         lastErrorTitle: errorTitles.get(provider) ?? null,
-        pending: (pending.data ?? []).filter((w) => w.provider === provider)
-          .length,
+        pending: row?.watch_writes.length ?? 0,
       };
     }),
   } satisfies WatchTrackingStatus;
