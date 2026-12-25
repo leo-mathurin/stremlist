@@ -15,6 +15,7 @@ export const TRAKT_AUTH = "https://auth.trakt.tv";
 
 const TRAKT_PAGE_SIZE = 250;
 const MAX_UNCOUNTED_PAGES = 40;
+const PAGES_AT_ONCE = 4;
 
 const publicReadLimiter = new RateLimiter(15, 10_000);
 const USER_WINDOW_MS = 5 * 60_000;
@@ -169,7 +170,8 @@ function cutAtVisitorDepth(response: Response, pageItems: number) {
  * watched and collection): the pagination headers then describe the cut
  * answer, the read is not complete, and a read with a token gives the whole
  * set. With `placeholderCounts`, only an empty page proves that the read is
- * complete.
+ * complete, so pages are read one by one. Otherwise the first page tells how
+ * many there are, and the others are read a few at a time.
  */
 export async function traktGetAll<T>(
   path: string,
@@ -177,9 +179,8 @@ export async function traktGetAll<T>(
   connection: ConnectionAccess | null,
   options: PaginateOptions,
 ) {
-  const items: T[] = [];
-  for (let page = 1; ; page++) {
-    const response = await traktGet(path, connection, {
+  const readPage = (page: number) =>
+    traktGet(path, connection, {
       ...options,
       query: {
         ...options.query,
@@ -187,6 +188,10 @@ export async function traktGetAll<T>(
         limit: String(TRAKT_PAGE_SIZE),
       },
     });
+  const items: T[] = [];
+  let ahead: Response[] = [];
+  for (let page = 1; ; page++) {
+    const response = ahead.shift() ?? (await readPage(page));
     if (response.status === 204) break;
     const data: unknown = await response.json();
     if (!Array.isArray(data) || data.length === 0) break;
@@ -212,6 +217,18 @@ export async function traktGetAll<T>(
     if (lastPage) break;
     if (options.placeholderCounts && page >= MAX_UNCOUNTED_PAGES) {
       return { items, complete: false, visitorCapped: false };
+    }
+    if (!options.placeholderCounts && ahead.length === 0) {
+      const wanted = Math.min(
+        PAGES_AT_ONCE,
+        pageCount - page,
+        Math.ceil((options.maxItems - items.length) / TRAKT_PAGE_SIZE),
+      );
+      ahead = await Promise.all(
+        Array.from({ length: wanted }, (_, index) =>
+          readPage(page + 1 + index),
+        ),
+      );
     }
   }
   return { items, complete: true, visitorCapped: false };
