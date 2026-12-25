@@ -9,6 +9,7 @@ import type { ListSyncStatus } from "@stremlist/shared/sync-status";
 import { supabase } from "../lib/supabase";
 import type { ConnectionAccess } from "../providers/types";
 import { noteCatalogFetch, recentlyFetched } from "./accounts";
+import type { KnownAuthorizations } from "./connection-identity";
 import { getCachedListInfo } from "./list-cache";
 import { sourceCaches } from "./merged-lists";
 
@@ -125,9 +126,10 @@ async function withCachedSuccess(
   status: ListSyncStatus | null,
   source: ListSource,
   cacheKey: string,
+  authorizations?: KnownAuthorizations,
 ) {
   if (status?.lastSuccessAt) return status;
-  const cached = await getCachedListInfo(cacheKey, source);
+  const cached = await getCachedListInfo(cacheKey, source, authorizations);
   if (!cached) return status;
   return {
     provider: source.provider,
@@ -141,7 +143,11 @@ async function withCachedSuccess(
   };
 }
 
-async function sourceStatusesOf(list: ConfigList, rows: StatusRow[]) {
+async function sourceStatusesOf(
+  list: ConfigList,
+  rows: StatusRow[],
+  authorizations?: KnownAuthorizations,
+) {
   const caches = sourceCaches(list);
   return Promise.all(
     caches.map(async ({ source, cacheKey }) => {
@@ -155,7 +161,7 @@ async function sourceStatusesOf(list: ConfigList, rows: StatusRow[]) {
         caches.length === 1 && rows.some((candidate) => candidate !== row);
       return changedSource
         ? status
-        : await withCachedSuccess(status, source, cacheKey);
+        : await withCachedSuccess(status, source, cacheKey, authorizations);
     }),
   );
 }
@@ -166,7 +172,10 @@ async function sourceStatusesOf(list: ConfigList, rows: StatusRow[]) {
  * the recorded statuses cannot be read, only the cache answers: the page
  * shows Lists as waiting, not as broken.
  */
-export async function getListSyncStatuses(lists: ConfigList[]) {
+export async function getListSyncStatuses(
+  lists: ConfigList[],
+  authorizations?: KnownAuthorizations,
+) {
   const pending = lists.flatMap(({ id }) => publishing.get(id) ?? []);
   if (pending.length) await Promise.allSettled(pending);
   if (lists.length === 0) return { syncStatus: {} };
@@ -185,6 +194,7 @@ export async function getListSyncStatuses(lists: ConfigList[]) {
       sourceStatusesOf(
         list,
         (data ?? []).filter((row) => row.list_id === list.id),
+        authorizations,
       ),
     ),
   );

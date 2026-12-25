@@ -1,5 +1,6 @@
 import { zValidator } from "@hono/zod-validator";
 import { parseSortOption } from "@stremlist/shared/constants";
+import { listSources } from "@stremlist/shared/list-merge";
 import { defaultNewTitlesSettings } from "@stremlist/shared/manifest-catalogs";
 import { DEFAULT_METADATA_LANGUAGE } from "@stremlist/shared/metadata-language";
 import { DEFAULT_POSTER_SOURCE } from "@stremlist/shared/poster";
@@ -19,6 +20,7 @@ import {
   configSnapshot,
   connectedProviders,
   createBody,
+  knownConnections,
   normalizeLists,
   rpdbKey,
   savedPosterSource,
@@ -142,8 +144,8 @@ const accounts = new Hono()
       if (access instanceof Response) return access;
       const { account } = access;
       const [{ lists, sync, summary }, stremio] = await Promise.all([
-        getVisibleLists(access).then((visible) =>
-          configSnapshot(access, visible),
+        Promise.all([getVisibleLists(access), knownConnections(access)]).then(
+          ([visible, known]) => configSnapshot(access, visible, known),
         ),
         access.via === "private" ? getStremioLink(account.id) : null,
       ]);
@@ -273,9 +275,13 @@ const accounts = new Hono()
         }),
       );
 
+      const usesConnection = saved
+        .flatMap(listSources)
+        .some((source) => connected.has(source.provider));
+      const known = usesConnection ? await knownConnections(access) : undefined;
       const [savedWithGenres, summary] = await Promise.all([
-        withAvailableGenres(saved),
-        getNewTitlesSummary(access, saved),
+        withAvailableGenres(saved, known),
+        getNewTitlesSummary(access, saved, known),
       ]);
       return c.json({
         ok: true as const,
@@ -329,11 +335,16 @@ const accounts = new Hono()
       const refreshed = results.filter((r) => r.status === "fulfilled").length;
       const failed = results.length - refreshed;
 
-      if (refreshed > 0) {
-        await markAccountFetched(account.id, refreshedAt);
-      }
+      const [known] = await Promise.all([
+        knownConnections(access),
+        refreshed > 0 ? markAccountFetched(account.id, refreshedAt) : undefined,
+      ]);
 
-      const { lists, sync, summary } = await configSnapshot(access, visible);
+      const { lists, sync, summary } = await configSnapshot(
+        access,
+        visible,
+        known,
+      );
       return c.json({
         ok: true,
         lastFetchedAt:
