@@ -1,7 +1,13 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { MiddlewareHandler } from "hono";
 
-type Service = "imdb" | "tmdb" | "r2Read" | "r2Write" | "supabase";
+type Service =
+  | "imdb"
+  | "tmdb"
+  | "r2Read"
+  | "r2Write"
+  | "runtimeCache"
+  | "supabase";
 
 type CatalogCacheState = "unknown" | "cold" | "ready" | "expired";
 export type CatalogCacheDetail =

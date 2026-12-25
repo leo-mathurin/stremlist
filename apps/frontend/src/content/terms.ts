@@ -6,7 +6,7 @@ interface LegalSection {
   label: string;
   clauses: { title: string; blocks: LegalBlock[] }[];
 }
-export const LEGAL_UPDATED = "2026-11-17";
+export const LEGAL_UPDATED = "2026-12-25";
 export const LEGAL_SECTIONS: LegalSection[] = [
   {
     id: "terms",
@@ -87,7 +87,7 @@ export const LEGAL_SECTIONS: LegalSection[] = [
             },
             {
               label: "List cache:",
-              text: 'a cached copy of your lists (titles, IDs, metadata). It refreshes when you use "Refresh now", about every 10 minutes for your own lists on IMDb, Trakt, Simkl, MDBList, Bingers and Plex, and about every 6 hours for charts, public lists of other users and other Providers. It keeps your catalogs available if a Provider is down. Each refresh makes a new copy. Old copies are deleted automatically after about 30 days.',
+              text: 'a cached copy of your lists (titles, IDs, metadata). It refreshes when you use "Refresh now", about every 10 minutes for your own lists on IMDb, Trakt, Simkl, MDBList, Bingers and Plex, and about every 6 hours for charts, public lists of other users and other Providers. It keeps your catalogs available if a Provider is down. Each refresh makes a new copy. Old copies are deleted automatically after about 30 days. Vercel, which runs our servers, also keeps a copy for up to 24 hours so that your lists open faster.',
             },
             {
               label: "New titles history:",
@@ -124,7 +124,7 @@ export const LEGAL_SECTIONS: LegalSection[] = [
           [
             {
               label: "Hosting and storage:",
-              text: "Vercel hosts the website and the addon and counts page visits. Supabase and Cloudflare R2 store the data in section 3.",
+              text: "Vercel hosts the website and the addon and counts page visits. Supabase and Cloudflare R2 store the data in section 3. Vercel also keeps short-lived copies of your lists.",
             },
             {
               label: "Providers:",
