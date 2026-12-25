@@ -187,7 +187,7 @@ jobs:
           fi
 
   e2e:
-    name: ${{ matrix.suite == 'tvdb' && 'TheTVDB (live)' || format('E2E ({0} {1}/2)', matrix.suite, matrix.shard) }}
+    name: ${{ matrix.suite == 'tvdb' && 'TheTVDB (live)' || format('E2E ({0} {1}/{2})', matrix.suite, matrix.shard, matrix.suite == 'integration' && 5 || 2) }}
     # An upstream outage must not block the deterministic suites.
     continue-on-error: ${{ matrix.suite == 'tvdb' }}
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
@@ -196,9 +196,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [integration, toolkit]
-        shard: [1, 2]
+        suite: [integration]
+        shard: [1, 2, 3, 4, 5]
         include:
+          - suite: toolkit
+            shard: 1
+          - suite: toolkit
+            shard: 2
           - suite: tvdb
     steps:
       - uses: actions/checkout@v4
@@ -241,7 +245,10 @@ jobs:
 
       - name: Run E2E integration tests
         if: matrix.suite == 'integration'
-        run: bun run --filter @stremlist/e2e test:e2e --exclude-tag live-tvdb --shard ${{ matrix.shard }}/2
+        run: |
+          files="$(bun apps/e2e/integration-shards.ts ${{ matrix.shard }}/5)"
+          # Unquoted: one argument for each file.
+          bun run --filter @stremlist/e2e test:e2e --exclude-tag live-tvdb $files
 
       - name: Verify TheTVDB posters with the live API
         if: matrix.suite == 'tvdb' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]'

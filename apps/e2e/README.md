@@ -76,6 +76,14 @@ started, their R2 caches/Connection objects and dependent database rows. Use a
 separate disposable stack, never a shared development database. Non-loopback
 Supabase URLs are rejected unless explicitly enabled below.
 
+## CI shards
+
+CI splits the integration files into five shards with
+`bun integration-shards.ts <index>/5`. It balances them by the seconds each file
+takes, because `e2e run --shard` cuts by test count and a Stremio Web test takes
+100 times longer than an API test. Each file always runs in exactly one shard. A
+new file counts as 20 s until you add its time to `FILE_SECONDS`.
+
 ## Environment
 
 | Variable                                                       | Purpose                                                          |
