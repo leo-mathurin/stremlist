@@ -3,6 +3,7 @@ import { once } from "node:events";
 import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
 import { test } from "node:test";
+import vm from "node:vm";
 import middleware from "../middleware";
 import { pageHtml, preloadPage } from "./ai-pages";
 import { markdownPath } from "../src/content/page-heads";
@@ -16,6 +17,7 @@ import {
   prefersMarkdown,
 } from "../src/lib/md/http";
 import { sitemap } from "../src/lib/md/discovery";
+import type { canPreloadUnasked } from "../src/lib/page-loading";
 import {
   listMarkdownRoutes,
   PASSTHROUGH_MARKDOWN_ROUTES,
@@ -60,35 +62,116 @@ for (const [accept, expected] of cases) {
   });
 }
 
-test("a page's document preloads its own files, without those of the entry", () => {
-  const chunk = (fileName: string, module: string, imports: string[]) => ({
+const ENTRY_HTML =
+  '<head><script type="module" src="/assets/entry.js"></script></head>';
+
+function builtChunk(fileName: string, module: string, imports: string[]) {
+  return {
     type: "chunk" as const,
     fileName,
     facadeModuleId: `/app/${module}`,
     imports,
-  });
-  const outputs = [
-    chunk("assets/entry.js", "index.html", []),
-    chunk("assets/home.js", "src/pages/Home.tsx", [
-      "assets/entry.js",
-      "assets/shared.js",
-    ]),
-    chunk("assets/shared.js", "shared", ["assets/deep.js"]),
-    chunk("assets/deep.js", "deep", []),
-  ];
-  const html =
-    '<head><script type="module" src="/assets/entry.js"></script></head>';
-  const preloads = [
-    ...preloadPage(html, "/", outputs).matchAll(
-      /rel="modulepreload" crossorigin href="([^"]+)"/g,
-    ),
+  };
+}
+
+const BUILD = [
+  builtChunk("assets/entry.js", "index.html", []),
+  builtChunk("assets/home.js", "src/pages/Home.tsx", [
+    "assets/entry.js",
+    "assets/shared.js",
+  ]),
+  builtChunk("assets/configure.js", "src/pages/ConfigureRoute.tsx", [
+    "assets/entry.js",
+    "assets/shared.js",
+    "assets/form.js",
+  ]),
+  builtChunk("assets/shared.js", "shared", ["assets/deep.js"]),
+  builtChunk("assets/deep.js", "deep", []),
+  builtChunk("assets/form.js", "form", []),
+];
+
+function preloadLinks(html: string) {
+  return [
+    ...html.matchAll(/rel="modulepreload" crossorigin href="([^"]+)"/g),
   ].map((match) => match[1]);
-  assert.deepEqual(preloads, [
+}
+
+test("a page's document preloads its own files, without those of the entry", () => {
+  assert.deepEqual(preloadLinks(preloadPage(ENTRY_HTML, "/", BUILD)), [
     "/assets/home.js",
     "/assets/shared.js",
     "/assets/deep.js",
   ]);
-  assert.equal(preloadPage(html, "/404", outputs), html);
+  const configure = preloadPage(ENTRY_HTML, "/configure", BUILD);
+  assert.deepEqual(preloadLinks(configure), [
+    "/assets/configure.js",
+    "/assets/shared.js",
+    "/assets/form.js",
+    "/assets/deep.js",
+  ]);
+  assert.doesNotMatch(configure, /<script>/);
+  assert.equal(preloadPage(ENTRY_HTML, "/404", BUILD), ENTRY_HTML);
+});
+
+interface ResourceReport {
+  getEntries: () => { name: string }[];
+}
+
+function runHomeScript(connection: Parameters<typeof canPreloadUnasked>[0]) {
+  const script = /<script>([\s\S]*?)<\/script>/.exec(
+    preloadPage(ENTRY_HTML, "/", BUILD),
+  )?.[1];
+  assert.ok(script);
+  const added: string[] = [];
+  let report: ((list: ResourceReport) => void) | undefined;
+  class PerformanceObserver {
+    constructor(callback: (list: ResourceReport) => void) {
+      report = callback;
+    }
+    observe() {}
+    disconnect() {
+      report = undefined;
+    }
+  }
+  vm.runInNewContext(script, {
+    PerformanceObserver,
+    URL,
+    document: {
+      createElement: () => ({ setAttribute: () => {} }),
+      head: { append: (link: { href: string }) => added.push(link.href) },
+    },
+    navigator: { connection },
+  });
+  const arrive = (...files: string[]) =>
+    report?.({
+      getEntries: () =>
+        files.map((file) => ({ name: `https://stremlist.test${file}` })),
+    });
+  return { arrive, added };
+}
+
+const HOME_FILES = [
+  "/assets/entry.js",
+  "/assets/home.js",
+  "/assets/shared.js",
+  "/assets/deep.js",
+];
+
+test("Home downloads the files of Configure once it has all of its own", () => {
+  const { arrive, added } = runHomeScript({ effectiveType: "4g" });
+  arrive(...HOME_FILES.slice(1), "/assets/index.css");
+  assert.deepEqual(added, []);
+  arrive("/assets/entry.js");
+  arrive("/stremio.png");
+  assert.deepEqual(added, ["/assets/configure.js", "/assets/form.js"]);
+});
+
+test("Home does not download Configure unasked on a slow or saving connection", () => {
+  for (const connection of [{ effectiveType: "2g" }, { saveData: true }]) {
+    const { arrive, added } = runHomeScript(connection);
+    arrive(...HOME_FILES);
+    assert.deepEqual(added, []);
+  }
 });
 
 test("every React HTML route is registered or has an explicit exclusion reason", async () => {

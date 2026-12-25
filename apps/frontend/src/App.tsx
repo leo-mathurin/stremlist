@@ -12,10 +12,15 @@ import { Toaster } from "sonner";
 import { CircleCheck, CircleX, Info, TriangleAlert } from "lucide-react";
 import NotFound from "./pages/NotFound";
 import PageError from "./pages/PageError";
+import { allowAutomaticReload } from "./lib/page-loading";
 import { loadChangelog, loadConfigure, loadHome, loadTerms } from "./lib/pages";
 
 function page(load: () => Promise<{ default: ComponentType }>) {
-  return async () => ({ Component: (await load()).default });
+  return async () => {
+    const { default: Component } = await load();
+    allowAutomaticReload(() => sessionStorage);
+    return { Component };
+  };
 }
 
 function RootLayout() {

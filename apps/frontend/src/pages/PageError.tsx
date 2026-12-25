@@ -1,21 +1,27 @@
 import { useEffect, useState } from "react";
+import { Loader2 } from "lucide-react";
 import { useRouteError } from "react-router";
 import Header from "../components/Header";
 import { Button } from "@/components/ui/button";
-import { claimAutomaticReload } from "../lib/page-loading";
+import { claimAutomaticReload, refreshPageFiles } from "../lib/page-loading";
 import { PageDownloadError } from "../lib/pages";
 
 function reloadsByItself(error: unknown) {
-  if (!(error instanceof PageDownloadError)) return false;
-  try {
-    return claimAutomaticReload({
-      storage: sessionStorage,
-      online: navigator.onLine,
-      now: Date.now(),
-    });
-  } catch {
-    return false;
-  }
+  return (
+    error instanceof PageDownloadError &&
+    claimAutomaticReload(() => sessionStorage, navigator.onLine)
+  );
+}
+
+async function reload() {
+  const links = document.querySelectorAll<HTMLLinkElement>(
+    'link[rel="modulepreload"]',
+  );
+  await refreshPageFiles(
+    Array.from(links, (link) => link.href),
+    (file, init) => fetch(file, init),
+  );
+  window.location.reload();
 }
 
 /**
@@ -26,8 +32,9 @@ function reloadsByItself(error: unknown) {
 export default function PageError() {
   const error = useRouteError();
   const [reloading] = useState(() => reloadsByItself(error));
+  const [retrying, setRetrying] = useState(false);
   useEffect(() => {
-    if (reloading) window.location.reload();
+    if (reloading) void reload();
     else console.error(error);
   }, [reloading, error]);
   if (reloading) return null;
@@ -45,8 +52,17 @@ export default function PageError() {
             ? "Check your internet connection, then try again."
             : "Something went wrong. Please try again."}
         </p>
-        <Button className="mt-6" onClick={() => window.location.reload()}>
+        <Button
+          className="mt-6"
+          aria-busy={retrying}
+          onClick={() => {
+            if (retrying) return;
+            setRetrying(true);
+            void reload();
+          }}
+        >
           Try again
+          {retrying && <Loader2 className="size-4 animate-spin" />}
         </Button>
       </main>
     </div>

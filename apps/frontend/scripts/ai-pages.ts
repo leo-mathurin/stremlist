@@ -1,6 +1,7 @@
 import type { ServerResponse } from "node:http";
 import type { Plugin, ViteDevServer } from "vite";
 import { SITE } from "../src/content/site";
+import { canPreloadUnasked } from "../src/lib/page-loading";
 import { headTags } from "../src/lib/seo";
 import {
   aiRequestPath,
@@ -58,18 +59,11 @@ const PAGE_MODULES = new Map([
   ["/changelog", "src/pages/Changelog.tsx"],
 ]);
 
-/**
- * Lets the browser download a page's own files together with the entry,
- * instead of after the entry has run. The entry's files are already in the
- * document.
- */
-export function preloadPage(
-  html: string,
-  path: string,
-  outputs: readonly BuildOutput[],
-) {
+const NEXT_PAGE = new Map([["/", "/configure"]]);
+
+function pageFiles(path: string, outputs: readonly BuildOutput[]) {
   const module = PAGE_MODULES.get(path);
-  if (!module) return html;
+  if (!module) return [];
   const chunks = outputs.filter((output) => output.type === "chunk");
   const page = chunks.find((chunk) => chunk.facadeModuleId?.endsWith(module));
   if (!page) throw new Error(`${module} has no chunk of its own`);
@@ -78,10 +72,54 @@ export function preloadPage(
     for (const imported of chunks.find((chunk) => chunk.fileName === file)
       ?.imports ?? [])
       files.add(imported);
-  const links = [...files]
+  return [...files];
+}
+
+function downloadAfterPage(own: string[], next: string[]) {
+  const missing = new Set(own);
+  const observer = new PerformanceObserver((list) => {
+    for (const { name } of list.getEntries())
+      missing.delete(new URL(name).pathname);
+    if (missing.size > 0) return;
+    observer.disconnect();
+    for (const file of next) {
+      const link = document.createElement("link");
+      link.rel = "modulepreload";
+      link.crossOrigin = "";
+      link.setAttribute("fetchpriority", "low");
+      link.href = file;
+      document.head.append(link);
+    }
+  });
+  observer.observe({ type: "resource", buffered: true });
+}
+
+/**
+ * Lets the browser download a page's own files together with the entry,
+ * instead of after the entry has run. The entry's files are already in the
+ * document. Home leads to Configure: an inline script downloads its files,
+ * without running them, once the browser has those of Home. The first render
+ * then keeps the CPU while the connection is free. The script is the source
+ * text of `downloadAfterPage`, which can use nothing from this module.
+ */
+export function preloadPage(
+  html: string,
+  path: string,
+  outputs: readonly BuildOutput[],
+) {
+  const files = pageFiles(path, outputs);
+  if (files.length === 0) return html;
+  const links = files
     .filter((file) => !html.includes(`/${file}"`))
     .map((file) => `<link rel="modulepreload" crossorigin href="/${file}">`);
-  return html.replace("</head>", `  ${links.join("\n    ")}\n  </head>`);
+  const later = pageFiles(NEXT_PAGE.get(path) ?? "", outputs)
+    .filter((file) => !files.includes(file) && !html.includes(`/${file}"`))
+    .map((file) => `/${file}`);
+  if (later.length > 0)
+    links.push(
+      `<script>if ((${String(canPreloadUnasked)})(navigator.connection)) (${String(downloadAfterPage)})(${JSON.stringify(files.map((file) => `/${file}`))}, ${JSON.stringify(later)})</script>`,
+    );
+  return html.replace("</head>", () => `  ${links.join("\n    ")}\n  </head>`);
 }
 
 async function sendAiResponse(
