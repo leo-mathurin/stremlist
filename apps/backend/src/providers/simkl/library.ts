@@ -95,13 +95,6 @@ export function toInt(value: unknown) {
     : undefined;
 }
 
-interface SimklIds {
-  simkl?: number;
-  slug?: string;
-  imdb?: string;
-  tmdb?: number;
-}
-
 /** Library rows carry `simkl`, custom list items `simkl_id`. */
 export function parseIds(raw: RawIds) {
   return {
@@ -112,16 +105,7 @@ export function parseIds(raw: RawIds) {
   };
 }
 
-/** A Simkl title, from the library or from a custom list. */
-export interface SimklTitle extends SimklIds {
-  simkl: number;
-  kind: SimklKind;
-  title?: string;
-  year?: number;
-  animeType?: string;
-}
-
-const libraryItemSchema = z.object({
+const simklTitleSchema = z.object({
   simkl: z.number(),
   slug: z.string().optional(),
   imdb: z.string().optional(),
@@ -130,6 +114,12 @@ const libraryItemSchema = z.object({
   title: z.string().optional(),
   year: z.number().optional(),
   animeType: z.string().optional(),
+});
+
+/** A Simkl title, from the library or from a custom list. */
+export type SimklTitle = z.infer<typeof simklTitleSchema>;
+
+const libraryItemSchema = simklTitleSchema.extend({
   status: z.enum(STATUSES),
   addedAt: z.string().optional(),
   lastWatchedAt: z.string().optional(),
@@ -353,11 +343,6 @@ function usableSnapshot(
 }
 
 const inFlightSyncs = new Map<string, Map<string, Promise<LibrarySnapshot>>>();
-
-/** Test hook: forget the syncs in flight. */
-export function clearInFlightSyncs() {
-  inFlightSyncs.clear();
-}
 
 /** After a disconnect: a later read must not join a sync of the old tokens. */
 export function forgetInFlightSync(accountId: string) {

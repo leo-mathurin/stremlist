@@ -70,8 +70,3 @@ export function forgetMemoryState(accountId: string) {
     if (key.startsWith(prefix)) memoryState.delete(key);
   }
 }
-
-/** Test hook: forget the in-memory fallback state. */
-export function clearMemoryState() {
-  memoryState.clear();
-}

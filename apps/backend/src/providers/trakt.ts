@@ -2,9 +2,9 @@ import { z } from "zod";
 import { tmdbExternalIdsStrategy } from "../titles/tmdb";
 import { OWN_LIST_FRESHNESS_MS, SHARED_LIST_FRESHNESS_MS } from "./freshness";
 import { providerFetch, providerFetchJson } from "./http";
+import { optionalListing } from "./listing";
 import { traktActions } from "./trakt/actions";
 import {
-  nonEmpty,
   TRAKT_API,
   traktGetAll,
   traktGetParsed,
@@ -54,18 +54,6 @@ function otherListSource(list: TraktOtherList) {
       defaultDisplayMode: "split",
     } satisfies ConnectionSource,
   ];
-}
-
-async function optionalListing<T>(name: string, listing: Promise<T>) {
-  try {
-    return await listing;
-  } catch (error) {
-    console.error(
-      `Listing Trakt ${name} failed:`,
-      error instanceof Error ? error.message : error,
-    );
-    return null;
-  }
 }
 
 const traktSettingsSchema = z.object({
@@ -132,7 +120,7 @@ export const traktProvider: ProviderAdapter = {
         connection,
       ),
       optionalListing(
-        "smart lists",
+        "Trakt smart lists",
         traktGetParsed(
           "/users/me/smart-lists",
           z.array(traktOwnListSchema),
@@ -140,16 +128,16 @@ export const traktProvider: ProviderAdapter = {
         ),
       ),
       optionalListing(
-        "liked lists",
+        "Trakt liked lists",
         traktGetAll(
           "/users/likes/lists",
           z.object({ list: traktOtherListSchema.nullish() }),
           connection,
           { maxItems: MAX_LIKED_LISTS },
-        ),
+        ).then((read) => read.items),
       ),
       optionalListing(
-        "collaboration lists",
+        "Trakt collaboration lists",
         traktGetParsed(
           "/users/me/lists/collaborations",
           z.array(traktOtherListSchema),
@@ -173,10 +161,7 @@ export const traktProvider: ProviderAdapter = {
       });
     const ownIds = new Set((lists ?? []).map((list) => list.ids?.trakt));
     const others = new Map(
-      [
-        ...(liked?.items ?? []).flatMap(({ list }) => (list ? [list] : [])),
-        ...(collaborations ?? []),
-      ]
+      [...liked.flatMap(({ list }) => (list ? [list] : [])), ...collaborations]
         .filter((list) => !ownIds.has(list.ids?.trakt))
         .flatMap(otherListSource)
         .map((source) => [source.ref, source]),
@@ -210,7 +195,7 @@ export const traktProvider: ProviderAdapter = {
         bearer: accessToken,
       });
       const { user } = traktSettingsSchema.parse(data);
-      return nonEmpty(user?.username) ?? nonEmpty(user?.ids?.slug);
+      return user?.username || user?.ids?.slug || null;
     },
   },
 };

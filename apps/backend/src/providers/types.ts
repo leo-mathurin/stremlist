@@ -142,6 +142,14 @@ export class SourceUnavailableError extends Error {
   }
 }
 
+/** The Connection of a read that needs one. */
+export function requireConnection(ctx: ProviderContext, message: string) {
+  if (!ctx.connection) {
+    throw new SourceUnavailableError("needs_connection", message);
+  }
+  return ctx.connection;
+}
+
 /**
  * The Provider's shared request queue is long (Letterboxd): the read waits
  * its turn. The Source list is fine, so this is no failed refresh.
@@ -183,22 +191,16 @@ export class UnknownTitleError extends Error {
  * try gives the same result. The message tells the user why.
  */
 export class ActionRefusedError extends Error {
-  readonly provider: ProviderId;
-
-  constructor(provider: ProviderId, message: string) {
+  constructor(message: string) {
     super(message);
     this.name = "ActionRefusedError";
-    this.provider = provider;
   }
 }
 
 export class ConnectionExpiredError extends Error {
-  readonly provider: ProviderId;
-
   constructor(provider: ProviderId) {
     super(`The ${provider} connection expired; the user must connect again`);
     this.name = "ConnectionExpiredError";
-    this.provider = provider;
   }
 }
 

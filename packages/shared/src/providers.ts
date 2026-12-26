@@ -309,7 +309,7 @@ function parseImdbLink(input: string) {
   return null;
 }
 
-const TRAKT_CHARTS = [
+export const TRAKT_CHARTS = [
   "trending",
   "popular",
   "anticipated",
@@ -320,7 +320,7 @@ const TRAKT_CHARTS = [
   "favorited",
   "recommended",
 ] as const;
-const TRAKT_WEEKLY_CHARTS = new Set<string>([
+export const TRAKT_WEEKLY_CHARTS = new Set<string>([
   "watched",
   "played",
   "collected",
