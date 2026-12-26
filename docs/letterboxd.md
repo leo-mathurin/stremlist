@@ -6,8 +6,6 @@ A member can share a non-public list by setting it to "Anyone with share link" o
 
 Stremlist also reads a member's other public pages as Source lists: watched films (`/member/films/`, including a rating filter such as `/member/films/rated/4.0-5.0/` as its own Source list), the diary (`/member/diary/`, a history Source list that keeps each Title once with its most recent watch date), and liked films (`/member/likes/films/`). Stremlist does not read the popular charts: Letterboxd's robots.txt disallows `/*/popular/this/*`, and their grid fragment (`/csi/…`) can answer with a challenge, which would halt every Letterboxd read. A rating filter is stored in Letterboxd's own form of the range (`4.0-5.0` becomes `4-5`), which its pagination links use. All of these are public pages; a private profile is not readable.
 
-This adapter belongs to the multi-provider branch. It does not deploy that branch or migrate the current production database.
-
 ## Share links
 
 The share token is a secret. Stremlist encrypts it with the Connection key (`CONNECTION_ENCRYPTION_KEY`, AES-256-GCM) before it becomes part of the stored Source list reference (`share/v1:…`). The configure page shows only "Shared list", never the token, the slug, or a clickable URL, and logs never print the reference. The page cache keys on a SHA-256 of the decrypted path, so two Accounts with the same share link share one cached page.
