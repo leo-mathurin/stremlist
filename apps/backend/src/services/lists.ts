@@ -8,6 +8,7 @@ import {
   catalogTiming,
   recordCatalogDecisions,
 } from "../lib/catalog-timing";
+import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import type { TitleType } from "@stremlist/shared/constants";
 import type { MergeableList } from "@stremlist/shared/list-merge";
 import type { ProviderId, SourceId } from "@stremlist/shared/providers";
@@ -37,7 +38,11 @@ import {
   SourceBusyError,
   SourceUnavailableError,
 } from "../providers/types";
-import { isRecentMovie, withDigitalReleases } from "../titles/digital-release";
+import {
+  isRecentMovie,
+  withDigitalReleases,
+  withFirstDigitalReleases,
+} from "../titles/digital-release";
 import { enrichTitles } from "../titles/enrich";
 import { DEFAULT_RESOLVE_BUDGET_MS, resolveEntries } from "../titles/resolver";
 import type { AccountAccess } from "./accounts";
@@ -218,7 +223,14 @@ export interface ListRead {
 }
 
 /** The List fields that a read needs. */
-type ReadableList = MergeableList & { id: string };
+type ReadableList = MergeableList & {
+  id: string;
+  catalogSettings?: CatalogSettings;
+};
+
+function needsDigitalReleases({ catalogSettings }: ReadableList) {
+  return catalogSettings?.hideUnreleased === "digital";
+}
 
 interface SourceRead extends Omit<ListRead, "sort"> {
   source: SourceId;
@@ -230,6 +242,7 @@ interface SourceRead extends Omit<ListRead, "sort"> {
   revalidateSource?: boolean;
   backgroundWrite?: "create" | "replace";
   prefetched?: BuiltCatalog;
+  digitalReleases: boolean;
 }
 
 interface FreshList {
@@ -353,8 +366,7 @@ export interface BuiltCatalog {
 
 /**
  * Turn a Provider snapshot into a canonical Catalog (provider order). Without
- * a `cacheKey` (a preview), no cached metadata is reused and no digital
- * release date is looked up: the caller asks for them when it needs them.
+ * a `cacheKey` (a preview), no cached metadata is reused.
  */
 export async function buildCatalog(
   adapter: ProviderAdapter,
@@ -363,6 +375,8 @@ export async function buildCatalog(
     cacheKey?: string;
     /** Time the ID resolver may spend on entries without an IMDb ID. */
     resolveBudgetMs?: number;
+    /** Wait for the digital release dates: only Lists that hide by them do. */
+    digitalReleases?: boolean;
   },
   ctx: ProviderContext,
 ) {
@@ -376,7 +390,7 @@ export async function buildCatalog(
     return {
       data: {
         metas:
-          config.cacheKey && metas.some((meta) => isRecentMovie(meta))
+          config.digitalReleases && metas.some((meta) => isRecentMovie(meta))
             ? await addDigitalReleases(metas, await previousMetas(config))
             : metas,
       },
@@ -437,7 +451,7 @@ export async function buildCatalog(
   }
   return {
     data: {
-      metas: config.cacheKey
+      metas: config.digitalReleases
         ? await addDigitalReleases(metas, previous)
         : metas,
     },
@@ -539,6 +553,7 @@ async function readAndCacheList(
               ...source,
               cacheKey,
               resolveBudgetMs: rules.resolveBudgetMs,
+              digitalReleases: read.digitalReleases,
             },
             read.policy === "manual" || read.revalidateSource
               ? { ...ctx, forceRefresh: true }
@@ -808,6 +823,7 @@ async function readFirstImdbPage(
           ...read.source,
           cacheKey: read.cacheKey,
           resolveBudgetMs: READ_POLICIES[read.policy].resolveBudgetMs,
+          digitalReleases: read.digitalReleases,
         },
         { connection: null, firstPage: { reverse: firstPage.reverse } },
       ),
@@ -1397,6 +1413,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
               ? read.onPublishing
               : undefined,
           listId: list.id,
+          digitalReleases: needsDigitalReleases(list),
           source: { provider: source.provider, sourceRef: source.sourceRef },
           cacheKey,
           queueDeadline: read.queueDeadline,
@@ -1446,9 +1463,12 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
   if (readAt && rules.marksAccount) {
     await markAccountFetched(read.accountId, readAt, { throttle: true });
   }
+  const sourceMetas = catalogs.map((catalog) => catalog.data.metas);
   const mergedMetas = mergeListCatalogs(
     list,
-    catalogs.map((catalog) => catalog.data.metas),
+    needsDigitalReleases(list)
+      ? await Promise.all(sourceMetas.map(withFirstDigitalReleases))
+      : sourceMetas,
   );
   recordCatalogDecisions(
     timing,
@@ -1584,6 +1604,7 @@ export async function rereadConnectionLists(
             source: { provider: source.provider, sourceRef: source.sourceRef },
             allowConnection: true,
             policy: "prewarm",
+            digitalReleases: needsDigitalReleases(list),
           },
           { supersede: true },
         ).promise;

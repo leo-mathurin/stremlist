@@ -202,7 +202,7 @@ async function serveCatalog(c: Context) {
       }
       const { settings, type, preset } = target;
       const metas = selectNewTitlesCatalog(
-        await getDetectedMetas(access, undefined, context),
+        await getDetectedMetas(access, settings, undefined, context),
         settings,
         { type, preset: preset ?? null },
         access.account.id,

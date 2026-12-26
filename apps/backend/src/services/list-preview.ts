@@ -662,7 +662,9 @@ export async function previewDetectedList(
   request: NewTitlesPreview,
   access: AccountAccess | null,
 ) {
-  const metas = access ? await getDetectedMetas(access, request.sources) : [];
+  const metas = access
+    ? await getDetectedMetas(access, request, request.sources)
+    : [];
   return presentPreview(
     access?.via === "private" ? access.account.id : null,
     request,
@@ -678,7 +680,7 @@ export async function previewDetectedCatalogTitles(
 ) {
   const matching = access
     ? selectNewTitlesCatalog(
-        await getDetectedMetas(access, request.sources),
+        await getDetectedMetas(access, request, request.sources),
         request,
         request.catalog,
         access.account.id,

@@ -190,6 +190,19 @@ export async function withDigitalReleases<
   });
 }
 
+/**
+ * The metas of a cached Catalog, with their digital release dates when it was
+ * built before its List asked for them. A Catalog that has any of these dates
+ * is left as it is: its next refresh asks for the rest.
+ */
+export async function withFirstDigitalReleases<
+  T extends StremioMeta & DigitalRelease,
+>(metas: T[]) {
+  return metas.some((meta) => meta.digitalCheckedAt)
+    ? metas
+    : withDigitalReleases(metas, () => undefined);
+}
+
 /** Forget the in-memory lookups (tests). */
 export function forgetDigitalReleases() {
   memory.clear();

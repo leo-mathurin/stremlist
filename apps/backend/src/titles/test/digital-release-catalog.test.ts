@@ -18,10 +18,11 @@ import { cache } from "../../test/helpers/list-cache.test-utils.js";
 import { db, resetRpc } from "../../test/helpers/mock-supabase.js";
 import { useMswServer } from "../../test/helpers/msw.test-utils.js";
 import { resetR2 } from "../../test/helpers/r2.test-utils.js";
+import { forgetAccountContextCache } from "../../services/account-context";
 import { resetPreviewReadings } from "../../services/list-preview";
 
 const server = useMswServer();
-useBackgroundTasks();
+const background = useBackgroundTasks();
 const imdb = new FakeImdb();
 
 const DAY = 24 * 60 * 60_000;
@@ -118,6 +119,31 @@ it("hides recent movies until their digital release, and never serves the dates"
   expect(
     (await catalog(otherAccountId, cinema.id)).map((meta) => meta.id),
   ).toEqual([STREAMING.id, IN_CINEMAS.id, CLASSIC.id]);
+});
+
+it("asks for digital release dates only when the List hides by them, even once it is cached", async () => {
+  const { id: accountId } = seedAccount({});
+  const list = seedList(accountId, {
+    id: "6bde5e3d-617f-4912-950a-2f9acf815b7e",
+    source_ref: "ur12345678",
+    catalog_settings: { hideUnreleased: true },
+  });
+  const all = [STREAMING.id, IN_CINEMAS.id, CLASSIC.id];
+  expect((await catalog(accountId, list.id)).map((meta) => meta.id)).toEqual(
+    all,
+  );
+  await background.settle();
+  expect(lookups).toEqual([]);
+
+  db.getTable("lists")[0].catalog_settings = { hideUnreleased: "digital" };
+  forgetAccountContextCache();
+  const reads = imdb.requests.length;
+  expect((await catalog(accountId, list.id)).map((meta) => meta.id)).toEqual([
+    STREAMING.id,
+    CLASSIC.id,
+  ]);
+  expect(imdb.requests).toHaveLength(reads);
+  expect(lookups.sort()).toEqual([STREAMING.id, IN_CINEMAS.id]);
 });
 
 it("previews wait for digital release dates only when the List hides by them", async () => {
