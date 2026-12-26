@@ -14,6 +14,8 @@ import { resetDb, seedAccount, seedList } from "../helpers/db.js";
 import { seedCachedCatalog } from "../helpers/r2.js";
 import { CATALOG_FIXTURE_USER } from "../helpers/test-data.js";
 import {
+  choose,
+  chooseGenre,
   openConfigure,
   saveButton,
   saveConfigure,
@@ -26,10 +28,6 @@ async function openSettings(page: Page, title: string) {
 async function openFilters(page: Page) {
   await openSettings(page, "Release QA");
   await page.getByRole("button", { name: /Filters & extra catalogs/ }).click();
-}
-async function choose(page: Page, label: string, option: string) {
-  await page.getByRole("combobox", { name: label, exact: true }).click();
-  await page.getByRole("option", { name: option, exact: true }).click();
 }
 async function catalogNames(accountId: string, catalogId: string) {
   return (await getCatalog(accountId, "movie", catalogId)).metas.map(
@@ -372,13 +370,7 @@ test(
     const { accountId, catalogId } = await seedCatalog();
     await openConfigure(page, accountId, "Release QA");
     await openFilters(page);
-    await page
-      .getByRole("button", { name: "Show genres", exact: true })
-      .click();
-    await page
-      .getByRole("menuitemcheckbox", { name: "Comedy", exact: true })
-      .click();
-    await page.keyboard.press("Escape");
+    await chooseGenre(page, "Show genres", "Comedy");
     await choose(page, "Decade", "2020s");
     await saveConfigure(page);
     expect((await getCatalog(accountId, "movie", catalogId)).metas).toEqual([]);

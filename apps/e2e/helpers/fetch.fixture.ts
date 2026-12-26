@@ -66,6 +66,17 @@ export function unsupported(request: Request, reason: string): never {
   );
 }
 
+/** Cinemeta without any Title: every meta request is a 404. */
+export function cinemetaWithoutTitles({ request, url }: FixtureRequest) {
+  if (
+    request.method !== "GET" ||
+    !/^\/meta\/(?:movie|series)\/tt\d+\.json$/u.test(url.pathname)
+  ) {
+    unsupported(request, "Unexpected Cinemeta request");
+  }
+  return new Response("Not found", { status: 404 });
+}
+
 function hostPattern(host: string) {
   return new RegExp(`^https?://${host.replaceAll(".", String.raw`\.`)}(?:/|$)`);
 }
