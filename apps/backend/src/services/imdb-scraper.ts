@@ -687,7 +687,12 @@ type ReadPage = (
   position?: number,
 ) => Promise<ListPage>;
 
-function readPagesAhead(readPage: ReadPage, offset: number, target: number) {
+function readPagesAhead(
+  readPage: ReadPage,
+  offset: number,
+  target: number,
+  total: number | null | undefined,
+) {
   const run = limitConcurrency(PAGES_AHEAD);
   const pages = new Map<number, { first: number; read: Promise<ListPage> }>();
   const end = Math.min(target, IMDB_CURSOR_WINDOW_SIZE);
@@ -724,9 +729,11 @@ function readPagesAhead(readPage: ReadPage, offset: number, target: number) {
       const page = pages.get(start);
       if (!page) return null;
       const result = await page.read;
-      const edges = result.list?.titleListItemSearch?.edges;
+      const search = result.list?.titleListItemSearch;
+      const edges = search?.edges;
       const valid =
         !result.json.errors?.length &&
+        search?.total === total &&
         edges?.length === page.first &&
         edges[0].listItem.id !== firstTitleId;
       return valid ? result : null;
@@ -738,10 +745,14 @@ function pageReader(readPage: ReadPage, readsAhead: boolean) {
   let ahead: ReturnType<typeof readPagesAhead> | null = null;
   let byPosition = readsAhead;
   return {
-    startAhead(offset: number, target: number) {
+    startAhead(
+      offset: number,
+      target: number,
+      total: number | null | undefined,
+    ) {
       if (!byPosition || ahead) return;
       if (offset === PAGE_SIZE) {
-        ahead = readPagesAhead(readPage, offset, target);
+        ahead = readPagesAhead(readPage, offset, target, total);
       } else {
         byPosition = false;
       }
@@ -883,7 +894,7 @@ async function readListPages(
     }
     if (!pageInfo?.hasNextPage || !pageInfo.endCursor) break;
     after = pageInfo.endCursor;
-    pages.startAhead(edges.length, targetItems);
+    pages.startAhead(edges.length, targetItems, search.total);
 
     if (page === maxPages - 1) truncate();
   }
