@@ -1,8 +1,8 @@
+import { markdownPath } from "../../content/page-heads";
 import { SITE, absoluteUrl } from "../../content/site";
 import { heading, link, list } from "./format";
 import {
   listMarkdownRoutes,
-  markdownPath,
   PRIVATE_PATHS,
   renderMarkdownPage,
 } from "./registry";

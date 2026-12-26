@@ -9,13 +9,14 @@ declare global {
 
 /**
  * Asks for the Account's configuration while the JavaScript still downloads.
- * A return from a sign-in page has an answer in its hash that comes first.
+ * A return from a sign-in page has an answer in its hash that comes first. Home
+ * opens the account of `userId` only.
  */
 export function earlyConfigScript(backendUrl: string) {
   const backend = JSON.stringify(backendUrl.replace(/\/$/, ""));
   return `{
 const query = new URLSearchParams(location.search);
-const accountKey = query.get("account") ?? query.get("userId") ?? "";
+const accountKey = (location.pathname === "/" ? null : query.get("account")) ?? query.get("userId") ?? "";
 if (!location.hash && /^(?:${ACCOUNT_KEY_SOURCE})$/.test(accountKey)) {
   const response = fetch(${backend} + "/" + encodeURIComponent(accountKey) + "/config");
   response.catch(() => {});

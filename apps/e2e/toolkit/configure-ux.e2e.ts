@@ -216,6 +216,32 @@ test("Save is off while there is nothing to save", async ({
   expect(saves).toHaveLength(1);
 });
 
+test("a List loads its settings when they open, and keeps edits after they close", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const saves = await captureConfig(browser);
+  await app.open(`/configure?account=${accountId}`);
+  await expect(screen.getByText("Test catalog")).toBeVisible();
+  const title = screen.getByLabel("Catalog title");
+  await expect(title).toHaveCount(0);
+
+  const settings = screen.getByRole("button", "Settings for Test catalog");
+  await settings.tap();
+  await title.fill("Renamed");
+  const renamed = screen.getByRole("button", "Settings for Renamed");
+  await renamed.tap();
+  await expect(renamed).toHaveAttribute("aria-expanded", "false");
+  await renamed.tap();
+  await expect(title).toHaveValue("Renamed");
+  await renamed.tap();
+
+  await saveButton(screen).tap();
+  await expect(screen.getByText(SAVED_REINSTALL)).toBeVisible();
+  expect(saves[0].lists).toMatchObject([{ catalogTitle: "Renamed" }]);
+});
+
 test("Save is off on a v1 install without changes, and on for a new setup", async ({
   app,
   browser,

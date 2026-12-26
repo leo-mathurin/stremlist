@@ -6,6 +6,7 @@ import {
   FIND_PLACES as FIND_PLACES_CONTENT,
 } from "../content/home";
 import { SITE } from "../content/site";
+import { preloadConfigureWhenIdle } from "../lib/pages";
 import { publicUserCount } from "../lib/public-stats";
 import {
   createRef,
@@ -312,6 +313,8 @@ export default function Home() {
       setUserCount,
     );
   }, []);
+
+  useEffect(preloadConfigureWhenIdle, []);
 
   const legacyUserId = searchParams.get("userId");
   if (legacyUserId && ACCOUNT_KEY_PATTERN.test(legacyUserId)) {

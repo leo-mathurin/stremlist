@@ -22,11 +22,11 @@ const server = createServer((request, response) => {
   response.end(early ? "early" : "late");
 });
 
-function openPage(search: string, hash = "") {
+function openPage(search: string, hash = "", pathname = "/configure") {
   const window: Partial<Window> = {};
   runInNewContext(earlyConfigScript(`${backend}/`), {
     window,
-    location: { search, hash },
+    location: { search, hash, pathname },
     fetch,
     URLSearchParams,
   });
@@ -64,7 +64,7 @@ test("the app uses the early answer once", async () => {
 
 test("an early 404 is an answer", async () => {
   firstAnswer = 404;
-  openPage(`?userId=${KEY}`);
+  openPage(`?userId=${KEY}`, "", "/");
   assert.equal(await load(KEY), "early");
   assert.equal(requests.length, 1);
 });
@@ -87,6 +87,7 @@ test("no early request without a valid key, or on a return from sign-in", async 
   openPage("");
   openPage("?account=../providers");
   openPage(`?account=${KEY}`, "#answer=1");
+  openPage(`?account=${KEY}`, "", "/");
   await load(KEY);
   assert.equal(requests.length, 1);
 });

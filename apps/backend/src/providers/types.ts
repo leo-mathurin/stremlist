@@ -235,6 +235,9 @@ export interface ConnectionAccess {
   reportWorking(): Promise<void>;
 }
 
+/** The end of a Source list, by the order its entries were added in. */
+export type EntriesEnd = "oldest" | "newest";
+
 export interface ProviderContext {
   /** A user-requested refresh must revalidate cached public Provider pages. */
   forceRefresh?: boolean;
@@ -242,6 +245,13 @@ export interface ProviderContext {
   minFetchedAt?: number;
   /** Read only the first page in added_at order (asc or desc) when supported. */
   firstPage?: { reverse: boolean };
+  /**
+   * Called with the entries at one end of a Source list, in list order, when
+   * they are known before the rest.
+   */
+  onFirstEntries?: (entries: SourceEntry[], end: EntriesEnd) => void;
+  /** The end that `onFirstEntries` waits for; entries of the other are ignored. */
+  firstEnd?: EntriesEnd;
   /**
    * The Connection to read through, or null. Null for Accounts without a
    * Connection and for requests that come through a Legacy alias.
@@ -316,6 +326,11 @@ export interface ResolverStrategy {
   name: string;
   /** Smaller batches bound paced lookups without splitting other strategies. */
   batchSize?: number;
+  /**
+   * Batches to run at once while someone waits for the read. All but the
+   * first run only with send slots that are free now.
+   */
+  parallelBatches?: number;
   /**
    * The Provider whose API this strategy calls, if any. The resolver skips
    * the strategy while that Provider's kill switch is on.
