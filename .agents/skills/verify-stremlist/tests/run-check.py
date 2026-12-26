@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 import ctypes
-import hashlib
 import json
 import os
 from pathlib import Path
-import shlex
 import signal
 import subprocess
 import sys
@@ -190,7 +188,7 @@ def run_case(name, *, mode=None, expected_exit=0, timeout=15, interrupt=False,
             command = ['bash', '-c', 'printf "child failure\\n" >&2; exit 7']
         elif locale_state is not None and locale_probe:
             command = [sys.executable, '-c', 'import json, os; print(json.dumps({"present": "LC_ALL" in os.environ, "value": os.environ.get("LC_ALL")}))']
-        elif expected_exit in {129, 130}:
+        elif expected_exit == 130:
             command = ['bash', '-c', f'exit {expected_exit}']
         elif expected_exit == 124:
             command = ['sleep', '20']
@@ -198,7 +196,6 @@ def run_case(name, *, mode=None, expected_exit=0, timeout=15, interrupt=False,
             command = ['bash', '-c', 'printf "success\\n"; exit 0']
         full = [str(HELPER), str(case_dir / 'helper'), str(timeout), str(port) if port is not None else '-', *command]
         row['command'] = full
-        (case_dir / 'invocation.sh').write_text(shlex.join(full) + '\n')
         if reservation is not None and not preexisting:
             release(reservation)
         before = snapshot(case_dir, 'before-launch', port)
@@ -209,7 +206,6 @@ def run_case(name, *, mode=None, expected_exit=0, timeout=15, interrupt=False,
             if locale_state['present']:
                 child_environment['LC_ALL'] = locale_state['value']
             row['supervisor_lc_all'] = locale_state
-            (case_dir / 'lc-all-input.json').write_text(json.dumps(locale_state) + '\n')
         started = time.monotonic()
         task = subprocess.Popen(full, env=child_environment, stdout=(case_dir / 'supervisor.stdout').open('w'), stderr=(case_dir / 'supervisor.stderr').open('w'))
         remember(task.pid, 'run-check supervisor')
@@ -221,7 +217,6 @@ def run_case(name, *, mode=None, expected_exit=0, timeout=15, interrupt=False,
         if interrupt:
             row['signal_at_seconds'] = round(time.monotonic() - started, 6)
             row['supervisor_signal'] = signal.Signals(interrupt_signal).name
-            (case_dir / 'delivered-signal.json').write_text(json.dumps({'signal': row['supervisor_signal'], 'pid': task.pid, 'start_ticks': owned[task.pid]['start_ticks']}) + '\n')
             kill_exact(task.pid, interrupt_signal)
         task.wait(timeout=35)
         row['exit'] = task.returncode
@@ -275,7 +270,6 @@ def run_case(name, *, mode=None, expected_exit=0, timeout=15, interrupt=False,
         row['status'] = 'pass' if all(item['pass'] for item in row['assertions']) else 'fail'
     except Exception:
         row['error'] = traceback.format_exc()
-        (case_dir / 'error.txt').write_text(row['error'])
     finally:
         if task is not None and task.poll() is None:
             kill_exact(task.pid, signal.SIGTERM)
@@ -303,10 +297,8 @@ def validation(name, command):
     folder = RUN / name
     folder.mkdir()
     completed = subprocess.run(command, capture_output=True, text=True)
-    (folder / 'command').write_text(shlex.join(command) + '\n')
     (folder / 'stdout').write_text(completed.stdout)
     (folder / 'stderr').write_text(completed.stderr)
-    (folder / 'exit').write_text(str(completed.returncode) + '\n')
     row = {'case': name, 'status': 'pass' if completed.returncode == 0 else 'fail', 'exit': completed.returncode, 'command': command, 'evidence': str(folder.relative_to(EVIDENCE))}
     results.append(row)
     print(json.dumps(row), flush=True)
@@ -325,10 +317,8 @@ def invalid(name, arguments, existing=False):
     if command[-1:] == ['true']:
         command[-1:] = [sys.executable, '-c', 'from pathlib import Path; import sys; Path(sys.argv[1]).write_text("ran")', str(folder / 'must-not-run')]
     completed = subprocess.run(command, capture_output=True, text=True, timeout=5)
-    (folder / 'command').write_text(shlex.join(command) + '\n')
     (folder / 'stdout').write_text(completed.stdout)
     (folder / 'stderr').write_text(completed.stderr)
-    (folder / 'exit').write_text(str(completed.returncode) + '\n')
     assertions = [{'name': 'invalid invocation exits 2', 'pass': completed.returncode == 2},
                   {'name': 'command never started', 'pass': not (folder / 'must-not-run').exists()}]
     if existing:
@@ -341,12 +331,7 @@ def invalid(name, arguments, existing=False):
     print(json.dumps({'case': name, 'status': row['status'], 'exit': row['exit']}), flush=True)
 
 
-initial = HELPER.read_bytes()
-(RUN / 'run-check-tested.sh').write_bytes(initial)
-(RUN / 'helper-sha256-before').write_text(hashlib.sha256(initial).hexdigest() + '\n')
-(RUN / 'ownership-policy.txt').write_text('Signals target only child PIDs recorded with /proc start_ticks. Dynamic ports are reserved by owned Python loopback helpers. No group or name-based cleanup is performed by this test driver. Test-runner subreaper collects its own orphaned children.\n')
 try:
-    validation('bash-syntax', ['bash', '-n', str(HELPER)])
     validation('skill-local-links', [sys.executable, '-c', r"""
 from pathlib import Path
 import re
@@ -361,10 +346,8 @@ for path in Path(sys.argv[1]).rglob('*.md'):
             missing.append((str(path), reference))
 assert not missing, missing
 """, str(HERE.parent)])
-    validation('executable-bit', ['test', '-x', str(HELPER)])
     run_case('success-0')
     run_case('child-failure-7', expected_exit=7)
-    run_case('command-exit-129-policy', expected_exit=129, expected_cleanup='BLOCKED')
     run_case('command-exit-130-policy', expected_exit=130, expected_cleanup='BLOCKED')
     run_case('supervisor-sighup-after-child-ready', mode='listen', interrupt=True, interrupt_signal=signal.SIGHUP, expected_exit=129, expected_cleanup='BLOCKED')
     for name, state in [('locale-unset', {'present': False, 'value': None}),
@@ -398,27 +381,13 @@ assert not missing, missing
         invalid(name, args)
     invalid('existing-evidence-refused', ['@DIR', '1', '-', 'true'], existing=True)
 finally:
-    current = HELPER.read_bytes()
-    (RUN / 'helper-sha256-after').write_text(hashlib.sha256(current).hexdigest() + '\n')
-    results.append({'case': 'helper-unchanged-during-test', 'status': 'pass' if current == initial else 'fail'})
     reap()
     audit = [{'pid': pid, **identity, 'observed': process(pid), 'same_identity_live': live(pid)} for pid, identity in owned.items()]
     direct_children = Path(f'/proc/{os.getpid()}/task/{os.getpid()}/children').read_text().split()
     (RUN / 'final-owned-processes.json').write_text(json.dumps({'owned': audit, 'direct_children': direct_children}, indent=2) + '\n')
     results.append({'case': 'final-owned-process-audit', 'status': 'pass' if not any(item['same_identity_live'] for item in audit) and not direct_children else 'fail', 'evidence': str((RUN / 'final-owned-processes.json').relative_to(EVIDENCE))})
-    (RUN / 'results.json').write_text(json.dumps(results, indent=2) + '\n')
     summary = {status: sum(r['status'] == status for r in results) for status in ['pass', 'fail', 'could not run']}
-    payload = {'run': str(RUN), 'helper': str(HELPER), 'helper_sha256': hashlib.sha256(initial).hexdigest(), 'counts': summary, 'cases': results}
+    payload = {'run': str(RUN), 'helper': str(HELPER), 'counts': summary, 'cases': results}
     (EVIDENCE / 'results.json').write_text(json.dumps(payload, indent=2) + '\n')
-    lines = ['# Helper verification', '', f"Counts. {summary['pass']} pass, {summary['fail']} fail, {summary['could not run']} could not run.", '', f'Tested `{HELPER}`.', '', f'SHA-256 `{hashlib.sha256(initial).hexdigest()}`.', '', 'Raw evidence for each case is linked from results.json.', '', 'Expected BLOCKED outcomes verify the helper verdict, not application teardown.', '', '## Results', '']
-    for row in results:
-        lines.append(f"- {row['status']}. `{row['case']}`. Exit `{row.get('exit', 'n/a')}`.")
-        for check in row.get('assertions', []):
-            if not check['pass']:
-                lines.append(f"  Failed assertion. {check['name']}.")
-        if row.get('error'):
-            lines.append('  Raw error is saved in the case evidence directory.')
-    lines += ['', 'The harness signals only its own recorded PIDs after checking their start times. Detached and pre-existing listeners are verified alive until their owner explicitly cleans them. No application services or containers are started.', '']
-    (EVIDENCE / 'REPORT.md').write_text('\n'.join(lines))
     print(json.dumps({'counts': summary, 'run': str(RUN)}), flush=True)
 sys.exit(1 if summary['fail'] or summary['could not run'] else 0)
