@@ -2,6 +2,7 @@ import { isProviderId } from "@stremlist/shared/providers";
 import { decryptSecret } from "../../lib/crypto";
 import { LruCache } from "../../lib/lru";
 import { supabase } from "../../lib/supabase";
+import { sleep } from "../../providers/http";
 import type { LibraryItem } from "../stremio";
 import { recordItems } from "./detect";
 import { isEpisodeWatched, movieWatched } from "./library";
@@ -142,8 +143,6 @@ export async function onPlayerEvent(
   if (error) throw error;
 }
 
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
 const EVENT_SETTLE_MS = 3000;
 
 /**

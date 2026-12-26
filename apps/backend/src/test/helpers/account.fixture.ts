@@ -74,6 +74,14 @@ export function seedConnection(
   return connectionRow.parse(row);
 }
 
+/** The authorization version of a seeded Connection. */
+export function authorizationOf(accountId: string, provider: ProviderId) {
+  return db
+    .getTable("connections")
+    .find((row) => row.account_id === accountId && row.provider === provider)
+    ?.authorization_version;
+}
+
 const TEST_BROWSER_KEY = "browser-key-1";
 
 /** A pending authorization that the test browser started. */

@@ -38,10 +38,10 @@ import type { PreviewRequest } from "../list-preview";
 import {
   previewCatalogTitles,
   previewList,
-  previewPoster,
   resetPreviewReadings,
   toUnresolvedEntry,
 } from "../list-preview";
+import { imdbThumbnail } from "../posters";
 
 const imdb = new FakeImdb();
 const trakt = new FakeTrakt();
@@ -786,18 +786,20 @@ describe("previewCatalogTitles", () => {
   });
 });
 
-describe("previewPoster", () => {
+describe("imdbThumbnail", () => {
   it("asks IMDb for a small image", () => {
     expect(
-      previewPoster(
+      imdbThumbnail(
         "https://m.media-amazon.com/images/M/MV5BMGRiOWQy@._V1_.jpg",
+        240,
       ),
     ).toBe(
       "https://m.media-amazon.com/images/M/MV5BMGRiOWQy@._V1_QL75_UX240_.jpg",
     );
     expect(
-      previewPoster(
+      imdbThumbnail(
         "https://m.media-amazon.com/images/M/MV5BMGRiOWQy@._V1_SX300.jpg",
+        240,
       ),
     ).toBe(
       "https://m.media-amazon.com/images/M/MV5BMGRiOWQy@._V1_QL75_UX240_.jpg",
@@ -805,9 +807,9 @@ describe("previewPoster", () => {
   });
 
   it("keeps other posters as they are", () => {
-    expect(previewPoster("https://images.metahub.space/poster/tt1.jpg")).toBe(
-      "https://images.metahub.space/poster/tt1.jpg",
-    );
-    expect(previewPoster(null)).toBeNull();
+    expect(
+      imdbThumbnail("https://images.metahub.space/poster/tt1.jpg", 240),
+    ).toBe("https://images.metahub.space/poster/tt1.jpg");
+    expect(imdbThumbnail(null, 240)).toBeNull();
   });
 });

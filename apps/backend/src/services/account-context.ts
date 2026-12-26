@@ -16,7 +16,6 @@ import { listRowSchema, mapList } from "./list-rows";
 
 export interface ConnectionAuthorization {
   provider: ProviderId;
-  username: string | null;
   authorization: string;
 }
 
@@ -49,7 +48,6 @@ const contextAccountSchema = z.object({
 
 const contextConnectionSchema = z.object({
   provider: z.string(),
-  provider_username: z.string().nullable(),
   authorization_version: z.string(),
 });
 
@@ -80,7 +78,6 @@ const inFlight = new Map<
     promise: Promise<AccountContext | null>;
     startedAt: number;
     startedSeq: number;
-    stale: boolean;
   }
 >();
 
@@ -117,7 +114,6 @@ function parseContext(
     if (!isProviderId(row.provider)) continue;
     connections.set(row.provider, {
       provider: row.provider,
-      username: row.provider_username,
       authorization: row.authorization_version,
     });
   }
@@ -137,39 +133,31 @@ async function fetchAccountContext(
   cached: CachedContext | undefined,
   canCommit: (accountId?: string) => boolean,
 ) {
-  let candidate = cached;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const { data, error } = await supabase.rpc("stremio_account_context", {
-      p_key: key,
-      ...(candidate ? { p_etag: candidate.etag } : {}),
-    });
-    if (error) throw error;
-    if (data === null) {
-      if (canCommit()) cache.delete(key);
-      return null;
-    }
-
-    const full = fullContextSchema.safeParse(data);
-    if (full.success) {
-      const context = parseContext(full.data, via);
-      if (canCommit(context.access.account.id)) {
-        storeCachedContext(key, full.data.etag, context);
-      }
-      return context;
-    }
-
-    const etagOnly = etagOnlySchema.safeParse(data);
-    if (!etagOnly.success) throw full.error;
-    const unchanged = etagOnly.data;
-    if (candidate && candidate.etag === unchanged.etag) {
-      if (canCommit(candidate.context.access.account.id)) {
-        storeCachedContext(key, candidate.etag, candidate.context);
-      }
-      return candidate.context;
-    }
-    candidate = undefined;
+  const { data, error } = await supabase.rpc("stremio_account_context", {
+    p_key: key,
+    ...(cached ? { p_etag: cached.etag } : {}),
+  });
+  if (error) throw error;
+  if (data === null) {
+    if (canCommit()) cache.delete(key);
+    return null;
   }
-  throw new Error("stremio_account_context returned etag-only without a body");
+
+  const full = fullContextSchema.safeParse(data);
+  if (full.success) {
+    const context = parseContext(full.data, via);
+    if (canCommit(context.access.account.id)) {
+      storeCachedContext(key, full.data.etag, context);
+    }
+    return context;
+  }
+
+  const etagOnly = etagOnlySchema.safeParse(data);
+  if (!cached || etagOnly.data?.etag !== cached.etag) throw full.error;
+  if (canCommit(cached.context.access.account.id)) {
+    storeCachedContext(key, cached.etag, cached.context);
+  }
+  return cached.context;
 }
 
 /**
@@ -223,17 +211,14 @@ export function getAccountContext(
   ) {
     return running.promise;
   }
-  if (running) running.stale = true;
 
   const startedSeq = mutationSeq;
   const entry = {
     promise: Promise.resolve<AccountContext | null>(null),
     startedAt: now,
     startedSeq,
-    stale: false,
   };
   const canCommit = (accountId?: string) =>
-    !entry.stale &&
     inFlight.get(key) === entry &&
     (accountId === undefined ||
       (lastMutationByAccount.get(accountId) ?? 0) <= startedSeq);
@@ -253,11 +238,7 @@ export function invalidateAccountContext(accountId: string) {
   const alias = aliasByAccountId.get(accountId);
   for (const key of alias ? [accountId, alias] : [accountId]) {
     cache.delete(key);
-    const running = inFlight.get(key);
-    if (running) {
-      running.stale = true;
-      inFlight.delete(key);
-    }
+    inFlight.delete(key);
   }
   aliasByAccountId.delete(accountId);
 }
@@ -269,6 +250,5 @@ export function forgetAccountContextCache() {
   cache.clear();
   aliasByAccountId.clear();
   lastMutationByAccount.clear();
-  for (const running of inFlight.values()) running.stale = true;
   inFlight.clear();
 }

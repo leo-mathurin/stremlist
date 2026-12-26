@@ -24,11 +24,6 @@ const watchStateSchema = z.object({
 });
 export type WatchState = z.infer<typeof watchStateSchema>;
 
-interface Version {
-  state: WatchState | null;
-  etag: string | null;
-}
-
 function stateKey(accountId: string) {
   return `watch/${accountId}/state.json`;
 }
@@ -39,7 +34,7 @@ export async function readState(accountId: string) {
     state:
       version?.value == null ? null : watchStateSchema.parse(version.value),
     etag: version?.etag ?? null,
-  } satisfies Version;
+  };
 }
 
 export async function deleteState(accountId: string) {
