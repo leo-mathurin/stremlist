@@ -1,15 +1,7 @@
 import { parseSortOption } from "@stremlist/shared/constants";
 import { listSources } from "@stremlist/shared/list-merge";
 import type { MetadataLanguage } from "@stremlist/shared/metadata-language";
-import {
-  DEFAULT_METADATA_LANGUAGE,
-  isLocalizedLanguage,
-  isMetadataLanguage,
-} from "@stremlist/shared/metadata-language";
-import {
-  DEFAULT_POSTER_SOURCE,
-  isPosterSource,
-} from "@stremlist/shared/poster";
+import { isLocalizedLanguage } from "@stremlist/shared/metadata-language";
 import type { ConfigList } from "@stremlist/shared/stremio.types";
 import { randomUUID } from "node:crypto";
 import { scheduleBackgroundTask } from "../lib/background";
@@ -19,7 +11,7 @@ import { supabase } from "../lib/supabase";
 import { withReadPriority } from "../providers/read-priority";
 import { findPosters } from "../titles/title-posters";
 import { findTranslations } from "../titles/title-translations";
-import { getAccountLists } from "./accounts";
+import { getAccountLists, mapAccount } from "./accounts";
 import { filterCatalog } from "./catalog-filters";
 import { CATALOG_PAGE_SIZE } from "./catalog-pages";
 import { getListCatalog } from "./lists";
@@ -157,9 +149,6 @@ async function runPrewarmBatch(
   const warm = metadataWarmer(settings);
   const next = limitConcurrency(1);
   const single = lists.length === 1 && lists[0].displayMode !== "split";
-  const translate =
-    !!settings?.metadataLanguage &&
-    isLocalizedLanguage(settings.metadataLanguage);
   const warmCatalog = async (visible: SourceMeta[]) => {
     if (!warm || !visible.length) return;
     if (single) return warm(visible, true);
@@ -170,7 +159,6 @@ async function runPrewarmBatch(
         1,
       );
     }
-    if (!translate) return;
     for (let i = CATALOG_PAGE_SIZE; i < visible.length; i += 200) {
       await next(() => warm(visible.slice(i, i + 200), false), 2);
     }
@@ -232,19 +220,10 @@ async function runPrewarmBatch(
 async function readPrewarmSettings(accountId: string) {
   const { data, error } = await supabase
     .from("accounts")
-    .select("poster_source, rpdb_api_key, metadata_language")
+    .select("*")
     .eq("id", accountId)
     .maybeSingle();
-  if (error || !data) return null;
-  return {
-    posterSource: isPosterSource(data.poster_source)
-      ? data.poster_source
-      : DEFAULT_POSTER_SOURCE,
-    rpdbApiKey: data.rpdb_api_key,
-    metadataLanguage: isMetadataLanguage(data.metadata_language)
-      ? data.metadata_language
-      : DEFAULT_METADATA_LANGUAGE,
-  } satisfies PrewarmSettings;
+  return error || !data ? null : mapAccount(data);
 }
 
 /**

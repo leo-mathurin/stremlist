@@ -1,4 +1,3 @@
-import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import {
   ACCOUNT_ID_PATTERN,
   DEFAULT_SORT_OPTION,
@@ -17,13 +16,13 @@ import {
 } from "@stremlist/shared/poster";
 import type { Tables } from "@stremlist/shared/database";
 import { listRequiresConnection } from "@stremlist/shared/list-merge";
-import type { ListSource } from "@stremlist/shared/list-merge";
 import type { ProviderId } from "@stremlist/shared/providers";
 import { isProviderId } from "@stremlist/shared/providers";
 import type {
   AccountConfigInput,
   AddonAccess,
   ConfigList,
+  ConfigListInput,
   NewTitlesSettings,
 } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
@@ -40,9 +39,6 @@ const mutationListeners = new Set<AccountMutationListener>();
 /** Subscribe to account config mutations (used to invalidate cached contexts). */
 export function onAccountMutated(listener: AccountMutationListener) {
   mutationListeners.add(listener);
-  return () => {
-    mutationListeners.delete(listener);
-  };
 }
 
 function notifyAccountMutated(accountId: string) {
@@ -89,17 +85,9 @@ export function visibleLists({ via }: AccountAccess, lists: ConfigList[]) {
     : lists.filter((list) => !listRequiresConnection(list));
 }
 
-export interface ListInput {
-  id?: string;
-  provider: ProviderId;
-  sourceRef: string;
-  catalogTitle?: string;
-  sortOption: string;
+export interface ListInput extends ConfigListInput {
   displayMode: DisplayMode;
   position: number;
-  catalogSettings?: CatalogSettings;
-  mergedSources?: ListSource[];
-  sourceLabel?: string;
   /**
    * The client omitted the merged Source lists, so `mergedSources` are the
    * saved ones: keep them, and refuse the save if another save changed them.

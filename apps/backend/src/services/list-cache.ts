@@ -3,10 +3,9 @@ import {
   GetObjectCommand,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
-import {
-  isProviderId,
-  sourceRequiresConnection,
-} from "@stremlist/shared/providers";
+import type { ListSource as CacheSource } from "@stremlist/shared/list-merge";
+import { sourceKey } from "@stremlist/shared/list-merge";
+import { sourceRequiresConnection } from "@stremlist/shared/providers";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
@@ -180,16 +179,6 @@ interface CatalogRead {
   catalog: CatalogObject;
 }
 
-/** The Source list a cached catalog was read from. */
-export interface CacheSource {
-  provider: string;
-  sourceRef: string;
-}
-
-function sourceKey(source: CacheSource) {
-  return `${source.provider}:${source.sourceRef}`;
-}
-
 async function servesSource(
   listId: string,
   manifest: CacheManifest,
@@ -219,7 +208,6 @@ async function servesSource(
     }
   } else if (
     source &&
-    isProviderId(source.provider) &&
     sourceRequiresConnection(source.provider, source.sourceRef)
   ) {
     return false;
@@ -286,9 +274,6 @@ const deleteListeners = new Set<DeleteListener>();
 /** Subscribe to cache deletions (used to cancel in-flight background refreshes). */
 export function onCachedListDeleted(listener: DeleteListener) {
   deleteListeners.add(listener);
-  return () => {
-    deleteListeners.delete(listener);
-  };
 }
 
 function manifestKey(listId: string) {
@@ -500,21 +485,6 @@ function uniqueMetas(metas: SourceMeta[]) {
   });
 }
 
-function hasSortedKey(keys: string[], target: string) {
-  let low = 0;
-  let high = keys.length - 1;
-
-  while (low <= high) {
-    const middle = Math.floor((low + high) / 2);
-    const candidate = keys[middle];
-    if (candidate === target) return true;
-    if (candidate < target) low = middle + 1;
-    else high = middle - 1;
-  }
-
-  return false;
-}
-
 export async function getCachedListSummary(
   listId: string,
   source?: CacheSource,
@@ -632,10 +602,9 @@ function canReuseGeneration(
   if (manifest.contentHash !== contentHash || !manifest.generationUploadedAt) {
     return false;
   }
-  const uploadedAt = Date.parse(manifest.generationUploadedAt);
   return (
-    Number.isFinite(uploadedAt) &&
-    now - uploadedAt < GENERATION_MAX_REUSE_AGE_MS
+    now - Date.parse(manifest.generationUploadedAt) <
+    GENERATION_MAX_REUSE_AGE_MS
   );
 }
 
@@ -880,11 +849,7 @@ export async function findCachedMeta(
     if (!manifest) {
       if (
         isNewCatalog(listId) &&
-        !(
-          source &&
-          isProviderId(source.provider) &&
-          sourceRequiresConnection(source.provider, source.sourceRef)
-        )
+        !(source && sourceRequiresConnection(source.provider, source.sourceRef))
       ) {
         const staged = pageMetas.get(listId);
         if (staged && (!source || staged.source === sourceKey(source))) {
@@ -897,7 +862,7 @@ export async function findCachedMeta(
       return null;
     }
     if (
-      !hasSortedKey(manifest.metaKeys, target) ||
+      !manifest.metaKeys.includes(target) ||
       !(await servesSource(listId, manifest, source, authorizations))
     )
       return null;
@@ -905,7 +870,7 @@ export async function findCachedMeta(
     if (
       !current ||
       (current.manifest !== manifest &&
-        (!hasSortedKey(current.manifest.metaKeys, target) ||
+        (!current.manifest.metaKeys.includes(target) ||
           !(await servesSource(
             listId,
             current.manifest,

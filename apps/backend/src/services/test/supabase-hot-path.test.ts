@@ -644,7 +644,7 @@ describe("cross-instance writes and disconnect/reconnect guarantees", () => {
     seedConnection(account.id, "trakt");
     const firstConn = await getConnectionAccess(account.id, "trakt");
     if (!firstConn) throw new Error("expected connection");
-    const source = { provider: "trakt", sourceRef: TRAKT_REF };
+    const source = { provider: "trakt", sourceRef: TRAKT_REF } as const;
     const oldAuth = firstConn.identity.authorization;
     const oldKnown = {
       accountId: account.id,

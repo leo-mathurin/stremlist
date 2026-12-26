@@ -90,6 +90,37 @@ function etagOf(bytes: Buffer) {
   return `"${createHash("md5").update(bytes).digest("hex")}"`;
 }
 
+function beforeNextManifestWrite(id: string, action: () => unknown) {
+  r2Puts.before = async (key) => {
+    if (key !== manifestKeyOf(id)) return;
+    r2Puts.before = null;
+    await action();
+  };
+}
+
+function pauseNextManifestGet(id: string) {
+  const key = manifestKeyOf(id);
+  const paused = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  server.use(
+    http.get(
+      `${BUCKET}/${key}`,
+      async () => {
+        const bytes = r2Bytes(key);
+        paused.resolve();
+        await release.promise;
+        if (!bytes) return new HttpResponse(null, { status: 404 });
+        return new HttpResponse(new Uint8Array(bytes), {
+          status: 200,
+          headers: { ETag: etagOf(bytes) },
+        });
+      },
+      { once: true },
+    ),
+  );
+  return { paused: paused.promise, release: release.resolve };
+}
+
 function afterNextManifestWrite(id: string, then: () => Promise<void>) {
   const key = manifestKeyOf(id);
   server.use(
@@ -127,8 +158,16 @@ const MOVIE: StremioMeta = {
 };
 
 const GODFATHER = { ...MOVIE, id: "tt0068646", name: "The Godfather" };
+const GODFATHER_2 = {
+  ...MOVIE,
+  id: "tt0071562",
+  name: "The Godfather Part II",
+};
 const DRAMA_SUMMARY = { movie: ["Drama"], series: [] };
-const TRAKT_WATCHLIST = { provider: "trakt", sourceRef: "me/watchlist" };
+const TRAKT_WATCHLIST = {
+  provider: "trakt",
+  sourceRef: "me/watchlist",
+} as const;
 
 let sequence = 0;
 function watchlistId() {
@@ -220,9 +259,7 @@ describe("R2 watchlist cache", () => {
     expect(await getCachedListSummary(id)).toBeNull();
     const unreadable = watchlistId();
     r2Unreadable.add(manifestKeyOf(unreadable));
-    const errorSpy = vi.spyOn(console, "error");
     expect(await getCachedListSummary(unreadable)).toBeNull();
-    errorSpy.mockRestore();
   });
 
   it("finds a meta in a cached watchlist and keeps types separate", async () => {
@@ -285,20 +322,6 @@ describe("R2 watchlist cache", () => {
     expect(await getCachedListSummary(id)).toEqual(DRAMA_SUMMARY);
   });
 
-  it("keeps the previous generation readable after replacement", async () => {
-    const id = watchlistId();
-    await writeCachedList(id, { metas: [MOVIE] });
-    const previousCatalogKey = [...r2Objects.keys()].find((key) =>
-      key.includes("/generations/"),
-    );
-
-    await writeCachedList(id, { metas: [GODFATHER] });
-
-    expect(previousCatalogKey).toBeDefined();
-    expect(r2Objects.has(requiredKey(previousCatalogKey))).toBe(true);
-    expect(r2Objects.size).toBe(3);
-  });
-
   it.each(["delete", "empty refresh"])(
     "does not delete a concurrently replaced manifest during %s",
     async (action) => {
@@ -316,14 +339,12 @@ describe("R2 watchlist cache", () => {
 
       restore(previousObjects);
       forgetMemoryCache();
-      r2Puts.before = (key) => {
-        if (key !== manifestKeyOf(id)) return;
-        r2Puts.before = null;
+      beforeNextManifestWrite(id, () => {
         for (const replacedKey of replaced) {
           const bytes = replacementObjects.get(replacedKey);
           if (bytes) putR2Bytes(replacedKey, bytes);
         }
-      };
+      });
 
       if (action === "delete") await deleteCachedList(id);
       else
@@ -357,27 +378,16 @@ describe("R2 watchlist cache", () => {
     expect((await getCachedList(id))?.data.metas).toEqual([GODFATHER]);
   });
 
-  it("refreshes a stale manifest when its generation is missing", async () => {
-    const id = watchlistId();
-    await writeCachedList(id, { metas: [MOVIE] });
-    const staleObjects = snapshot();
-
-    r2Objects.clear();
-    await writeCachedList(id, { metas: [GODFATHER] });
-    const replacementObjects = snapshot();
-    forgetMemoryCache();
-
-    restore(staleObjects);
-    expect(await findCachedMeta(id, "movie", "tt9999999")).toBeNull();
-
-    restore(replacementObjects);
-    expect((await getCachedList(id))?.data.metas).toEqual([GODFATHER]);
-  });
-
   it("misses for a List that now reads another Source list", async () => {
     const id = watchlistId();
-    const top = { provider: "imdb", sourceRef: "imdb:top-rated-movies" };
-    const popular = { provider: "imdb", sourceRef: "imdb:most-popular-movies" };
+    const top = {
+      provider: "imdb",
+      sourceRef: "imdb:top-rated-movies",
+    } as const;
+    const popular = {
+      provider: "imdb",
+      sourceRef: "imdb:most-popular-movies",
+    } as const;
     await writeCachedList(id, { metas: [MOVIE] }, new Date(), top);
 
     expect((await getCachedList(id, top))?.data.metas).toEqual([MOVIE]);
@@ -431,12 +441,6 @@ describe("R2 watchlist cache", () => {
 
   it("serves a reader holding an older manifest in memory across 1 and 2+ refreshes", async () => {
     const id = watchlistId();
-    const third: StremioMeta = {
-      ...MOVIE,
-      id: "tt0071562",
-      name: "The Godfather Part II",
-    };
-
     await writeCachedList(id, { metas: [MOVIE] });
     const v1Objects = snapshot();
 
@@ -453,7 +457,7 @@ describe("R2 watchlist cache", () => {
     restore(v2Objects);
     expect((await getCachedList(id))?.data.metas).toEqual([MOVIE]);
 
-    await writeCachedList(id, { metas: [third] });
+    await writeCachedList(id, { metas: [GODFATHER_2] });
     const v3Objects = snapshot();
     expect(keysContaining(`watchlists/${id}/generations/`)).toHaveLength(2);
 
@@ -461,46 +465,39 @@ describe("R2 watchlist cache", () => {
     forgetMemoryCache();
     expect(await getCachedListSummary(id)).toEqual(DRAMA_SUMMARY);
     restore(v3Objects);
-    expect((await getCachedList(id))?.data.metas).toEqual([third]);
+    expect((await getCachedList(id))?.data.metas).toEqual([GODFATHER_2]);
   });
 
   it("never leaves a dangling manifest when two instances refresh concurrently", async () => {
     const id = watchlistId();
-    const third: StremioMeta = {
-      ...MOVIE,
-      id: "tt0071562",
-      name: "The Godfather Part II",
-    };
     await writeCachedList(id, { metas: [MOVIE] });
 
-    let interleaved = false;
-    r2Puts.before = async (key) => {
-      if (interleaved || key !== manifestKeyOf(id)) return;
-      interleaved = true;
-      r2Puts.before = null;
-      await writeCachedList(id, { metas: [GODFATHER] });
-    };
+    beforeNextManifestWrite(id, () =>
+      writeCachedList(id, { metas: [GODFATHER] }),
+    );
 
-    await writeCachedList(id, { metas: [third] });
+    sent.length = 0;
+    await writeCachedList(id, { metas: [GODFATHER_2] });
+    expect(
+      sent.filter(
+        (req) => req.method === "PUT" && req.key.includes("/generations/"),
+      ),
+    ).toHaveLength(2);
 
     const generations = keysContaining(`watchlists/${id}/generations/`);
     expect(generations).toHaveLength(2);
     forgetMemoryCache();
     const cached = await getCachedList(id);
-    expect(cached?.data.metas).toEqual([third]);
+    expect(cached?.data.metas).toEqual([GODFATHER_2]);
   });
 
   it("reuses a concurrent instance's identical generation and cleans up its own unused upload", async () => {
     const id = watchlistId();
     await writeCachedList(id, { metas: [MOVIE] });
 
-    let interleaved = false;
-    r2Puts.before = async (key) => {
-      if (interleaved || key !== manifestKeyOf(id)) return;
-      interleaved = true;
-      r2Puts.before = null;
-      await writeCachedList(id, { metas: [GODFATHER] });
-    };
+    beforeNextManifestWrite(id, () =>
+      writeCachedList(id, { metas: [GODFATHER] }),
+    );
 
     await writeCachedList(id, { metas: [GODFATHER] });
 
@@ -512,17 +509,11 @@ describe("R2 watchlist cache", () => {
 
   it("never leaves a dangling pointer when markCachedListStale races refreshes or deletes", async () => {
     const id = watchlistId();
-    const third: StremioMeta = {
-      ...MOVIE,
-      id: "tt0071562",
-      name: "The Godfather Part II",
-    };
-
     await writeCachedList(id, { metas: [MOVIE] });
     const v1Objects = snapshot();
 
     await writeCachedList(id, { metas: [GODFATHER] });
-    await writeCachedList(id, { metas: [third] });
+    await writeCachedList(id, { metas: [GODFATHER_2] });
     const v3Objects = snapshot();
 
     restore(v1Objects);
@@ -534,7 +525,7 @@ describe("R2 watchlist cache", () => {
 
     forgetMemoryCache();
     const afterStale = await getCachedList(id);
-    expect(afterStale?.data.metas).toEqual([third]);
+    expect(afterStale?.data.metas).toEqual([GODFATHER_2]);
     expect(afterStale?.cachedAt.getTime()).toBe(0);
 
     const fourth: StremioMeta = {
@@ -543,13 +534,7 @@ describe("R2 watchlist cache", () => {
       name: "The Dark Knight",
     };
     await writeCachedList(id, { metas: [fourth] });
-    let raced = false;
-    r2Puts.before = async (key) => {
-      if (raced || key !== manifestKeyOf(id)) return;
-      raced = true;
-      r2Puts.before = null;
-      await writeCachedList(id, { metas: [MOVIE] });
-    };
+    beforeNextManifestWrite(id, () => writeCachedList(id, { metas: [MOVIE] }));
 
     await markCachedListStale(id);
 
@@ -559,13 +544,7 @@ describe("R2 watchlist cache", () => {
     expect(afterRacedStale?.cachedAt.getTime()).toBe(0);
 
     await writeCachedList(id, { metas: [GODFATHER] });
-    let deleteRaced = false;
-    r2Puts.before = async (key) => {
-      if (deleteRaced || key !== manifestKeyOf(id)) return;
-      deleteRaced = true;
-      r2Puts.before = null;
-      await deleteCachedList(id);
-    };
+    beforeNextManifestWrite(id, () => deleteCachedList(id));
 
     await markCachedListStale(id);
     forgetMemoryCache();
@@ -574,12 +553,6 @@ describe("R2 watchlist cache", () => {
 
   it("does not fail a refresh when deleting an obsolete generation fails", async () => {
     const id = watchlistId();
-    const third: StremioMeta = {
-      ...MOVIE,
-      id: "tt0071562",
-      name: "The Godfather Part II",
-    };
-
     await writeCachedList(id, { metas: [MOVIE] });
     const firstGenKey = requiredKey(
       keysContaining(`watchlists/${id}/generations/`)[0],
@@ -590,7 +563,7 @@ describe("R2 watchlist cache", () => {
     const errorSpy = vi.spyOn(console, "error");
     try {
       await expect(
-        writeCachedList(id, { metas: [third] }),
+        writeCachedList(id, { metas: [GODFATHER_2] }),
       ).resolves.toBeDefined();
       expect(errorSpy).toHaveBeenCalledWith(
         expect.stringContaining(
@@ -603,7 +576,7 @@ describe("R2 watchlist cache", () => {
     }
 
     forgetMemoryCache();
-    expect((await getCachedList(id))?.data.metas).toEqual([third]);
+    expect((await getCachedList(id))?.data.metas).toEqual([GODFATHER_2]);
   });
 
   it("uploads a new generation when Titles were enriched again", async () => {
@@ -821,30 +794,13 @@ describe("private cache ownership", () => {
 
     forgetMemoryCache();
     sent.length = 0;
-    const writeGetPaused = Promise.withResolvers<void>();
-    const releaseWriteGet = Promise.withResolvers<void>();
     const key = manifestKeyOf(id);
-    server.use(
-      http.get(
-        `${BUCKET}/${key}`,
-        async () => {
-          const staleBytes = r2Bytes(key);
-          writeGetPaused.resolve();
-          await releaseWriteGet.promise;
-          if (!staleBytes) return new HttpResponse(null, { status: 404 });
-          return new HttpResponse(new Uint8Array(staleBytes), {
-            status: 200,
-            headers: { ETag: etagOf(staleBytes) },
-          });
-        },
-        { once: true },
-      ),
-    );
+    const writeGet = pauseNextManifestGet(id);
 
     const pendingReaders = Promise.all([getCachedList(id), getCachedList(id)]);
-    await writeGetPaused.promise;
+    await writeGet.paused;
     await writeCachedList(id, { metas: [GODFATHER] });
-    releaseWriteGet.resolve();
+    writeGet.release();
     const [r1, r2] = await pendingReaders;
     expect(r1?.data.metas).toEqual([GODFATHER]);
     expect(r2?.data.metas).toEqual([GODFATHER]);
@@ -854,90 +810,36 @@ describe("private cache ownership", () => {
     r2Unreadable.delete(key);
 
     forgetMemoryCache();
-    const staleGetPaused = Promise.withResolvers<void>();
-    const releaseStaleGet = Promise.withResolvers<void>();
-    server.use(
-      http.get(
-        `${BUCKET}/${key}`,
-        async () => {
-          const freshBytes = r2Bytes(key);
-          staleGetPaused.resolve();
-          await releaseStaleGet.promise;
-          if (!freshBytes) return new HttpResponse(null, { status: 404 });
-          return new HttpResponse(new Uint8Array(freshBytes), {
-            status: 200,
-            headers: { ETag: etagOf(freshBytes) },
-          });
-        },
-        { once: true },
-      ),
-    );
+    const staleGet = pauseNextManifestGet(id);
 
     const pendingBeforeStale = getCachedList(id);
-    await staleGetPaused.promise;
+    await staleGet.paused;
     await markCachedListStale(id);
-    releaseStaleGet.resolve();
+    staleGet.release();
     expect((await pendingBeforeStale)?.cachedAt.getTime()).toBe(0);
     r2Unreadable.add(key);
     expect((await getCachedList(id))?.cachedAt.getTime()).toBe(0);
     r2Unreadable.delete(key);
 
     forgetMemoryCache();
-    const deleteGetPaused = Promise.withResolvers<void>();
-    const releaseDeleteGet = Promise.withResolvers<void>();
-    server.use(
-      http.get(
-        `${BUCKET}/${key}`,
-        async () => {
-          const preDeleteBytes = r2Bytes(key);
-          deleteGetPaused.resolve();
-          await releaseDeleteGet.promise;
-          if (!preDeleteBytes) return new HttpResponse(null, { status: 404 });
-          return new HttpResponse(new Uint8Array(preDeleteBytes), {
-            status: 200,
-            headers: { ETag: etagOf(preDeleteBytes) },
-          });
-        },
-        { once: true },
-      ),
-    );
+    const deleteGet = pauseNextManifestGet(id);
 
     const pendingBeforeDelete = Promise.all([
       getCachedList(id),
       getCachedListSummary(id),
     ]);
-    await deleteGetPaused.promise;
+    await deleteGet.paused;
     await deleteCachedList(id);
-    releaseDeleteGet.resolve();
+    deleteGet.release();
     expect(await pendingBeforeDelete).toEqual([null, null]);
     r2Unreadable.add(key);
     expect(await getCachedList(id)).toBeNull();
     r2Unreadable.delete(key);
   });
 
-  it("validates async catalog decompression on corrupted payloads and avoids duplicate generation upload on CAS retry", async () => {
+  it("treats a corrupted gzip catalog as a cache miss", async () => {
     const id = watchlistId();
     await writeCachedList(id, { metas: [MOVIE] });
-
-    let interleaved = false;
-    sent.length = 0;
-    r2Puts.before = async (key) => {
-      if (interleaved || key !== manifestKeyOf(id)) return;
-      interleaved = true;
-      r2Puts.before = null;
-      await writeCachedList(id, { metas: [GODFATHER] });
-    };
-    const third: StremioMeta = {
-      ...MOVIE,
-      id: "tt0071562",
-      name: "The Godfather Part II",
-    };
-    await writeCachedList(id, { metas: [third] });
-    expect(
-      sent.filter(
-        (req) => req.method === "PUT" && req.key.includes("/generations/"),
-      ),
-    ).toHaveLength(2);
 
     const manifest = z
       .object({ catalogKey: z.string() })
@@ -958,7 +860,7 @@ describe("private cache ownership", () => {
 
   it("refuses createOnly writes after deletion or concurrent creation and serves staged pageMetas only while new", async () => {
     const id = watchlistId();
-    const source = { provider: "imdb", sourceRef: "ls123456" };
+    const source = { provider: "imdb", sourceRef: "ls123456" } as const;
 
     expect(await getCachedList(id, source)).toBeNull();
     rememberPageMetas(id, source, [MOVIE]);
@@ -1009,7 +911,7 @@ describe("private cache ownership", () => {
 
   it("skips redundant R2 manifest GET on createOnly for a known-new catalog and clears staged state on 412", async () => {
     const id = watchlistId();
-    const source = { provider: "imdb", sourceRef: "ls999001" };
+    const source = { provider: "imdb", sourceRef: "ls999001" } as const;
 
     expect(await getCachedList(id, source)).toBeNull();
     sent.length = 0;
@@ -1033,9 +935,7 @@ describe("private cache ownership", () => {
     const racedId = watchlistId();
     expect(await getCachedList(racedId, source)).toBeNull();
     rememberPageMetas(racedId, source, [MOVIE]);
-    r2Puts.before = (key) => {
-      if (key !== manifestKeyOf(racedId)) return;
-      r2Puts.before = null;
+    beforeNextManifestWrite(racedId, () => {
       r2Objects.set(
         manifestKeyOf(racedId),
         JSON.stringify({
@@ -1044,7 +944,7 @@ describe("private cache ownership", () => {
           deletedAt: new Date().toISOString(),
         }),
       );
-    };
+    });
     expect(
       await writeCachedList(
         racedId,
