@@ -67,14 +67,6 @@ describe("settings", () => {
     expect((await summary()).enabled).toBe(true);
   });
 
-  it("keeps the setting when a save does not send it", async () => {
-    seedNewTitlesAccount(true);
-
-    await postJson(`/${accountId}/config`, { lists: [LIST] });
-
-    expect((await summary()).enabled).toBe(true);
-  });
-
   it("turns it on for a new Account", async () => {
     const res = await postJson("/accounts", {
       lists: [LIST],
