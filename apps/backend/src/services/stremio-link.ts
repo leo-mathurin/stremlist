@@ -8,8 +8,7 @@ import {
   signValue,
 } from "../lib/crypto";
 import { supabase } from "../lib/supabase";
-import { invalidateAccountContext } from "./account-context";
-import { resolveAccountKey } from "./accounts";
+import { getAccountContext, invalidateAccountContext } from "./account-context";
 import { buildAccountManifest } from "./addon-manifest";
 import {
   StremioSessionError,
@@ -195,9 +194,9 @@ async function withKey<T>(
 }
 
 async function latestManifest(accountId: string) {
-  const access = await resolveAccountKey(accountId);
-  if (access?.via !== "private") throw new StremioNotLinkedError();
-  return buildAccountManifest(access, accountId);
+  const context = await getAccountContext(accountId, { revalidate: true });
+  if (context?.access.via !== "private") throw new StremioNotLinkedError();
+  return buildAccountManifest(context.access, accountId, context);
 }
 
 /** Gives the installed Stremlist the manifest of the last save. */

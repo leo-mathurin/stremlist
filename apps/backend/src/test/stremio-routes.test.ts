@@ -1,8 +1,13 @@
+import type { ProviderId } from "@stremlist/shared/providers";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import app from "../index.js";
 import { decryptSecret, encryptSecret } from "../lib/crypto";
+import {
+  StremioNotLinkedError,
+  updateStremio,
+} from "../services/stremio-link.js";
 import {
   OWNER,
   getConfig,
@@ -12,14 +17,19 @@ import {
 } from "./helpers/config-api.js";
 import {
   LIST_IDS,
+  movie,
   seedAccount,
+  seedConnection,
+  seedLegacyAccount,
   seedList,
   useTestEncryptionKey,
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
 import { cinemetaWithoutTitles, FakeImdb } from "./helpers/imdb.test-utils.js";
-import { db } from "./helpers/mock-supabase.js";
+import { cache } from "./helpers/list-cache.test-utils.js";
+import { db, postgrestRequests, rpcHandlers } from "./helpers/mock-supabase.js";
 import { useMswServer } from "./helpers/msw.test-utils.js";
+import { rpcError } from "./helpers/supabase/rpc.js";
 import {
   configBody,
   mustString,
@@ -462,5 +472,143 @@ describe("updating the installed Stremlist", () => {
 
     const again = await update();
     expect(await again.json()).toEqual({ reason: "signed-out" });
+  });
+
+  describe("with private Lists", () => {
+    interface Source {
+      provider: ProviderId;
+      sourceRef: string;
+    }
+    const TRAKT: Source = { provider: "trakt", sourceRef: "me/watchlist" };
+    const MDBLIST: Source = { provider: "mdblist", sourceRef: "me/watchlist" };
+    const PLEX: Source = {
+      provider: "plex",
+      sourceRef: "users/leo/lists/plex-1",
+    };
+    const TITLE = movie("tt0111161", { genres: ["Drama"] });
+
+    const PLEX_LIST_ID = "44444444-4444-4444-8444-444444444444";
+    const PRIVATE_LISTS = [
+      { id: LIST_IDS[1], source: TRAKT },
+      { id: LIST_IDS[2], source: MDBLIST },
+      { id: PLEX_LIST_ID, source: PLEX },
+    ];
+
+    function seedPrivateLists() {
+      for (const [index, { id, source }] of PRIVATE_LISTS.entries()) {
+        seedConnection(accountId, source.provider);
+        seedList(accountId, {
+          id,
+          provider: source.provider,
+          source_ref: source.sourceRef,
+          position: index + 1,
+        });
+        cache.seed(id, [TITLE], new Date(), source);
+      }
+    }
+
+    function setAccount(values: Record<string, unknown>) {
+      for (const row of db.getTable("accounts")) {
+        if (row.id === accountId) Object.assign(row, values);
+      }
+    }
+
+    function genresOf(addon: Addon, listId: string) {
+      const catalogs = z
+        .array(
+          z.object({
+            id: z.string(),
+            extra: z.array(
+              z.object({
+                name: z.string(),
+                options: z.array(z.string()).optional(),
+              }),
+            ),
+          }),
+        )
+        .parse(addon.manifest.catalogs);
+      return catalogs
+        .find((catalog) => catalog.id === `wl-${listId}-movie`)
+        ?.extra.find((extra) => extra.name === "genre")?.options;
+    }
+
+    beforeEach(() => {
+      setAccount({ actions_enabled: true, action_providers: ["trakt"] });
+      seedPrivateLists();
+    });
+
+    it("reads the Account once, and installs what /manifest.json serves", async () => {
+      db.insert("watch_tracking", { account_id: accountId });
+      const served = await installed();
+      const stremio = fakeStremio([
+        { ...served, manifest: { ...served.manifest, name: "Old" } },
+      ]);
+      postgrestRequests.length = 0;
+
+      expect(await (await update()).json()).toEqual({ result: "updated" });
+
+      expect(stremio.collection).toEqual([served]);
+      expect(postgrestRequests.map(({ rpc, table }) => rpc ?? table)).toEqual([
+        "accounts",
+        "claim_stremio_update",
+        "stremio_connections",
+        "stremio_account_context",
+        "list_sync_status",
+        "release_stremio_update",
+      ]);
+      expect(JSON.stringify(served.manifest)).toContain('"stream"');
+      for (const { id } of PRIVATE_LISTS) {
+        expect(genresOf(served, id)).toContain("Drama");
+      }
+    });
+
+    it("keeps the installed manifest when the Connections cannot be read", async () => {
+      const before = await installed();
+      const stremio = fakeStremio([cinemeta, before]);
+      db.unavailableTables.add("connections");
+      rpcHandlers.set("stremio_account_context", () =>
+        rpcError("connections is unavailable"),
+      );
+
+      const res = await update();
+
+      expect(stremio.collection).toEqual([cinemeta, before]);
+      expect(stremio.calls).not.toContain("addonCollectionSet");
+      expect(res.status).toBe(502);
+      expect(await res.json()).toEqual({ reason: "unavailable" });
+      expect(db.getTable("stremio_connections")).toHaveLength(1);
+    });
+
+    it("does not show the genres of a Plex list that lost its access", async () => {
+      db.insert("list_sync_status", {
+        list_id: PLEX_LIST_ID,
+        provider: PLEX.provider,
+        source_ref: PLEX.sourceRef,
+        access_denied_at: new Date(Date.now() + 1_000).toISOString(),
+      });
+      const stremio = fakeStremio([
+        { transportUrl: addonUrl(), manifest: { id: "old" } },
+      ]);
+
+      expect(await (await update()).json()).toEqual({ result: "updated" });
+
+      const [addon] = stremio.collection;
+      expect(genresOf(addon, LIST_IDS[1])).toContain("Drama");
+      expect(genresOf(addon, PLEX_LIST_ID) ?? []).not.toContain("Drama");
+    });
+  });
+
+  it("refuses the internal ID of an Account with a Legacy alias", async () => {
+    const legacy = seedLegacyAccount("ur87654321").id;
+    db.insert("stremio_connections", {
+      account_id: legacy,
+      auth_key: encryptSecret(SESSION),
+    });
+    const stremio = fakeStremio([cinemeta]);
+
+    await expect(
+      updateStremio(legacy, `${ORIGIN}/${legacy}/manifest.json`),
+    ).rejects.toBeInstanceOf(StremioNotLinkedError);
+    expect(stremio.calls).toEqual([]);
   });
 });
