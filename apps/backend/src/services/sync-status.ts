@@ -103,6 +103,22 @@ export function trackCatalogPublication(listId: string, done: Promise<void>) {
   void done.then(clear, clear);
 }
 
+/**
+ * The Catalogs being published on this instance now. Copy them before a read
+ * of the recorded statuses: one that ends during the read may be missing
+ * from its rows.
+ */
+export function publicationsNow() {
+  return new Map(publishing);
+}
+
+/** Statuses that were read together with their Lists. */
+export interface RecordedStatuses {
+  statuses: StatusRow[];
+  /** `publicationsNow()` from before the read. */
+  publishing: ReadonlyMap<string, Promise<void>>;
+}
+
 function problemOf(reason: string | null) {
   if (reason === null) return null;
   return (
@@ -171,29 +187,40 @@ async function sourceStatusesOf(
  * order of `listSources` (null for a Source list that was never read). When
  * the recorded statuses cannot be read, only the cache answers: the page
  * shows Lists as waiting, not as broken.
+ *
+ * `recorded` statuses are read again only when a List was being published, and
+ * then a failed read throws.
  */
 export async function getListSyncStatuses(
   lists: ConfigList[],
   authorizations?: KnownAuthorizations,
+  recorded?: RecordedStatuses,
 ) {
-  const pending = lists.flatMap(({ id }) => publishing.get(id) ?? []);
+  const pending = [publishing, recorded?.publishing].flatMap((running) =>
+    lists.flatMap(({ id }) => running?.get(id) ?? []),
+  );
   if (pending.length) await Promise.allSettled(pending);
   if (lists.length === 0) return { syncStatus: {} };
-  const { data, error } = await supabase
-    .from("list_sync_status")
-    .select("*")
-    .in(
-      "list_id",
-      lists.map((list) => list.id),
-    );
-  if (error) {
-    console.error("Failed to read list sync statuses:", error.message);
+  let rows = recorded?.statuses ?? [];
+  if (!recorded || pending.length) {
+    const { data, error } = await supabase
+      .from("list_sync_status")
+      .select("*")
+      .in(
+        "list_id",
+        lists.map((list) => list.id),
+      );
+    if (error) {
+      if (recorded) throw error;
+      console.error("Failed to read list sync statuses:", error.message);
+    }
+    rows = data ?? [];
   }
   const statuses = await Promise.all(
     lists.map((list) =>
       sourceStatusesOf(
         list,
-        (data ?? []).filter((row) => row.list_id === list.id),
+        rows.filter((row) => row.list_id === list.id),
         authorizations,
       ),
     ),

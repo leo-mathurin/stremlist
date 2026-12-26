@@ -5,6 +5,7 @@ interface ForeignJoin {
   column: string;
   target: string;
   targetColumn: string;
+  many?: boolean;
 }
 
 const FOREIGN_JOINS = new Map<string, Map<string, ForeignJoin>>([
@@ -14,12 +15,52 @@ const FOREIGN_JOINS = new Map<string, Map<string, ForeignJoin>>([
       ["lists", { column: "list_id", target: "lists", targetColumn: "id" }],
     ]),
   ],
+  [
+    "accounts",
+    new Map([
+      [
+        "connections",
+        {
+          column: "id",
+          target: "connections",
+          targetColumn: "account_id",
+          many: true,
+        },
+      ],
+      [
+        "stremio_connections",
+        {
+          column: "id",
+          target: "stremio_connections",
+          targetColumn: "account_id",
+        },
+      ],
+      [
+        "lists",
+        {
+          column: "id",
+          target: "lists",
+          targetColumn: "account_id",
+          many: true,
+        },
+      ],
+    ]),
+  ],
+  [
+    "lists",
+    new Map(
+      ["list_sync_status", "list_read_queue"].map((target) => [
+        target,
+        { column: "id", target, targetColumn: "list_id", many: true },
+      ]),
+    ),
+  ],
 ]);
 
 interface EmbeddedJoin {
   relation: string;
   inner: boolean;
-  cols: string[];
+  select: string;
   fk: ForeignJoin;
 }
 
@@ -46,7 +87,7 @@ function parseSelect(table: string, select: string | null) {
   const cols: string[] = [];
   const joins: EmbeddedJoin[] = [];
   for (const term of splitSelectTerms(select)) {
-    const match = /^([a-z_]+)(!inner)?\(([^)]+)\)$/.exec(term);
+    const match = /^([a-z_]+)(!inner)?\((.+)\)$/s.exec(term);
     if (!match) {
       cols.push(term);
       continue;
@@ -61,11 +102,24 @@ function parseSelect(table: string, select: string | null) {
     joins.push({
       relation,
       inner: Boolean(inner),
-      cols: innerCols.split(",").map((c) => c.trim()),
+      select: innerCols,
       fk,
     });
   }
   return { cols, joins };
+}
+
+const embeddedTables: (table: string, select: string | null) => string[] = (
+  table,
+  select,
+) =>
+  parseSelect(table, select).joins.flatMap(({ fk, select: inner }) => [
+    fk.target,
+    ...embeddedTables(fk.target, inner),
+  ]);
+
+function joinMatches(fk: ForeignJoin, row: Row, candidate: Row) {
+  return candidate[fk.targetColumn] === row[fk.column];
 }
 
 function compareValues(a: unknown, b: unknown) {
@@ -78,6 +132,18 @@ function compareValues(a: unknown, b: unknown) {
   return 0;
 }
 
+type OrderBy = [column: string, options: { ascending: boolean }];
+
+function byColumns(orders: OrderBy[]) {
+  return (a: Row, b: Row) => {
+    for (const [col, opts] of orders) {
+      const cmp = compareValues(a[col], b[col]);
+      if (cmp !== 0) return opts.ascending ? cmp : -cmp;
+    }
+    return 0;
+  };
+}
+
 /**
  * The chained PostgREST query patterns used throughout the backend (select,
  * insert, upsert, update, delete with eq/is/in/not/gte/order/limit/range/single,
@@ -88,7 +154,8 @@ export class MockQueryBuilder {
   private tableName: string;
   private op: "select" | "insert" | "upsert" | "update" | "delete" = "select";
   private filters: ((row: Row) => boolean)[] = [];
-  private orderBys: [string, { ascending: boolean }][] = [];
+  private orderBys: OrderBy[] = [];
+  private embeddedOrders = new Map<string, OrderBy[]>();
   private limitN: number | null = null;
   private rangeFrom = 0;
   private isSingle = false;
@@ -176,6 +243,13 @@ export class MockQueryBuilder {
     return this;
   }
 
+  /** Sorts the rows of an embedded relation, as `relation.order` does. */
+  orderEmbedded(relation: string, col: string, opts: { ascending: boolean }) {
+    const orders = this.embeddedOrders.get(relation) ?? [];
+    this.embeddedOrders.set(relation, [...orders, [col, opts]]);
+    return this;
+  }
+
   limit(n: number) {
     this.limitN = n;
     return this;
@@ -219,7 +293,7 @@ export class MockQueryBuilder {
 
   private pickColumns(row: Row, cols: string[] | null, joins: EmbeddedJoin[]) {
     const result: Row = {};
-    if (!cols) {
+    if (!cols || cols.includes("*")) {
       Object.assign(result, row);
     } else {
       for (const col of cols) {
@@ -227,22 +301,16 @@ export class MockQueryBuilder {
       }
     }
     for (const join of joins) {
+      const nested = parseSelect(join.fk.target, join.select);
       const joined = this.db
         .getTable(join.fk.target)
-        .find(
-          (candidate) =>
-            candidate[join.fk.targetColumn] === row[join.fk.column],
+        .filter((candidate) => joinMatches(join.fk, row, candidate))
+        .sort(byColumns(this.embeddedOrders.get(join.relation) ?? []))
+        .flatMap(
+          (found) => this.pickColumns(found, nested.cols, nested.joins) ?? [],
         );
-      if (!joined) {
-        if (join.inner) return null;
-        result[join.relation] = null;
-        continue;
-      }
-      const picked: Row = {};
-      for (const col of join.cols) {
-        if (col in joined) picked[col] = joined[col];
-      }
-      result[join.relation] = picked;
+      if (join.inner && joined.length === 0) return null;
+      result[join.relation] = join.fk.many ? joined : (joined[0] ?? null);
     }
     return result;
   }
@@ -276,7 +344,12 @@ export class MockQueryBuilder {
   }
 
   private execute() {
-    const outage = this.db.outageError(this.tableName);
+    const outage = [
+      this.tableName,
+      ...embeddedTables(this.tableName, this.selectCols),
+    ]
+      .map((table) => this.db.outageError(table))
+      .find((error) => error !== null);
     if (outage) return { data: null, error: outage };
     const table = this.db.getTable(this.tableName);
 
@@ -288,10 +361,7 @@ export class MockQueryBuilder {
           innerJoins.every((join) =>
             this.db
               .getTable(join.fk.target)
-              .some(
-                (candidate) =>
-                  candidate[join.fk.targetColumn] === row[join.fk.column],
-              ),
+              .some((candidate) => joinMatches(join.fk, row, candidate)),
           );
 
         if (this.headOnly && this.countMode) {
@@ -306,13 +376,7 @@ export class MockQueryBuilder {
         );
 
         if (this.orderBys.length > 0) {
-          rows.sort((a, b) => {
-            for (const [col, opts] of this.orderBys) {
-              const cmp = compareValues(a[col], b[col]);
-              if (cmp !== 0) return opts.ascending ? cmp : -cmp;
-            }
-            return 0;
-          });
+          rows.sort(byColumns(this.orderBys));
         }
 
         if (this.limitN !== null)

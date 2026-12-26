@@ -40,8 +40,7 @@ import { applyManualRefreshToPreviews } from "../../services/list-preview";
 import { prewarmLists, warmNewTitles } from "../../services/list-prewarm";
 import type { SourceReadEvent } from "../../services/lists";
 import { getListCatalog } from "../../services/lists";
-import { getStremioLink } from "../../services/stremio-link";
-import { accountKeyParam, requireAccess } from "./access";
+import { accountKeyParam, requireAccess, requireAccountPage } from "./access";
 
 const REFRESH_COOLDOWN_MS =
   (Number.isFinite(Number(process.env.REFRESH_COOLDOWN_SECONDS))
@@ -142,15 +141,16 @@ const accounts = new Hono()
     "/:accountKey/config",
     zValidator("param", accountKeyParam),
     async (c) => {
-      const access = await requireAccess(c, c.req.valid("param").accountKey);
-      if (access instanceof Response) return access;
+      const page = await requireAccountPage(c, c.req.valid("param").accountKey);
+      if (page instanceof Response) return page;
+      const { access, known, recorded, stremio } = page;
       const { account } = access;
-      const [{ lists, sync, summary }, stremio] = await Promise.all([
-        Promise.all([getVisibleLists(access), knownConnections(access)]).then(
-          ([visible, known]) => configSnapshot(access, visible, known),
-        ),
-        access.via === "private" ? getStremioLink(account.id) : null,
-      ]);
+      const { lists, sync, summary } = await configSnapshot(
+        access,
+        page.lists,
+        known,
+        recorded,
+      );
       const body: AccountConfigResponse = {
         access: access.via,
         accountId: access.via === "private" ? account.id : null,
@@ -182,9 +182,9 @@ const accounts = new Hono()
     "/:accountKey/sync-status",
     zValidator("param", accountKeyParam),
     async (c) => {
-      const access = await requireAccess(c, c.req.valid("param").accountKey);
-      if (access instanceof Response) return access;
-      return c.json(await syncSnapshot(access, await getVisibleLists(access)));
+      const page = await requireAccountPage(c, c.req.valid("param").accountKey);
+      if (page instanceof Response) return page;
+      return c.json(await syncSnapshot(page.lists, page.known, page.recorded));
     },
   )
 
