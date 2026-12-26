@@ -30,6 +30,7 @@ import type {
   AccountForm,
   ActionProviders,
 } from "../lib/account-config";
+import { fetchWithEarlyConfig } from "../lib/early-config";
 import { api } from "../lib/api";
 import {
   connectProviderOf,
@@ -102,7 +103,10 @@ function reconcileSavedActions(saved: AccountForm, capable: ProviderId[]) {
 }
 
 async function fetchConfig(accountKey: string) {
-  const res = await api[":accountKey"].config.$get({ param: { accountKey } });
+  const res = await api[":accountKey"].config.$get(
+    { param: { accountKey } },
+    { fetch: fetchWithEarlyConfig(accountKey) },
+  );
   if (res.status === 404) return "notFound";
   if (!res.ok) return null;
   const body = await res.json();

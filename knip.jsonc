@@ -10,7 +10,8 @@
     },
     "apps/frontend": {
       // Vercel loads the request middleware and the public content function.
-      "entry": ["middleware.ts", "api/**/*.ts"],
+      // scripts/prerender.ts builds the page renderer by path.
+      "entry": ["middleware.ts", "api/**/*.ts", "src/prerender.tsx"],
     },
     "apps/backend": {
       // Bun and k6 load these scripts in child processes.
