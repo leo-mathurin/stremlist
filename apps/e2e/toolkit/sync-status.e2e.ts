@@ -307,32 +307,6 @@ test(
   },
 );
 
-test("a List whose Provider is not connected offers to connect it", async ({
-  app,
-  browser,
-  screen,
-}) => {
-  await captureConfig(browser, {
-    ...configuration,
-    lists: [row, traktWatchlist],
-  });
-  const starts = await routeConnectStart(browser);
-  await app.open(`/configure?account=${accountId}`);
-
-  await expectTexts(screen, [
-    "Not connected",
-    "Trakt is not connected, so this list does not show in Stremio.",
-    "1 list needs attention",
-  ]);
-
-  await screen
-    .getByRole("button", "Connect Trakt for Trakt Watchlist", { exact: true })
-    .tap();
-
-  await browser.waitForURL(`${backend}/authorize-fixture`);
-  expect(starts).toEqual(["POST"]);
-});
-
 test("a public Trakt profile List without a Trakt Connection says Trakt shows only part of it", async ({
   app,
   browser,
@@ -525,6 +499,12 @@ test("each List that needs a Connection names its own Connect button", async ({
   await expect(screen.getByText("Not connected", { exact: true })).toHaveCount(
     2,
   );
+  await expect(
+    screen.getByText(
+      "Trakt is not connected, so this list does not show in Stremio.",
+      { exact: true },
+    ),
+  ).toHaveCount(2);
   await expectTexts(screen, ["2 lists need attention"]);
 
   await screen

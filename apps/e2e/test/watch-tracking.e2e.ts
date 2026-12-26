@@ -470,9 +470,7 @@ test(
     await section.getByRole("button", { name: "Details", exact: true }).click();
     await expect(section.getByText(/Last marked/)).toBeVisible();
 
-    await section
-      .getByRole("button", { name: "Mark as watched on Trakt", exact: true })
-      .click();
+    await trakt.click();
     await expect(
       section.getByText("Only new activity is shared, with your permission."),
     ).toBeVisible();
