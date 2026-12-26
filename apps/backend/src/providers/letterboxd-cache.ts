@@ -6,7 +6,8 @@ import {
   isPreconditionFailed,
 } from "../lib/r2-json";
 import { SHARED_LIST_FRESHNESS_MS } from "./freshness";
-import { LetterboxdBusyError } from "./letterboxd-gate";
+import { sleep } from "./http";
+import { LetterboxdBusyError, unreadable } from "./letterboxd-gate";
 import { letterboxdSnapshotSchema } from "./letterboxd-page";
 import { currentReadPriority, currentReadQueue } from "./read-priority";
 import { SourceUnavailableError } from "./types";
@@ -18,19 +19,10 @@ const cacheSchema = z.object({
   snapshot: letterboxdSnapshotSchema.nullable(),
   sourceGone: z.boolean().optional(),
 });
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
-const unavailable = () =>
-  new SourceUnavailableError(
-    "unavailable",
-    "Letterboxd is temporarily unavailable",
-  );
-
-export const LETTERBOXD_FRESHNESS_MS = SHARED_LIST_FRESHNESS_MS;
 
 async function readState<T>(key: string, schema: z.ZodType<T>, initial: T) {
   const stored = await readJsonVersion(key);
-  if (stored && !stored.etag) throw unavailable();
+  if (stored && !stored.etag) throw unreadable();
   return {
     value: stored ? schema.parse(stored.value) : initial,
     etag: stored?.etag ?? null,
@@ -80,13 +72,13 @@ export async function letterboxdSnapshot(
       if (
         legacy.success &&
         legacy.data.snapshot &&
-        Date.now() - legacy.data.fetchedAt < LETTERBOXD_FRESHNESS_MS
+        Date.now() - legacy.data.fetchedAt < SHARED_LIST_FRESHNESS_MS
       )
         return legacy.data.snapshot;
     }
     if (
       state.value.snapshot &&
-      Date.now() - state.value.fetchedAt < LETTERBOXD_FRESHNESS_MS &&
+      Date.now() - state.value.fetchedAt < SHARED_LIST_FRESHNESS_MS &&
       (!forceRefresh || state.value.fetchedAt >= requestedAt)
     )
       return state.value.snapshot;
@@ -104,7 +96,7 @@ export async function letterboxdSnapshot(
         { etag: state.etag },
       );
       state = await load();
-      if (state.value.leaseId !== id) throw unavailable();
+      if (state.value.leaseId !== id) throw unreadable();
       break;
     } catch (error) {
       if (!isPreconditionFailed(error)) throw error;

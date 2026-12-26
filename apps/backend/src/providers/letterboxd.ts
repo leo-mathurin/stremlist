@@ -4,12 +4,10 @@ import { createHash } from "node:crypto";
 import { decryptSecret, encryptStable } from "../lib/crypto";
 import { attribute, parseHtml, select } from "../lib/html";
 import { wikidataStrategy } from "../titles/wikidata";
+import { SHARED_LIST_FRESHNESS_MS } from "./freshness";
 import { HttpError, providerFetch } from "./http";
 import { isProviderEnabled } from "./kill-switch";
-import {
-  LETTERBOXD_FRESHNESS_MS,
-  letterboxdSnapshot,
-} from "./letterboxd-cache";
+import { letterboxdSnapshot } from "./letterboxd-cache";
 import {
   assertLetterboxdNotHalted,
   LetterboxdBusyError,
@@ -569,7 +567,7 @@ const filmLinksStrategy: ResolverStrategy = {
 
 export const letterboxdProvider: ProviderAdapter = {
   id: "letterboxd",
-  freshnessMs: LETTERBOXD_FRESHNESS_MS,
+  freshnessMs: SHARED_LIST_FRESHNESS_MS,
   queuedReads: true,
   async validateSource(ref) {
     const { ref: resolved, page } = await readFirstPage(ref);
