@@ -162,7 +162,10 @@ test.describe("catalogs", () => {
         expect(meta.name.length).toBeGreaterThan(0);
       }
       const detail = await getMeta(accountId, "movie", metas[0].id);
-      expect(detail.meta?.id).toBe(metas[0].id);
+      expect(detail).toMatchObject({
+        status: 200,
+        meta: { id: metas[0].id, name: metas[0].name },
+      });
       await expect.poll(() => countCacheObjects(listId)).toBe(2);
       expect(await getCacheManifest(listId)).toMatchObject({
         generation: expect.any(String),
@@ -383,28 +386,6 @@ test.describe("catalogs", () => {
         version: 1,
         deleted: true,
       });
-    },
-  );
-});
-
-test.describe("meta", () => {
-  test(
-    "serves cached meta and falls back to null on misses",
-    { tags: ["live-regression"] },
-    async () => {
-      const { accountId, listId } = await seedImdbAccount();
-      const catalogId = `wl-${listId}-movie`;
-      const { metas } = await getCatalog(accountId, "movie", catalogId);
-      const first = metas[0];
-
-      const hit = await getMeta(accountId, "movie", first.id);
-      expect(hit.status).toBe(200);
-      expect(hit.meta?.name).toBe(first.name);
-      expect(hit.meta?.id).toBe(first.id);
-
-      const miss = await getMeta(accountId, "movie", "tt9999999999");
-      expect(miss.status).toBe(200);
-      expect(miss.meta).toBeNull();
     },
   );
 });

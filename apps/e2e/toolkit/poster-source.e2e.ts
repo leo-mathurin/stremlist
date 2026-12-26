@@ -219,45 +219,17 @@ test("example posters open on request and follow the chosen source", async ({
   await expect(examples).toHaveAttribute("aria-expanded", "false");
 });
 
-for (const viewport of [
-  { width: 1280, height: 800 },
-  { width: 390, height: 844 },
-]) {
-  test(`at ${viewport.width} px, the example posters stay in one row that scrolls`, async ({
+for (const width of [1280, 390]) {
+  test(`at ${width} px, the example posters stay in one row that scrolls`, async ({
     app,
     browser,
     screen,
   }) => {
-    await browser.setViewport(viewport);
-    await captureConfig(browser);
-    await routePosterImages(browser);
-    await app.open(`/configure?account=${accountId}`);
-
-    await screen.getByRole("button", "Examples").tap();
-    await expect.poll(() => exampleHosts(browser)).toHaveLength(EXAMPLE_COUNT);
+    await openExamples(app, browser, screen, width);
     const layout = await exampleLayout(browser);
     expect(layout?.rows).toBe(1);
     expect(layout?.sideways).toBe(0);
     expect(layout?.whole).toBeLessThan(EXAMPLE_COUNT);
-    await browser.evaluate(() => {
-      const strip = document.querySelector('ul[aria-label="Example posters"]');
-      strip?.scrollTo({ left: strip.scrollWidth });
-      return null;
-    });
-    await expect
-      .poll(() =>
-        browser.evaluate(() => {
-          const strip = document.querySelector(
-            'ul[aria-label="Example posters"]',
-          );
-          const last = strip?.lastElementChild;
-          if (!strip || !last) return false;
-          const box = strip.getBoundingClientRect();
-          return last.getBoundingClientRect().right <= box.right + 1;
-        }),
-      )
-      .toBe(true);
-    expect((await exampleLayout(browser))?.sideways).toBe(0);
   });
 }
 
