@@ -1,5 +1,26 @@
 [
   {
+    "version": "v2.31.24",
+    "date": "December 26, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "The website opens up to a second sooner on slow connections."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Home, Changelog and Terms show up to 10x sooner on slow phones."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Your lists show sooner on the configure page."
+      }
+    ]
+  },
+  {
     "version": "v2.31.23",
     "date": "December 26, 2026",
     "changes": [
