@@ -19,6 +19,7 @@ import { getVisibleLists, visibleLists } from "./accounts";
 import type { KnownAuthorizations } from "./connection-identity";
 import { filterCatalog, resolveCatalogSelection } from "./catalog-filters";
 import { sortCatalog } from "./catalog-sort";
+import type { KnownConnections } from "./connections";
 import { listConnections } from "./connections";
 import { getCachedList } from "./list-cache";
 import type { SourceMeta } from "./list-cache";
@@ -149,12 +150,25 @@ function logReadError(what: string, error: unknown) {
   );
 }
 
-async function loadHistories(accountId: string, sources: ListSource[]) {
+async function loadHistories(
+  accountId: string,
+  sources: ListSource[],
+  known?: KnownConnections,
+) {
   const needsConnection = sources.some((source) =>
     sourceRequiresConnection(source.provider, source.sourceRef),
   );
   let connections: Map<ProviderId, HistoryConnection> | null = new Map();
-  if (needsConnection) {
+  if (needsConnection && known) {
+    connections = known.readFailed
+      ? null
+      : new Map(
+          [...known.byProvider].map(([provider, connection]) => [
+            provider,
+            { user: connection.username, connectedAt: connection.connectedAt },
+          ]),
+        );
+  } else if (needsConnection) {
     try {
       connections = new Map(
         (await listConnections(accountId, { throwOnReadError: true })).map(
@@ -343,6 +357,7 @@ export function selectNewTitlesCatalog(
 export async function getNewTitlesSummary(
   access: AccountAccess,
   allLists: ConfigList[],
+  known?: KnownConnections,
 ) {
   const lists = visibleLists(access, allLists);
   if (lists.length === 0) {
@@ -351,6 +366,7 @@ export async function getNewTitlesSummary(
   const { histories, unreadable } = await loadHistories(
     access.account.id,
     [...sourcesOf(lists).values()].map(({ source }) => source),
+    known,
   );
   if (unreadable > 0) return null;
   const detections = toDetections(lists, histories);
