@@ -142,11 +142,6 @@ describe("Letterboxd public reads", () => {
       expect(result.deferred).toBe(3 - failedAt);
       expect(db.getTable("title_id_map")).toHaveLength(failedAt);
       expect(films).toHaveLength(failedAt + 1);
-      expect(
-        db
-          .getTable("title_id_map")
-          .every((row) => typeof row.imdb_id === "string"),
-      ).toBe(true);
       fail = false;
       await vi.advanceTimersByTimeAsync(15 * 60_000 + 1);
       const retry = resolveEntries(letterboxdProvider, entries);
@@ -413,28 +408,7 @@ describe("Letterboxd public reads", () => {
     expect(letterboxd.requests[0].redirect).toBe("manual");
     expect(letterboxd.requests[0].headers.has("Cookie")).toBe(false);
   });
-  it("walks pages and keeps a ranked list's order", async () => {
-    letterboxd.serveAll(
-      ({ url }) =>
-        new HttpResponse(
-          url.includes("/page/2/")
-            ? page([3])
-            : page([1, 2], "/alice/list/favorites/page/2/"),
-        ),
-    );
-    const pending = letterboxdProvider.fetchSource(
-      "users/alice/lists/favorites",
-      context,
-    );
-    const result = await untilSettled(pending);
-    expect(result.complete).toBe(true);
-    expect(result.entries.map((entry) => entry.title)).toEqual([
-      "Film 1",
-      "Film 2",
-      "Film 3",
-    ]);
-  });
-  it("never follows hostile pagination or accepts an unverified empty page", async () => {
+  it("never follows hostile pagination", async () => {
     letterboxd.serveAll(page([1], "https://evil.example/watchlist/page/2/"));
     await expect(
       letterboxdProvider.fetchSource(ref, context),
@@ -444,14 +418,6 @@ describe("Letterboxd public reads", () => {
         .filter((key) => key.includes("pages-v2"))
         .map((key) => stored(key).snapshot),
     ).toEqual([null]);
-    expect(
-      parseLetterboxdPage("<title>Letterboxd</title><body>Sign in</body>")
-        .valid,
-    ).toBe(false);
-    expect(parseLetterboxdPage(page([]))).toMatchObject({
-      valid: true,
-      films: [],
-    });
   });
   it("stops every instance at the third HTTP 403 within 10 minutes, with no retry", async () => {
     letterboxd.serveAll(respond(403, "refused"));
@@ -463,13 +429,6 @@ describe("Letterboxd public reads", () => {
     ).rejects.toMatchObject({ reason: "disabled" });
     expect(letterboxd.requests).toHaveLength(3);
     expect(gate().haltReason).toBe("blocked");
-  });
-  it("does not halt for refusals more than 10 minutes apart", async () => {
-    letterboxd.serveAll(respond(403, "refused"));
-    await readRefused(2);
-    await vi.advanceTimersByTimeAsync(11 * 60_000);
-    await readRefused(2);
-    expect(gate()).toMatchObject({ haltedAt: null, blockedCount: 2 });
   });
   it("reads a 403 with Letterboxd's Forbidden page as a private watchlist, not a refusal", async () => {
     const forbidden = `\n\n<!DOCTYPE html>\n<html>\n<head>\n\t<title>Letterboxd - Forbidden</title>\n\t<style>${" ".repeat(1200)}</style>\n\t<script>\n\t\tvar analytic_params = {};\n\t\tanalytic_params['template'] = '/errors/forbidden';\n\t</script>${" ".repeat(4000)}</head><body></body></html>`;

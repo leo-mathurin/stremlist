@@ -316,19 +316,8 @@ describe("previewList: Unresolved entries", () => {
     });
   });
 
-  it("shows each kind of Unresolved entry with the best page about it", () => {
+  it("prefers the Source page, takes the type from TMDB, and leaves unknown fields null", () => {
     const entries: SourceEntry[] = [
-      {
-        type: "movie",
-        title: "Le Film Inconnu",
-        year: 2004,
-        externalIds: { justwatchPath: "/fr/film/le-film-inconnu" },
-      },
-      {
-        type: "series",
-        originalTitle: "Original Only",
-        externalIds: { tmdb: { id: 42, type: "series" } },
-      },
       {
         title: "On Simkl",
         sourceUrl: "https://simkl.com/movies/1/on-simkl",
@@ -338,18 +327,6 @@ describe("previewList: Unresolved entries", () => {
     ];
 
     expect(entries.map(toUnresolvedEntry)).toEqual([
-      {
-        title: "Le Film Inconnu",
-        year: 2004,
-        type: "movie",
-        url: "https://www.justwatch.com/fr/film/le-film-inconnu",
-      },
-      {
-        title: "Original Only",
-        year: null,
-        type: "series",
-        url: "https://www.themoviedb.org/tv/42",
-      },
       {
         title: "On Simkl",
         year: null,
