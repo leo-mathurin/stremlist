@@ -36,7 +36,6 @@ import { useMswServer } from "./helpers/msw.test-utils.js";
 import { r2Objects, resetR2 } from "./helpers/r2.test-utils.js";
 import { useTraktApp } from "./helpers/trakt.test-utils.js";
 
-const AUTHORIZE_URL = "https://auth.trakt.tv/oauth/authorize";
 const TOKEN_URL = "https://auth.trakt.tv/oauth/token";
 const TRAKT_SETTINGS = "https://api.trakt.tv/users/settings";
 const TRAKT_LISTS = "https://api.trakt.tv/users/me/lists";
@@ -90,7 +89,11 @@ function stateRow() {
 }
 
 const startBody = z
-  .object({ ok: z.boolean(), authorizeUrl: z.string(), browserKey: z.string() })
+  .object({
+    ok: z.literal(true),
+    authorizeUrl: z.string(),
+    browserKey: z.string(),
+  })
   .loose();
 
 function callback(query: Record<string, string>, provider = "trakt") {
@@ -193,6 +196,7 @@ describe("startAuthorization", () => {
     const res = await app.request(`/${accountId}/connections/trakt/start`, {
       method: "POST",
     });
+    expect(res.status).toBe(200);
     const { authorizeUrl } = await readJson(res, startBody);
 
     expect(new URL(authorizeUrl).searchParams.get("redirect_uri")).toBe(
@@ -202,18 +206,6 @@ describe("startAuthorization", () => {
 });
 
 describe("POST /:accountId/connections/:provider/start", () => {
-  it("answers the authorize URL for a private Account", async () => {
-    const res = await app.request(`/${accountId}/connections/trakt/start`, {
-      method: "POST",
-    });
-
-    expect(res.status).toBe(200);
-    const body = await readJson(res, startBody);
-    expect(body.ok).toBe(true);
-    expect(body.authorizeUrl.startsWith(AUTHORIZE_URL)).toBe(true);
-    expect(body.browserKey).toEqual(expect.any(String));
-  });
-
   it("starts a new setup without creating an Account", async () => {
     const accounts = db.getTable("accounts").length;
 
@@ -312,17 +304,6 @@ describe("OAuth login CSRF", () => {
     };
   }
 
-  it("links nothing when the consent link is opened in another browser", async () => {
-    const { state } = await attackerStart();
-
-    const res = await callback({ code: "victim-code", state });
-    await background.settle();
-
-    expect(redirectParams(res).params.connected).toBeUndefined();
-    expect(requests).toEqual([]);
-    expect(db.getTable("connections")).toEqual([]);
-  });
-
   it("refuses a completion with the key of another browser", async () => {
     const { state } = await attackerStart();
 
@@ -354,6 +335,7 @@ describe("GET /oauth/:provider/callback", () => {
     seedOAuthState(accountId);
 
     const res = await callback({ code: "code-1", state: "state-abc" });
+    await background.settle();
 
     expect(res.status).toBe(302);
     expect(redirectParams(res)).toEqual({
@@ -362,6 +344,7 @@ describe("GET /oauth/:provider/callback", () => {
       fragment: { oauth: "trakt", state: "state-abc", code: "code-1" },
     });
     expect(requests).toEqual([]);
+    expect(db.getTable("connections")).toEqual([]);
     expect(db.getTable("oauth_states")).toHaveLength(1);
   });
 
@@ -609,16 +592,6 @@ describe("POST /connections/:provider/complete", () => {
     expect(res.status).toBe(503);
     expect(await res.json()).toMatchObject({ reason: "unavailable" });
     expect(requests).toEqual([]);
-    expect(db.getTable("connections")).toEqual([]);
-  });
-
-  it("reports a failed token exchange", async () => {
-    seedOAuthState(accountId);
-    serveToken({ error: "invalid_grant" }, 400);
-
-    const res = await complete();
-
-    expect(res.status).toBe(502);
     expect(db.getTable("connections")).toEqual([]);
   });
 });

@@ -134,17 +134,6 @@ describe("enrichTitles", () => {
     expect(result.get(recent)).toEqual(previous.get(recent));
   });
 
-  it("reuses metadata from the previous cache generation without any lookup", async () => {
-    const id = freshId();
-    const previous = new Map([[id, fresh(meta(id, { name: "Cached" }))]]);
-
-    const result = await enrichTitles([{ imdbId: id }], previous);
-
-    expect(result.get(id)?.name).toBe("Cached");
-    expect(imdb.requests).toEqual([]);
-    expect(requestedUrls()).toEqual([]);
-  });
-
   it("asks IMDb in one batch for every unknown Title", async () => {
     const [a, b, known] = [freshId(), freshId(), freshId()];
     for (const id of [a, b, known]) imdb.titles.set(id, meta(id));

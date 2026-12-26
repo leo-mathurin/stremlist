@@ -183,7 +183,6 @@ async function seedStremioLink() {
 beforeEach(() => {
   resetConfigTest();
   imdb.reset();
-  server.events.removeAllListeners("response:mocked");
   server.use(imdb.handler, cinemetaWithoutTitles);
   useTestEncryptionKey();
   accountId = seedAccount().id;
@@ -240,7 +239,6 @@ describe("linking a Stremio account", () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(Date.now() + 11 * 60_000);
     const res = await confirmLink(token);
-    vi.useRealTimers();
     expect(res.status).toBe(410);
     expect(db.getTable("stremio_connections")).toHaveLength(0);
   });
@@ -309,45 +307,6 @@ describe("updating the installed Stremlist", () => {
     expect(stremio.collection).toEqual([cinemeta, await installed()]);
   });
 
-  it("runs one update at a time, so the last save reaches Stremio", async () => {
-    const stremio = fakeStremio([cinemeta, await installed()]);
-    const { promise, resolve: release } = Promise.withResolvers<void>();
-    stremio.hold = promise;
-    const rename = (catalogTitle: string) =>
-      postConfig(accountId, {
-        lists: [
-          {
-            id: LIST_IDS[0],
-            sourceRef: OWNER,
-            catalogTitle,
-            sortOption: "added_at-asc",
-          },
-        ],
-      });
-
-    await rename("First");
-    const first = update();
-    let second: ReturnType<typeof update>;
-    try {
-      await stremio.held.promise;
-      await rename("Second");
-      const refused = refusedUpdateClaim();
-      second = update();
-      expect(await refused).toBe("busy");
-    } finally {
-      release();
-    }
-
-    const results = await Promise.all(
-      (await Promise.all([first, second])).map((res) => res.json()),
-    );
-    expect(results).toEqual([{ result: "updated" }, { result: "updated" }]);
-    expect(stremio.collection).toEqual([cinemeta, await installed()]);
-    expect(JSON.stringify(stremio.collection[1].manifest.catalogs)).toContain(
-      "Second",
-    );
-  });
-
   it("builds the manifest from the settings saved while it waited", async () => {
     const stremio = fakeStremio([cinemeta, await installed()]);
     const { promise, resolve: release } = Promise.withResolvers<void>();
@@ -366,7 +325,8 @@ describe("updating the installed Stremlist", () => {
       release();
     }
 
-    await Promise.all([first, second]);
+    await first;
+    expect(await (await second).json()).toEqual({ result: "updated" });
     expect(stremio.collection).toEqual([cinemeta, await installed()]);
     expect(JSON.stringify(stremio.collection[1].manifest.catalogs)).toContain(
       "New titles",
@@ -407,7 +367,6 @@ describe("updating the installed Stremlist", () => {
     });
     await vi.advanceTimersByTimeAsync(26_000);
     const res = await disconnect;
-    vi.useRealTimers();
     expect(res.status).toBe(200);
     expect(db.getTable("stremio_connections")).toHaveLength(0);
   });

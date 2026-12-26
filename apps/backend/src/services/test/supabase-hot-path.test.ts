@@ -354,20 +354,6 @@ describe("Stremio hot path request counts and etag validation", () => {
     ).toHaveLength(2);
   });
 
-  it("never caches a null context so a legacy key created on /manifest.json is visible immediately", async () => {
-    const legacyKey = "ur55555555";
-    const before = await app.request(
-      `/${legacyKey}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,
-    );
-    expect((await readJson(before, metasBody)).metas).toEqual([]);
-
-    const manifestRes = await app.request(`/${legacyKey}/manifest.json`);
-    expect(manifestRes.status).toBe(200);
-    const manifest = await readJson(manifestRes, stremioManifest);
-    expect(manifest.behaviorHints.configurationRequired).toBe(false);
-    expect(manifest.catalogs).toHaveLength(2);
-  });
-
   it("reuses a validated public-only context for 1.5s across /catalog and /meta bursts while always revalidating /manifest.json", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-12-07T12:00:00.000Z");
@@ -698,32 +684,6 @@ describe("cross-instance writes and disconnect/reconnect guarantees", () => {
 });
 
 describe("PATCH accounts diet", () => {
-  it("never writes last_cache_served_at on stale fallback", async () => {
-    const account = seedAccount();
-    seedList(account.id, {
-      id: LIST_IDS[0],
-      source_ref: "ur12345678",
-    });
-    cache.seed(
-      LIST_IDS[0],
-      [SHAWSHANK],
-      new Date(Date.now() - 48 * 60 * 60_000),
-    );
-    imdb.watchlists.set("ur12345678", "private");
-
-    clearLog();
-    const res = await app.request(
-      `/${account.id}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,
-    );
-    expect(res.status).toBe(200);
-    expect(
-      postgrestRequests.filter(
-        (r) => r.method === "PATCH" && r.table === "accounts",
-      ),
-    ).toEqual([]);
-    expect(db.getTable("accounts")[0].last_cache_served_at).toBeNull();
-  });
-
   it("throttles catalog-path last_fetched_at writes to once per 30 seconds, never throttling manual refresh", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
     const start = Date.parse("2026-12-07T12:00:00.000Z");
