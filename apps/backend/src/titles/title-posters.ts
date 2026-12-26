@@ -154,11 +154,8 @@ async function fillPosters(source: LookupSource, titles: PosterTitle[]) {
       }
     })();
     running.set(key, lookup);
-    try {
-      await lookup;
-    } finally {
-      if (running.get(key) === lookup) running.delete(key);
-    }
+    await lookup;
+    if (running.get(key) === lookup) running.delete(key);
   });
   if (shared.length) await Promise.all(shared);
   if (answered.length === 0) return;
