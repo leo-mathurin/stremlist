@@ -18,8 +18,7 @@ import {
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { resetPosterMemory } from "../../titles/title-posters";
 import { resetTranslationMemory } from "../../titles/title-translations";
-import { withAccountMetadata, withAccountDisplay } from "../metadata";
-import { withAccountPosters } from "../posters";
+import { withAccountDisplay } from "../metadata";
 
 const server = useMswServer();
 const background = useBackgroundTasks();
@@ -187,24 +186,63 @@ describe("withAccountDisplay", () => {
   });
 
   it.each([
-    ["tmdb", "stremio"],
-    ["tmdb", "fr-FR"],
+    [
+      "fr-FR",
+      ["Nom un", page[1].name, page[2].name, "Nom trois"],
+      ["Intrigue un", "Intrigue deux", `Plot ${page[2].id}`, "Plot tt0000003"],
+    ],
+    [
+      "stremio",
+      page.map(({ name }) => name),
+      [undefined, undefined, `Plot ${page[2].id}`, undefined],
+    ],
   ] as const)(
-    "serves what posters then metadata serve (%s posters, %s metadata)",
-    async (posterSource, metadataLanguage) => {
+    "serves a page with TMDB posters and %s metadata",
+    async (metadataLanguage, names, plots) => {
       answerTmdb();
-      const settings = { posterSource, rpdbApiKey: null, metadataLanguage };
 
-      const sequential = await withAccountMetadata(
-        await withAccountPosters(page, settings),
-        settings,
+      const items = await withAccountDisplay(page, {
+        posterSource: "tmdb",
+        rpdbApiKey: null,
+        metadataLanguage,
+      });
+
+      expect(items.map(({ name }) => name)).toEqual(names);
+      expect(items.map(({ poster }) => poster)).toEqual([
+        "https://image.tmdb.org/t/p/w342/one.jpg",
+        "https://m.media-amazon.com/images/M/tt0000002._V1_QL85_UX450_.jpg",
+        null,
+        "https://image.tmdb.org/t/p/w342/three.jpg",
+      ]);
+      expect(items.map((item) => item.description)).toEqual(
+        plots.map(
+          (plot, index) =>
+            plot &&
+            `Detected by Stremlist on 1 Dec\n\n${plot}\n\nMore on IMDb: https://imdb.com/${page[index].id}`,
+        ),
       );
-      forgetLookups();
-      const parallel = await withAccountDisplay(page, settings);
-
-      expect(JSON.stringify(parallel)).toBe(JSON.stringify(sequential));
+      expect(items[2].background).toBeUndefined();
+      expect(items[3].background).toBe(
+        "https://images.metahub.space/background/medium/tt0000003/img",
+      );
     },
   );
+
+  it("translates a page that keeps its IMDb posters", async () => {
+    answerTmdb();
+
+    const [item] = await withAccountDisplay([page[0]], {
+      posterSource: "imdb",
+      rpdbApiKey: null,
+      metadataLanguage: "fr-FR",
+    });
+
+    expect(item).toMatchObject({
+      name: "Nom un",
+      poster:
+        "https://m.media-amazon.com/images/M/tt0000001._V1_QL85_UX450_.jpg",
+    });
+  });
 
   it("merges TMDB poster and localized text into one /find?language call for catalog and detail", async () => {
     const calls: { id: string; language: string | null }[] = [];
