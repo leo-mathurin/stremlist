@@ -492,6 +492,21 @@ function uniqueMetas(metas: SourceMeta[]) {
   });
 }
 
+function hasSortedKey(keys: string[], target: string) {
+  let low = 0;
+  let high = keys.length - 1;
+
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const candidate = keys[middle];
+    if (candidate === target) return true;
+    if (candidate < target) low = middle + 1;
+    else high = middle - 1;
+  }
+
+  return false;
+}
+
 export async function getCachedListSummary(
   listId: string,
   source?: CacheSource,
@@ -869,7 +884,7 @@ export async function findCachedMeta(
       return null;
     }
     if (
-      !manifest.metaKeys.includes(target) ||
+      !hasSortedKey(manifest.metaKeys, target) ||
       !(await servesSource(listId, manifest, source, authorizations))
     )
       return null;
@@ -877,7 +892,7 @@ export async function findCachedMeta(
     if (
       !current ||
       (current.manifest !== manifest &&
-        (!current.manifest.metaKeys.includes(target) ||
+        (!hasSortedKey(current.manifest.metaKeys, target) ||
           !(await servesSource(
             listId,
             current.manifest,

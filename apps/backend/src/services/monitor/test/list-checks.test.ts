@@ -251,6 +251,18 @@ describe("heartbeatPings", () => {
     checked = true,
   ) => ({ provider, checked, failures });
 
+  it("never sends a conflicting success to the same heartbeat with a trailing slash", () => {
+    const url = "https://uptime.betterstack.com/api/v1/heartbeat/shared";
+    expect(
+      heartbeatPings(
+        [report("trakt"), report("mdblist", ["failed"]), report("bingers")],
+        (provider) => (provider === "mdblist" ? url : `${url}/`),
+      ),
+    ).toEqual([
+      { url, providers: ["trakt", "mdblist", "bingers"], failures: ["failed"] },
+    ]);
+  });
+
   it("sends one ping per URL, which fails when one Provider on it fails", () => {
     const shared = "https://beat.example/apps";
     const urls: Partial<Record<ProviderId, string>> = {
