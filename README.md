@@ -75,7 +75,8 @@ creates or reuses an isolated stack in `.dev.local`, applies pending migrations,
 and starts a local S3-compatible cache. The backend receives the local connection
 settings for that process; `.env` is not rewritten. Provider credentials still
 come from `apps/backend/.env`. Stop an existing `bun dev` before switching modes.
-The containers and their data remain available after you stop the dev servers.
+The containers stop with the dev servers, and their data is kept for the next
+start. `.dev.local/cleanup.log` shows the last stop.
 
 Use the printed URLs or `bunx portless list`: worktrees add a branch prefix and
 proxy ports can vary. The browser calls `/api` on the frontend origin; Vite
