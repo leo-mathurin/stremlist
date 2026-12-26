@@ -2,44 +2,7 @@
  * Supported TMDB locale codes for localized Title names and plot descriptions.
  * `en-US` is the default and matches the English metadata Stremlist always used.
  */
-export const METADATA_LANGUAGE_CODES = [
-  "en-US",
-  "it-IT",
-  "fr-FR",
-  "es-ES",
-  "es-MX",
-  "de-DE",
-  "pt-BR",
-  "pt-PT",
-  "nl-NL",
-  "pl-PL",
-  "ja-JP",
-  "ko-KR",
-  "tr-TR",
-  "sv-SE",
-  "da-DK",
-  "nb-NO",
-  "fi-FI",
-  "cs-CZ",
-  "ro-RO",
-  "hu-HU",
-  "el-GR",
-  "uk-UA",
-  "ar-SA",
-  "zh-CN",
-] as const;
-
-export type MetadataLanguageCode = (typeof METADATA_LANGUAGE_CODES)[number];
-
-/**
- * The language choice of an Account: a locale code for Stremlist metadata,
- * or `"stremio"` to omit plot descriptions so Stremio's own metadata addon
- * (Cinemeta or a TMDB addon) supplies them in the user's language.
- */
-export const METADATA_LANGUAGES = [
-  "stremio",
-  ...METADATA_LANGUAGE_CODES,
-] as const;
+export type MetadataLanguageCode = (typeof OPTIONS)[number]["code"];
 
 export type MetadataLanguage = (typeof METADATA_LANGUAGES)[number];
 
@@ -59,15 +22,18 @@ export function isLocalizedLanguage(
   return language !== "en-US" && language !== "stremio";
 }
 
-export interface LanguageOption {
-  code: MetadataLanguageCode;
+interface LanguageNames {
   nativeName: string;
   englishName: string;
   region?: string;
   keywords?: string;
 }
 
-export const LANGUAGE_OPTIONS: readonly LanguageOption[] = [
+export interface LanguageOption extends LanguageNames {
+  code: MetadataLanguageCode;
+}
+
+const OPTIONS = [
   {
     code: "en-US",
     nativeName: "English",
@@ -209,7 +175,19 @@ export const LANGUAGE_OPTIONS: readonly LanguageOption[] = [
     region: "Simplified",
     keywords: "mandarin zhongwen",
   },
-];
+] as const satisfies readonly (LanguageNames & { code: string })[];
+
+const LANGUAGE_OPTIONS: readonly LanguageOption[] = OPTIONS;
+
+/**
+ * The language choice of an Account: a locale code for Stremlist metadata,
+ * or `"stremio"` to omit plot descriptions so Stremio's own metadata addon
+ * (Cinemeta or a TMDB addon) supplies them in the user's language.
+ */
+export const METADATA_LANGUAGES = [
+  "stremio",
+  ...OPTIONS.map(({ code }) => code),
+] as const;
 
 export function findLanguageOption(code: MetadataLanguageCode) {
   return (
