@@ -95,6 +95,22 @@ new Baseline. Removed entries are forgotten after
 other histories use `history/<account>/`. Disconnect and Account deletion clean
 up the relevant R2 prefixes.
 
+## Account context reuse
+
+Each instance keeps the context of an Account (settings, Lists, Connections) in
+memory. `/catalog` and `/meta` may reuse it for 1.5 s, counted from the start of
+its database read. A public Account without an RPDB key gets 15 s on `/meta`.
+`/manifest.json` and `/stream` always ask Postgres. The instance that saves a
+change drops its context at once, so only another instance can answer with old
+settings, private Lists included, and for 1.5 s at most.
+
+Nothing may outlast that time. A reused context of a private Account can only
+answer from a fresh cached Catalog. Before an IMDb visibility check, a Provider
+read, a background refresh or a cache write, the request validates the context
+again and starts over once if it changed. "New titles" and hidden watched titles
+always use a validated context, and the CDN never stores an answer from a reused
+private context.
+
 ## Provider constraints
 
 Adapters live in `apps/backend/src/providers/`. Prefer anonymous public reads;
