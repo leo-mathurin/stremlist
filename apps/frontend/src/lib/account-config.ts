@@ -16,7 +16,6 @@ interface AccountEditPolicy {
   editLock?: string;
   actionsLock?: string;
   watchLock?: string;
-  upgradeToConnect: boolean;
   connectHint: "save-first" | "upgrade" | null;
 }
 
@@ -44,7 +43,6 @@ export function accountEditPolicy(
         : access === "new"
           ? "Save your setup first. Then link Stremio and connect an account."
           : undefined),
-    upgradeToConnect: access === "legacy",
     connectHint:
       access === "new"
         ? "save-first"
