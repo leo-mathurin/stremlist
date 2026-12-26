@@ -35,6 +35,7 @@ interface Heartbeat {
   body: string;
 }
 
+const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
 const heartbeats: Heartbeat[] = [];
 
 function allLanesDue(simklBacklogSeconds = 0) {
@@ -51,6 +52,7 @@ function allLanesDue(simklBacklogSeconds = 0) {
 
 beforeEach(() => {
   heartbeats.length = 0;
+  vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
   resetRpc();
   resetR2();
   for (const name of [
@@ -85,6 +87,13 @@ afterEach(() => {
 });
 
 describe("the Watch tracking cron", () => {
+  it("sends no ping without a heartbeat URL", async () => {
+    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", "");
+
+    await expect(runWatchCron()).resolves.toMatchObject({ ok: false });
+    expect(heartbeats).toEqual([]);
+  });
+
   it("claims queued writes while native reads are still running", async () => {
     const released = Promise.withResolvers<void>();
     const reading = Promise.withResolvers<void>();
@@ -114,9 +123,6 @@ describe("the Watch tracking cron", () => {
   });
 
   it("reports the message of a Supabase error to Better Stack", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
-
     const report = await runWatchCron();
 
     expect(report.errors).toEqual([
@@ -132,8 +138,6 @@ describe("the Watch tracking cron", () => {
   });
 
   it("does not fail the heartbeat for Titles that the Destination does not know", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
     rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
     seedConnection("sl_watcher", "mdblist");
@@ -166,8 +170,6 @@ describe("the Watch tracking cron", () => {
     "distinguishes rejected credentials from a token service outage (HTTP %i)",
     async (status) => {
       vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
-      const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-      vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
       rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
       seedConnection("sl_watcher", "mdblist", {
         expiresAt: new Date(0),
@@ -226,8 +228,6 @@ describe("the Watch tracking cron", () => {
   it.each([true, false])(
     "distinguishes expired Stremio sessions from upstream errors (expired %s)",
     async (expired) => {
-      const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-      vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
       rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
       const auth = encryptSecret("session");
       const now = new Date().toISOString();
@@ -286,8 +286,6 @@ describe("the Watch tracking cron", () => {
   );
 
   it("sends no ping for a step that only lost its connection to a reset", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     rpcHandlers.set("watch_cron_preflight", () => rpcError(RESET));
     rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
 
@@ -314,8 +312,6 @@ describe("the Watch tracking cron", () => {
   });
 
   it("sends no ping when Destination writes only lost their connection to a reset", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     seedConnection("sl_watcher", "simkl");
     rpcHandlers.set("take_simkl_slots", () => ({
       data: [{ granted: 1, first_slot_at: new Date().toISOString(), rate: 1 }],
@@ -340,8 +336,6 @@ describe("the Watch tracking cron", () => {
   });
 
   it("sends no ping when the Connection lookup of a write lost its connection to a reset", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
     rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
     claimEpisodes("mdblist", 0);
@@ -354,8 +348,6 @@ describe("the Watch tracking cron", () => {
   });
 
   it("fails the heartbeat when a write lost its connection to a reset from its third attempt", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     seedConnection("sl_watcher", "simkl");
     rpcHandlers.set("take_simkl_slots", () => ({
       data: [{ granted: 1, first_slot_at: new Date().toISOString(), rate: 1 }],
@@ -477,6 +469,8 @@ describe("the Watch tracking cron preflight", () => {
     expect(rpcCallsOf("claim_watch_writes")).toMatchObject([
       { p_provider: "simkl", p_exclude: false },
     ]);
+    expect(rpcCallsOf("take_simkl_slots")).toMatchObject([{ p_rate: 1 }]);
+    expect(heartbeats).toEqual([{ url: heartbeat, method: "GET", body: "" }]);
   });
 
   it("runs every lane when preflight fails", async () => {
@@ -582,8 +576,6 @@ describe("the Watch tracking cron preflight", () => {
   });
 
   it("feeds the Simkl backlog age from preflight to the heartbeat and fast rate", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     const elevenMinutesAgo = new Date(Date.now() - 11 * 60_000).toISOString();
     db.getTable("watch_writes").push({
       provider: "simkl",
@@ -610,28 +602,7 @@ describe("the Watch tracking cron preflight", () => {
     expect(rpcCallsOf("take_simkl_slots")).toMatchObject([{ p_rate: 3 }]);
   });
 
-  it("measures Simkl backlog from due_at so a bulk write deferred by capPerDestination does not alert", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
-    const twentyMinutesAgo = new Date(Date.now() - 20 * 60_000).toISOString();
-    db.getTable("watch_writes").push({
-      provider: "simkl",
-      due_at: past(),
-      locked_until: "-infinity",
-      detected_at: twentyMinutesAgo,
-      attempts: 0,
-    });
-
-    const report = await runWatchCron();
-
-    expect(report.simklBacklogSeconds).toBeLessThan(60);
-    expect(rpcCallsOf("take_simkl_slots")).toMatchObject([{ p_rate: 1 }]);
-    expect(heartbeats).toEqual([{ url: heartbeat, method: "GET", body: "" }]);
-  });
-
   it("skips the heartbeat ping on a transient Cloudflare 522 from Supabase", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     const cf522 =
       "<!DOCTYPE html><title>supabase.co | 522: Connection timed out</title>";
     rpcHandlers.set("watch_cron_preflight", () => rpcError(cf522));
@@ -647,8 +618,6 @@ describe("the Watch tracking cron preflight", () => {
   });
 
   it("preserves Supabase HTTP 502 status with a plain Bad Gateway body as transient", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     const rest = new URL("/rest/v1/", process.env.SUPABASE_URL).href;
     server.use(
       http.post(
@@ -668,8 +637,6 @@ describe("the Watch tracking cron preflight", () => {
   });
 
   it("treats transient Supabase 522 errors during per-write connection lookup as resets", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
     rpcHandlers.set("watch_cron_preflight", () => allLanesDue());
     rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
@@ -689,8 +656,6 @@ describe("the Watch tracking cron preflight", () => {
   });
 
   it("still fails the heartbeat on a PostgreSQL 53100 disk-full 503 from PostgREST", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     const rest = new URL("/rest/v1/", process.env.SUPABASE_URL).href;
     server.use(
       http.post(`${rest}rpc/watch_cron_preflight`, () =>
@@ -723,8 +688,6 @@ describe("the Watch tracking cron preflight", () => {
   });
 
   it("treats a Supabase plain-object TimeoutError on preflight as a transient reset", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     rpcHandlers.set("watch_cron_preflight", () => ({
       data: null,
       error: {
@@ -748,8 +711,6 @@ describe("the Watch tracking cron preflight", () => {
   });
 
   it("treats transient Supabase 502 errors during per-write list lookup as resets", async () => {
-    const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
-    vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
     vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
     seedConnection("sl_watcher", "mdblist");
     rpcHandlers.set("watch_cron_preflight", () => allLanesDue());

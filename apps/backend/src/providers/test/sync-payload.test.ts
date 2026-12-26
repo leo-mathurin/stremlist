@@ -1,27 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
-import { bucketOf, countNotFound, episodeItem, syncIds } from "../sync-payload";
+import { countNotFound, episodeItem } from "../sync-payload";
 import { toRating } from "../types";
 
 describe("sync payloads", () => {
-  it("name a Title by IMDb ID in its bucket", () => {
-    const movie = { imdbId: "tt0111161", type: "movie" as const };
-    const series = { imdbId: "tt0903747", type: "series" as const };
-    expect(syncIds(movie)).toEqual({ imdb: "tt0111161" });
-    expect(bucketOf(movie)).toBe("movies");
-    expect(bucketOf(series)).toBe("shows");
-  });
-
-  it("name one episode of a show", () => {
-    expect(
-      episodeItem({ imdbId: "tt0903747", type: "series" }, [
-        { season: 2, episode: 5 },
-      ]),
-    ).toEqual({
-      ids: { imdb: "tt0903747" },
-      seasons: [{ number: 2, episodes: [{ number: 5 }] }],
-    });
-  });
-
   it("name several episodes of a show, season by season", () => {
     expect(
       episodeItem(
