@@ -154,8 +154,8 @@ export function useCatalogPreview({
     let cancelled = false;
     const sameSource = shownSource.current === source;
     const now = performance.now();
-    const quick = now - changedAt.current < QUICK_CHANGES_MS;
-    changedAt.current = now;
+    const quick = sameSource && now - changedAt.current < QUICK_CHANGES_MS;
+    if (sameSource) changedAt.current = now;
     setState((current) =>
       sameSource && current.status === "ready"
         ? { ...current, updating: true }
@@ -192,10 +192,7 @@ export function useCatalogPreview({
           if (!cancelled) setState({ status: "error" });
         });
     };
-    let timer = setTimeout(
-      () => ask(),
-      sameSource && quick ? QUICK_CHANGES_MS : 0,
-    );
+    let timer = setTimeout(() => ask(), quick ? QUICK_CHANGES_MS : 0);
     return () => {
       cancelled = true;
       clearTimeout(timer);

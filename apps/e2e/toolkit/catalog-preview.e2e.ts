@@ -128,11 +128,8 @@ test("a setting updates the preview at once, and quick changes ask only for the 
   await captureConfig(browser);
   const requests = await routePreview(browser, (request) => previewOf(request));
   await app.open(`/configure?account=${accountId}`);
-  await screen.getByRole("button", "Preview Test catalog").tap();
-  await expect(screen.getByText("The Godfather")).toBeVisible();
   await screen.getByRole("button", "Settings for Test catalog").tap();
   await expect(screen.getByRole("radio", "Movies only")).toBeVisible();
-  expect(requests).toHaveLength(1);
 
   await browser.evaluate(async () => {
     const pause = (ms: number) =>
@@ -141,7 +138,10 @@ test("a setting updates the preview at once, and quick changes ask only for the 
       document
         .querySelector<HTMLElement>(`input[type=radio][aria-label="${label}"]`)
         ?.click();
-    await pause(400);
+    document
+      .querySelector<HTMLElement>('[aria-label="Preview Test catalog"]')
+      ?.click();
+    while (!document.body.innerText.includes("The Godfather")) await pause(5);
     choose("Movies only");
     await pause(50);
     choose("TV shows only");
