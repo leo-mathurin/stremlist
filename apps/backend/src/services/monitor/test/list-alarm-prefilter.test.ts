@@ -6,7 +6,7 @@ import {
 } from "../../../test/helpers/mock-supabase";
 import { useMswServer } from "../../../test/helpers/msw.test-utils";
 import type { StatusRow } from "../list-alarm";
-import { ALARM_ACTIVE_MS, listAlarms, readListAlarms } from "../list-alarm";
+import { ALARM_ACTIVE_MS, readListAlarms } from "../list-alarm";
 
 useMswServer();
 
@@ -140,13 +140,13 @@ describe("readListAlarms two-step prefilter", () => {
     );
   });
 
-  it("matches listAlarms on the full active set for mixed data (public dedupe superseding failure, connection rows, threshold edges)", async () => {
+  it("reads the alarms of mixed data (public dedupe superseding failure, connection rows, threshold edges)", async () => {
     const now = Date.parse("2026-12-07T12:00:00.000Z");
     const older = new Date(now - 120_000).toISOString();
     const newer = new Date(now - 30_000).toISOString();
     const expired = new Date(now - ALARM_ACTIVE_MS - 60_000).toISOString();
 
-    const allRows: (StatusRow & { list_id: string })[] = [
+    seedStatuses([
       {
         list_id: "lb-1",
         account_id: "acc-lb-1",
@@ -235,29 +235,15 @@ describe("readListAlarms two-step prefilter", () => {
         failure_reason: "unavailable",
         last_attempt_at: expired,
       })),
-    ];
-    seedStatuses(allRows);
-
-    const activeFullSet = allRows
-      .filter(
-        (row) =>
-          row.last_attempt_at >= new Date(now - ALARM_ACTIVE_MS).toISOString(),
-      )
-      .sort(
-        (a, b) =>
-          a.list_id.localeCompare(b.list_id) ||
-          a.provider.localeCompare(b.provider) ||
-          a.source_ref.localeCompare(b.source_ref),
-      );
-    const expected = listAlarms(activeFullSet, now);
+    ]);
 
     postgrestRequests.length = 0;
-    const actual = await readListAlarms(now);
-    expect(actual).toEqual({ alarms: expected });
-    expect(expected).toEqual([
-      { type: "imdb:ur/watchlist", provider: "imdb", failing: 3, total: 10 },
-      { type: "trakt:me/history", provider: "trakt", failing: 2, total: 4 },
-    ]);
+    expect(await readListAlarms(now)).toEqual({
+      alarms: [
+        { type: "imdb:ur/watchlist", provider: "imdb", failing: 3, total: 10 },
+        { type: "trakt:me/history", provider: "trakt", failing: 2, total: 4 },
+      ],
+    });
 
     expect(postgrestRequests).toHaveLength(2);
     expect(postgrestRequests[1].query).not.toContain("justwatch");

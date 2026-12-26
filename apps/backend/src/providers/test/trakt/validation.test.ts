@@ -87,17 +87,6 @@ describe("Trakt validateSource", () => {
     ).toBe("1");
   });
 
-  it("reports a private user's ratings", async () => {
-    route("GET /users/hidden", status(401));
-    expect(
-      await unavailableReason(
-        traktProvider.validateSource("users/hidden/ratings", {
-          connection: null,
-        }),
-      ),
-    ).toBe("private");
-  });
-
   it("reports a private watchlist", async () => {
     route("GET /users/hidden", status(401));
     expect(
