@@ -5,8 +5,8 @@ import { bootstrapLegacy } from "../helpers/api.js";
 import { configureUrl } from "../helpers/configure.js";
 import { resetDb, seedImdbAccount } from "../helpers/db.js";
 import {
+  addonDialogButton,
   addonsDeepLink,
-  dismissDesktopAppPrompt,
   installAddon,
 } from "../helpers/stremio.js";
 import { PUBLIC_USER } from "../helpers/test-data.js";
@@ -23,17 +23,13 @@ test(
 
     await page.goto(addonsDeepLink(manifestUrl));
     await page.reload();
-    await dismissDesktopAppPrompt(page);
-    const uninstall = page.getByText("Uninstall", { exact: true }).last();
+    const uninstall = addonDialogButton(page, "Uninstall");
     await expect(uninstall).toBeVisible();
     await uninstall.click();
 
     await page.goto(addonsDeepLink(manifestUrl));
     await page.reload();
-    await dismissDesktopAppPrompt(page);
-    await expect(
-      page.getByText("Install", { exact: true }).last(),
-    ).toBeVisible();
+    await expect(addonDialogButton(page, "Install")).toBeVisible();
   },
 );
 
@@ -49,10 +45,7 @@ test(
     const popup = await popupPromise;
     await popup.waitForLoadState();
     expect(popup.url()).toBe(addonsDeepLink(addonManifestUrl(accountId)));
-    await dismissDesktopAppPrompt(popup);
-    await expect(
-      popup.getByText("Install", { exact: true }).last(),
-    ).toBeVisible();
+    await expect(addonDialogButton(popup, "Install")).toBeVisible();
   },
 );
 
@@ -65,9 +58,6 @@ test(
     await installAddon(page, manifestUrl);
     await page.goto(addonsDeepLink(manifestUrl));
     await page.reload();
-    await dismissDesktopAppPrompt(page);
-    await expect(
-      page.getByText("Uninstall", { exact: true }).last(),
-    ).toBeVisible();
+    await expect(addonDialogButton(page, "Uninstall")).toBeVisible();
   },
 );
