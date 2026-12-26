@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { limitConcurrency } from "../../lib/concurrency";
 import { LruCache } from "../../lib/lru";
 import { providerFetch, RateLimiter } from "../../providers/http";
 import type { LibraryItem } from "../stremio";
@@ -8,6 +9,9 @@ import { stremioOrder, watchedVideos } from "./bitfield";
 const CINEMETA = "https://v3-cinemeta.strem.io";
 const cinemetaLimiter = new RateLimiter(20, 1000);
 const catalogLimiter = new RateLimiter(100, 1000);
+/** How many shows the catalogs of an instance read at once, all together. */
+export const CATALOG_SERIES_READS = 20;
+const catalogSlot = limitConcurrency(CATALOG_SERIES_READS);
 const videoLists = new LruCache<string, SeriesVideo[]>({
   maxEntries: 2000,
   ttlMs: 6 * 3600_000,
@@ -75,10 +79,13 @@ export async function seriesVideos(
 /**
  * The episodes of a series for a catalog that someone waits for. Cinemeta
  * serves them from its CDN, so these reads have a faster limit of their own
- * and never wait behind Watch tracking.
+ * and never wait behind Watch tracking. All open catalogs share the slots.
  */
-export function catalogSeriesVideos(imdbId: string) {
-  return seriesVideos(imdbId, false, catalogLimiter);
+export async function catalogSeriesVideos(imdbId: string) {
+  return (
+    videoLists.get(imdbId) ??
+    catalogSlot(() => seriesVideos(imdbId, false, catalogLimiter))
+  );
 }
 
 /**

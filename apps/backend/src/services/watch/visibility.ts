@@ -12,11 +12,13 @@ import { supabase } from "../../lib/supabase";
 import type { LibraryItem } from "../stremio";
 import type { SeriesVideo } from "./bitfield";
 import { watchedVideos } from "./bitfield";
-import { catalogSeriesVideos, movieWatched } from "./library";
+import {
+  CATALOG_SERIES_READS,
+  catalogSeriesVideos,
+  movieWatched,
+} from "./library";
 import { readLibraryItems, readLibraryMeta } from "./pace";
 import { linkOf } from "./state";
-
-const EPISODE_READS = 20;
 
 type Title = Pick<StremioMeta, "id" | "type">;
 type Status = NonNullable<CatalogPreview["watched"]>["status"];
@@ -83,7 +85,7 @@ export async function fromLibrary(
     new Promise<SeriesVideo[]>((resolve) => {
       signal.addEventListener("abort", () => resolve([]), { once: true });
     });
-  await mapWithConcurrency(shows, EPISODE_READS, async (title) => {
+  await mapWithConcurrency(shows, CATALOG_SERIES_READS, async (title) => {
     const item = byId.get(title.id);
     const marked = history?.watched.has(title.id);
     const field = item?.type === "series" ? item.state?.watched : undefined;

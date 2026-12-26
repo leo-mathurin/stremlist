@@ -681,7 +681,7 @@ it("keeps Trakt history private and ignores a disabled source even after a succe
   expect(reads).toBe(1);
 });
 
-it("checks 60 watched shows without waiting for the Watch tracking limit", async () => {
+it("checks 60 watched shows of two catalogs with 20 reads at once in all", async () => {
   const shows = Array.from({ length: 60 }, (_, index) =>
     movie(`tt99${String(index).padStart(5, "0")}`, { type: "series" }),
   );
@@ -712,19 +712,18 @@ it("checks 60 watched shows without waiting for the Watch tracking limit", async
     ),
   );
   const startedAt = performance.now();
-  const result = await fromLibrary(
-    shows,
-    [],
-    undefined,
-    day(2),
-    AbortSignal.timeout(5000),
-    {
-      watched: new Set(shows.map(({ id }) => id)),
-      episodes: new Set(shows.map(({ id }) => `${id}:1:1`)),
-    },
+  const results = await Promise.all(
+    [shows.slice(0, 30), shows.slice(30)].map((titles) =>
+      fromLibrary(titles, [], undefined, day(2), AbortSignal.timeout(5000), {
+        watched: new Set(titles.map(({ id }) => id)),
+        episodes: new Set(titles.map(({ id }) => `${id}:1:1`)),
+      }),
+    ),
   );
-  expect(result.status).toBe("ok");
-  expect(result.hidden.size).toBe(60);
+  for (const result of results) {
+    expect(result.status).toBe("ok");
+    expect(result.hidden.size).toBe(30);
+  }
   expect(mostAtOnce).toBeLessThanOrEqual(20);
   expect(performance.now() - startedAt).toBeLessThan(1500);
 });
