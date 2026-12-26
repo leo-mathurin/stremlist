@@ -786,6 +786,25 @@ function schedulePublicImdbBackgroundRefresh(
   });
 }
 
+/**
+ * Schedule a background read of a public IMDb list whose cached Catalog is
+ * expired but may still be served once IMDb confirms that it is public.
+ */
+export async function refreshExpiredImdbCatalog(read: SourceRead) {
+  const { source, cacheKey } = read;
+  const freshnessMs = freshnessOf(
+    getProvider(source.provider),
+    source.sourceRef,
+  );
+  const cached = await getCachedListMeta(cacheKey, source);
+  if (
+    cached &&
+    !cached.hasConnection &&
+    isWithinImdbStaleWindow(cached.cachedAt.getTime(), freshnessMs)
+  )
+    schedulePublicImdbBackgroundRefresh(read, freshnessMs);
+}
+
 async function readFirstImdbPage(
   read: SourceRead,
   adapter: ProviderAdapter,
