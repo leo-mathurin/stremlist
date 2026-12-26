@@ -650,7 +650,6 @@ describe("Bingers Actions", () => {
     expect(actions.affectedSources({ kind: "watched", add: true })).toContain(
       "me/history",
     );
-    expect(actions.kinds).toEqual(["watchlist", "watched"]);
   });
 });
 

@@ -322,7 +322,6 @@ describe("Trakt actions", () => {
   });
 
   it("names the Source lists that each Action changes", () => {
-    expect(actions.kinds).toEqual(["watchlist", "watched", "rating"]);
     expect(actions.affectedSources({ kind: "watchlist", add: true })).toEqual([
       "me/watchlist",
     ]);

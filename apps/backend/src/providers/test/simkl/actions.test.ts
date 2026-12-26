@@ -442,7 +442,6 @@ describe("simkl actions", () => {
       "me/airing-soon",
       "me/continue-watching",
     ];
-    expect(actions.kinds).toEqual(["watchlist", "watched", "rating"]);
     expect(actions.affectedSources({ kind: "watchlist", add: true })).toEqual(
       all,
     );

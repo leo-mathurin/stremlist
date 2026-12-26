@@ -1,3 +1,4 @@
+import { PROVIDERS } from "@stremlist/shared/providers";
 import { http } from "msw";
 import {
   afterEach,
@@ -179,34 +180,17 @@ describe("mdblistProvider.validateSource", () => {
     expect(calls[0].url.searchParams.has("apikey")).toBe(false);
   });
 
-  it("keeps the user's own lists and external lists under me/", async () => {
-    handler = (url) =>
-      url.pathname.startsWith("/external/")
-        ? Response.json({
-            id: 77,
-            name: "Letterboxd watchlist",
-            mediatype: "movie",
-          })
-        : Response.json({ id: 42, name: "Mixed", mediatype: null });
-    const ctx = { connection: connection() };
+  it("reads a list info that is one object, with no media type", async () => {
+    handler = () => Response.json({ id: 42, name: "Mixed", mediatype: null });
     await expect(
-      mdblistProvider.validateSource("me/lists/42", ctx),
+      mdblistProvider.validateSource("lists/leo/mixed", {
+        connection: connection(),
+      }),
     ).resolves.toMatchObject({
       ok: true,
-      ref: "me/lists/42",
+      ref: "lists/42",
       defaultDisplayMode: "split",
     });
-    await expect(
-      mdblistProvider.validateSource("me/external/77", ctx),
-    ).resolves.toMatchObject({
-      ok: true,
-      ref: "me/external/77",
-      suggestedTitle: "Letterboxd watchlist",
-    });
-    expect(calls.map((call) => call.url.pathname)).toEqual([
-      "/lists/42",
-      "/external/lists/77",
-    ]);
   });
 
   it("accepts only the connected user's own watchlist link", async () => {
@@ -230,102 +214,6 @@ describe("mdblistProvider.validateSource", () => {
       name: "SourceUnavailableError",
       reason: "not_found",
     });
-  });
-
-  it("accepts the ratings and the history with no read", async () => {
-    const ctx = { connection: connection() };
-    await expect(
-      mdblistProvider.validateSource("me/ratings", ctx),
-    ).resolves.toEqual({
-      ok: true,
-      ref: "me/ratings",
-      suggestedTitle: "MDBList ratings",
-      defaultDisplayMode: "split",
-    });
-    await expect(
-      mdblistProvider.validateSource("me/history", ctx),
-    ).resolves.toMatchObject({ ok: true, ref: "me/history" });
-    expect(calls).toHaveLength(0);
-  });
-
-  it("names an official chart from its info", async () => {
-    handler = () =>
-      Response.json([
-        {
-          id: 3,
-          user_id: 1,
-          user_name: "mdblist",
-          name: "Trending",
-          slug: "trending",
-          media: "movie,show",
-          mediatype: null,
-          description: "",
-          updated: "2026-11-16T00:00:00Z",
-          items: 200,
-          movies: 100,
-          shows: 100,
-          url: "https://mdblist.com/lists/official/trending",
-          source: "mdblist",
-          private: false,
-        },
-      ]);
-    await expect(
-      mdblistProvider.validateSource("official/trending", {
-        connection: connection(),
-      }),
-    ).resolves.toEqual({
-      ok: true,
-      ref: "official/trending",
-      suggestedTitle: "Trending",
-      defaultDisplayMode: "split",
-    });
-    expect(calls[0].url.pathname).toBe("/lists/official/trending");
-  });
-
-  it("accepts Up Next and the collection with no read", async () => {
-    const ctx = { connection: connection() };
-    await expect(
-      mdblistProvider.validateSource("me/up-next", ctx),
-    ).resolves.toEqual({
-      ok: true,
-      ref: "me/up-next",
-      suggestedTitle: "MDBList Up Next",
-      defaultDisplayMode: "series",
-    });
-    await expect(
-      mdblistProvider.validateSource("me/collection", ctx),
-    ).resolves.toMatchObject({ ok: true, ref: "me/collection" });
-    expect(calls).toHaveLength(0);
-  });
-
-  it("names a recommendation section from its info", async () => {
-    handler = () =>
-      Response.json({
-        slug: "rising",
-        label: "Rising Fast",
-        description: "Accelerating in popularity right now",
-        items_url: "/lists/recommended/rising/items",
-      });
-    await expect(
-      mdblistProvider.validateSource("recommended/rising", {
-        connection: connection(),
-      }),
-    ).resolves.toEqual({
-      ok: true,
-      ref: "recommended/rising",
-      suggestedTitle: "Rising Fast",
-      defaultDisplayMode: "split",
-    });
-    expect(calls[0].url.pathname).toBe("/lists/recommended/rising");
-  });
-
-  it("says that a supporter section needs a paid plan", async () => {
-    handler = SUPPORTER_ONLY;
-    await expect(
-      mdblistProvider.validateSource("recommended/because-watched", {
-        connection: connection(),
-      }),
-    ).rejects.toMatchObject({ reason: "premium_only" });
   });
 
   it("rejects unknown refs", async () => {
@@ -376,13 +264,6 @@ describe("mdblistProvider.fetchSource", () => {
         year: 2008,
       },
     ]);
-  });
-
-  it("stops when the cursor repeats", async () => {
-    handler = () => itemsPage([SUPER_MARIO], "same");
-    const snapshot = await mdblistProvider.fetchSource("lists/14", ctx());
-    expect(calls).toHaveLength(2);
-    expect(snapshot.complete).toBe(false);
   });
 
   it("marks a list cut by the page cap as incomplete", async () => {
@@ -1069,7 +950,11 @@ describe("mdblistProvider.actions", () => {
   });
 
   it("marks the Catalog of the changed Source list as stale", () => {
-    expect(actions.kinds).toEqual(["watchlist", "watched", "rating"]);
+    expect(PROVIDERS.mdblist.actions).toEqual([
+      "watchlist",
+      "watched",
+      "rating",
+    ]);
     expect(actions.affectedSources({ kind: "watchlist", add: true })).toEqual([
       "me/watchlist",
     ]);

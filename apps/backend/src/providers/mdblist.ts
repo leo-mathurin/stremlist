@@ -774,65 +774,31 @@ async function validateSource(ref: string, ctx: ProviderContext) {
   if (!connection)
     return { ok: false, reason: "needs_connection" } satisfies SourceValidation;
 
-  switch (parsed.kind) {
-    case "watchlist":
-    case "user-watchlist":
-      if (
-        parsed.kind === "user-watchlist" &&
-        !isSameUser(connection.username, parsed.user)
-      ) {
-        return { ok: false, reason: "private" } satisfies SourceValidation;
-      }
-      return {
-        ok: true,
-        ref: "me/watchlist",
-        suggestedTitle: "MDBList watchlist",
-        defaultDisplayMode: "split",
-      } satisfies SourceValidation;
-    case "ratings":
-    case "history":
-    case "collection":
-      return {
-        ok: true,
-        ref,
-        suggestedTitle: `MDBList ${parsed.kind}`,
-        defaultDisplayMode: "split",
-      } satisfies SourceValidation;
-    case "up-next":
-      return {
-        ok: true,
-        ref,
-        suggestedTitle: "MDBList Up Next",
-        defaultDisplayMode: "series",
-      } satisfies SourceValidation;
-    case "recommended": {
-      const { data } = await mdblistRequest(connection, listPath(parsed));
-      const section = recommendedSectionSchema.parse(data);
-      return {
-        ok: true,
-        ref,
-        suggestedTitle: section.label?.trim() || "MDBList recommendations",
-        defaultDisplayMode: "split",
-      } satisfies SourceValidation;
+  if (parsed.kind === "user-watchlist") {
+    if (!isSameUser(connection.username, parsed.user)) {
+      return { ok: false, reason: "private" } satisfies SourceValidation;
     }
-    case "official":
-    case "external":
-    case "list":
-    case "list-by-slug": {
-      const { data } = await mdblistRequest(connection, listPath(parsed));
-      const info = firstInfo(listInfoResponseSchema.parse(data));
-      const isList = parsed.kind === "list" || parsed.kind === "list-by-slug";
-      if (!info || (isList && typeof info.id !== "number")) {
-        return { ok: false, reason: "not_found" } satisfies SourceValidation;
-      }
-      return {
-        ok: true,
-        ref: isList && !ref.startsWith("me/") ? `lists/${info.id}` : ref,
-        suggestedTitle: info.name,
-        defaultDisplayMode: displayModeFor(info.mediatype),
-      } satisfies SourceValidation;
-    }
+    return {
+      ok: true,
+      ref: "me/watchlist",
+      suggestedTitle: "MDBList watchlist",
+      defaultDisplayMode: "split",
+    } satisfies SourceValidation;
   }
+  if (parsed.kind !== "list-by-slug") {
+    return { ok: false, reason: "not_found" } satisfies SourceValidation;
+  }
+  const { data } = await mdblistRequest(connection, listPath(parsed));
+  const info = firstInfo(listInfoResponseSchema.parse(data));
+  if (typeof info?.id !== "number") {
+    return { ok: false, reason: "not_found" } satisfies SourceValidation;
+  }
+  return {
+    ok: true,
+    ref: `lists/${info.id}`,
+    suggestedTitle: info.name,
+    defaultDisplayMode: displayModeFor(info.mediatype),
+  } satisfies SourceValidation;
 }
 
 async function fetchSource(ref: string, ctx: ProviderContext) {
@@ -992,7 +958,6 @@ export const mdblistProvider: ProviderAdapter = {
   resolverStrategies: [tmdbExternalIdsStrategy],
 
   actions: {
-    kinds: ["watchlist", "watched", "rating"],
     getMembership,
     async getWatchHistory(connection) {
       const { sync } = await readAllSync(connection, "/sync/watched");

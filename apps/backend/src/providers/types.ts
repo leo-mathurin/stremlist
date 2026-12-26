@@ -1,9 +1,5 @@
 import type { DisplayMode } from "@stremlist/shared/constants";
-import type {
-  ActionKind,
-  ConnectionSource,
-  ProviderId,
-} from "@stremlist/shared/providers";
+import type { ConnectionSource, ProviderId } from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 
@@ -305,7 +301,6 @@ export function targetEpisodes(target: ActionTarget) {
 }
 
 export interface ProviderActions {
-  kinds: readonly ActionKind[];
   getWatchHistory?(
     connection: ConnectionAccess,
   ): Promise<Pick<Membership, "watched" | "watchedEpisodes">>;
