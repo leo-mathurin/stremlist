@@ -120,6 +120,43 @@ test("the preview follows the sort and Show of the List", async ({
   expect(submissions).toHaveLength(0);
 });
 
+test("a setting updates the preview at once, and quick changes ask only for the last", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await captureConfig(browser);
+  const requests = await routePreview(browser, (request) => previewOf(request));
+  await app.open(`/configure?account=${accountId}`);
+  await screen.getByRole("button", "Settings for Test catalog").tap();
+  await expect(screen.getByRole("radio", "Movies only")).toBeVisible();
+
+  await browser.evaluate(async () => {
+    const pause = (ms: number) =>
+      new Promise((resolve) => setTimeout(resolve, ms));
+    const choose = (label: string) =>
+      document
+        .querySelector<HTMLElement>(`input[type=radio][aria-label="${label}"]`)
+        ?.click();
+    document
+      .querySelector<HTMLElement>('[aria-label="Preview Test catalog"]')
+      ?.click();
+    while (!document.body.innerText.includes("The Godfather")) await pause(5);
+    choose("Movies only");
+    await pause(50);
+    choose("TV shows only");
+    await pause(50);
+    choose("Together");
+    return null;
+  });
+  await expect.poll(() => requests.at(-1)?.displayMode).toBe("mixed");
+  expect(requests.map((request) => request.displayMode)).toEqual([
+    "split",
+    "movie",
+    "mixed",
+  ]);
+});
+
 test("Unresolved entries are listed, with the ones not checked yet", async ({
   app,
   browser,
