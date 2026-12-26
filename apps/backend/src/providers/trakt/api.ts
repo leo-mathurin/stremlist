@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  BurstLimiter,
   ensureOk,
   limitersPerUser,
   providerFetch,
@@ -17,7 +18,7 @@ const TRAKT_PAGE_SIZE = 250;
 const MAX_UNCOUNTED_PAGES = 40;
 const PAGES_AT_ONCE = 4;
 
-const publicReadLimiter = new RateLimiter(15, 10_000);
+const publicReadLimiter = new BurstLimiter(150, 1);
 const USER_WINDOW_MS = 5 * 60_000;
 const USER_READS_PER_WINDOW = 450;
 const limitersFor = limitersPerUser(() => ({
