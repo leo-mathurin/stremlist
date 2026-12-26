@@ -11,6 +11,7 @@ const cinemetaLimiter = new RateLimiter(20, 1000);
 const catalogLimiter = new RateLimiter(100, 1000);
 /** How many shows the catalogs of an instance read at once, all together. */
 export const CATALOG_SERIES_READS = 20;
+const CATALOG_READ_TIMEOUT_MS = 5000;
 const catalogSlot = limitConcurrency(CATALOG_SERIES_READS);
 const videoLists = new LruCache<string, SeriesVideo[]>({
   maxEntries: 2000,
@@ -38,13 +39,15 @@ const cinemetaMetaSchema = z.object({
 export async function seriesVideos(
   imdbId: string,
   fresh: boolean | "no-store" = false,
-  limiter = cinemetaLimiter,
+  request: { limiter: RateLimiter; timeoutMs?: number } = {
+    limiter: cinemetaLimiter,
+  },
 ) {
   const cached = fresh ? undefined : videoLists.get(imdbId);
   if (cached) return cached;
   const response = await providerFetch(
     `${CINEMETA}/meta/series/${encodeURIComponent(imdbId)}.json`,
-    { limiter },
+    request,
   );
   if (response.status === 404) return [];
   if (!response.ok) throw new Error(`Cinemeta answered ${response.status}`);
@@ -79,12 +82,18 @@ export async function seriesVideos(
 /**
  * The episodes of a series for a catalog that someone waits for. Cinemeta
  * serves them from its CDN, so these reads have a faster limit of their own
- * and never wait behind Watch tracking. All open catalogs share the slots.
+ * and never wait behind Watch tracking. All open catalogs share the slots,
+ * and a stuck read frees its slot when a catalog stops waiting.
  */
 export async function catalogSeriesVideos(imdbId: string) {
   return (
     videoLists.get(imdbId) ??
-    catalogSlot(() => seriesVideos(imdbId, false, catalogLimiter))
+    catalogSlot(() =>
+      seriesVideos(imdbId, false, {
+        limiter: catalogLimiter,
+        timeoutMs: CATALOG_READ_TIMEOUT_MS,
+      }),
+    )
   );
 }
 
