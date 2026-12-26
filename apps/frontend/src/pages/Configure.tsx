@@ -705,6 +705,7 @@ export default function Configure() {
                               list={list}
                               index={index}
                               justAdded={list.localId === lastAdded?.localId}
+                              previewRevision={config.refreshRevision}
                               accountKey={accountId ?? accountKey}
                               rpdbApiKey={config.rpdbApiKey}
                               metadataLanguage={config.metadataLanguage}
