@@ -72,10 +72,10 @@ export class FakeLetterboxd {
   }
 
   /** Answers this short link with a redirect to `location`. */
-  redirect(url: string, location: string) {
+  redirect(url: string, location: string, status = 302) {
     this.serve(
       url,
-      () => new HttpResponse(null, { status: 302, headers: { location } }),
+      () => new HttpResponse(null, { status, headers: { location } }),
     );
   }
 

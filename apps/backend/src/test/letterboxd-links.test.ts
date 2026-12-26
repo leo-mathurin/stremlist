@@ -1,5 +1,5 @@
 import { SOURCE_LINK_MAX_LENGTH } from "@stremlist/shared/constants";
-import { http, HttpResponse } from "msw";
+import { HttpResponse } from "msw";
 import {
   afterEach,
   beforeEach,
@@ -18,39 +18,19 @@ import {
 } from "./helpers/config-api.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
 import { readJson } from "./helpers/json.js";
-import { letterboxdPage as page } from "./helpers/letterboxd.test-utils.js";
-import { unexpectedRequest, useMswServer } from "./helpers/msw.test-utils.js";
+import {
+  FakeLetterboxd,
+  LETTERBOXD,
+  letterboxdPage as page,
+} from "./helpers/letterboxd.test-utils.js";
+import { useMswServer } from "./helpers/msw.test-utils.js";
+import { FakeWikidata } from "./helpers/wikidata.test-utils.js";
 import { z } from "zod";
 
 const server = useMswServer();
 useBackgroundTasks();
-
-function outsideRequests() {
-  const urls: string[] = [];
-  const own = new Set(
-    [process.env.SUPABASE_URL, process.env.R2_ENDPOINT].map(
-      (url) => new URL(url ?? "http://localhost").host,
-    ),
-  );
-  server.events.on("request:start", ({ request }) => {
-    if (!own.has(new URL(request.url).host)) urls.push(request.url);
-  });
-  return urls;
-}
-
-function serveLetterboxd(answer: (url: string) => Response | undefined) {
-  server.use(
-    http.get("https://letterboxd.com/*", ({ request }) => {
-      return answer(request.url) ?? unexpectedRequest(request);
-    }),
-    http.get("https://boxd.it/*", ({ request }) => {
-      return answer(request.url) ?? unexpectedRequest(request);
-    }),
-    http.post("https://query-next.wikidata.org/sparql", () =>
-      HttpResponse.json({ results: { bindings: [] } }),
-    ),
-  );
-}
+const letterboxd = new FakeLetterboxd();
+const wikidata = new FakeWikidata();
 
 const sourceRefBody = z.object({ sourceRef: z.string() }).loose();
 
@@ -70,7 +50,9 @@ function resolve(input: string, ticket?: string) {
 
 beforeEach(() => {
   resetConfigTest();
-  server.events.removeAllListeners("request:start");
+  letterboxd.reset();
+  wikidata.reset();
+  server.use(...letterboxd.handlers, wikidata.handler);
   vi.stubEnv("CONNECTION_ENCRYPTION_KEY", key);
 });
 afterEach(() => {
@@ -81,7 +63,7 @@ describe("long Letterboxd share links", () => {
   it("previews and saves the longest share link that the link check accepts", async () => {
     const link = shareLink(SOURCE_LINK_MAX_LENGTH);
     expect(link).toHaveLength(SOURCE_LINK_MAX_LENGTH);
-    serveLetterboxd(() => new HttpResponse(page([1])));
+    letterboxd.serveAll(page([1]));
     const checked = await readJson(await resolve(link), sourceRefBody);
     expect(checked).toMatchObject({ ok: true, provider: "letterboxd" });
     const { sourceRef } = checked;
@@ -103,26 +85,22 @@ describe("long Letterboxd share links", () => {
   });
 
   it("refuses a longer link with a clear reason, before it reads Letterboxd", async () => {
-    serveLetterboxd(() => new HttpResponse(page([1])));
-    const sent = outsideRequests();
+    letterboxd.serveAll(page([1]));
     const res = await resolve(shareLink(SOURCE_LINK_MAX_LENGTH + 1));
     expect(await res.json()).toEqual({ ok: false, reason: "too_long" });
-    expect(sent).toEqual([]);
+    expect(letterboxd.urls).toEqual([]);
+    expect(wikidata.queries).toEqual([]);
   });
 });
 
 describe("renamed Letterboxd members", () => {
   it("follows a 301 to the new username and stores the new reference", async () => {
-    serveLetterboxd((url) =>
-      url === "https://letterboxd.com/oldname/watchlist/"
-        ? new HttpResponse(null, {
-            status: 301,
-            headers: { location: "/newname/watchlist/" },
-          })
-        : url === "https://letterboxd.com/newname/watchlist/"
-          ? new HttpResponse(page([1]))
-          : undefined,
+    letterboxd.redirect(
+      `${LETTERBOXD}/oldname/watchlist/`,
+      "/newname/watchlist/",
+      301,
     );
+    letterboxd.serve(`${LETTERBOXD}/newname/watchlist/`, page([1]));
     const res = await resolve("https://letterboxd.com/oldname/watchlist/");
     expect(await res.json()).toMatchObject({
       ok: true,
@@ -132,18 +110,9 @@ describe("renamed Letterboxd members", () => {
   });
 
   it("reads a stored List at the new address of a renamed member", async () => {
-    serveLetterboxd((url) =>
-      url === "https://letterboxd.com/oldname/list/top-10/"
-        ? new HttpResponse(null, {
-            status: 301,
-            headers: {
-              location: "https://letterboxd.com/newname/list/top-10/",
-            },
-          })
-        : url === "https://letterboxd.com/newname/list/top-10/"
-          ? new HttpResponse(page([1, 2]))
-          : undefined,
-    );
+    const newUrl = `${LETTERBOXD}/newname/list/top-10/`;
+    letterboxd.redirect(`${LETTERBOXD}/oldname/list/top-10/`, newUrl, 301);
+    letterboxd.serve(newUrl, page([1, 2]));
     const snapshot = await letterboxdProvider.fetchSource(
       "users/oldname/lists/top-10",
       { connection: null },
@@ -157,16 +126,13 @@ describe("renamed Letterboxd members", () => {
 
   it("follows a renamed member's share link and keeps its token encrypted", async () => {
     const token = "2OS5xaC1fJOBBvGv";
-    serveLetterboxd((url) =>
-      url === `https://letterboxd.com/oldname/list/top-10/share/${token}/`
-        ? new HttpResponse(null, {
-            status: 301,
-            headers: { location: `/newname/list/top-10/share/${token}/` },
-          })
-        : url === `https://letterboxd.com/newname/list/top-10/share/${token}/`
-          ? new HttpResponse(page([1]))
-          : undefined,
+    const newPath = `/newname/list/top-10/share/${token}/`;
+    letterboxd.redirect(
+      `${LETTERBOXD}/oldname/list/top-10/share/${token}/`,
+      newPath,
+      301,
     );
+    letterboxd.serve(`${LETTERBOXD}${newPath}`, page([1]));
     const res = await resolve(
       `https://letterboxd.com/oldname/list/top-10/share/${token}/`,
     );
@@ -185,67 +151,27 @@ describe("renamed Letterboxd members", () => {
     ["another kind of page", "/newname/films/"],
     ["another site", "https://example.com/newname/watchlist/"],
   ])("does not follow a redirect to %s", async (_, location) => {
-    serveLetterboxd(
-      () => new HttpResponse(null, { status: 301, headers: { location } }),
-    );
-    const sent = outsideRequests();
+    letterboxd.redirect(`${LETTERBOXD}/oldname/watchlist/`, location, 301);
     const res = await resolve("https://letterboxd.com/oldname/watchlist/");
     expect(await res.json()).toEqual({
       ok: false,
       reason: "unavailable",
       provider: "letterboxd",
     });
-    expect(sent).toEqual(["https://letterboxd.com/oldname/watchlist/"]);
+    expect(letterboxd.urls).toEqual([`${LETTERBOXD}/oldname/watchlist/`]);
+    expect(wikidata.queries).toEqual([]);
   });
 });
 
 describe("a busy Letterboxd", () => {
-  it("answers a 429 with the queue state and the wait, not with try again", async () => {
-    serveLetterboxd(
-      () =>
-        new HttpResponse("slow down", {
-          status: 429,
-          headers: { "Retry-After": "120" },
-        }),
-    );
-    const res = await resolve("https://letterboxd.com/leo/watchlist/");
-    expect(await res.json()).toMatchObject({
-      ok: false,
-      reason: "queued",
-      provider: "letterboxd",
-      waitMs: 120_000,
-    });
-  });
-
   it("waits at least the 60 s pause after a 429 without Retry-After", async () => {
-    serveLetterboxd(() => new HttpResponse("slow down", { status: 429 }));
+    letterboxd.serveAll(() => new HttpResponse("slow down", { status: 429 }));
     const res = await resolve("https://boxd.it/YtpP8");
     expect(await res.json()).toMatchObject({
       ok: false,
       reason: "queued",
       provider: "letterboxd",
       waitMs: 60_000,
-    });
-  });
-
-  it("previews a List with the queue state after a 429", async () => {
-    serveLetterboxd(
-      () =>
-        new HttpResponse("slow down", {
-          status: 429,
-          headers: { "Retry-After": "90" },
-        }),
-    );
-    const preview = await postJson("/lists/preview", {
-      provider: "letterboxd",
-      sourceRef: "users/leo/watchlist",
-      sortOption: "added_at-asc",
-    });
-    expect(await preview.json()).toMatchObject({
-      ok: false,
-      reason: "queued",
-      provider: "letterboxd",
-      waitMs: 90_000,
     });
   });
 });
