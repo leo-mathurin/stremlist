@@ -33,7 +33,8 @@ import {
 } from "../services/catalog-pages";
 import { warmNewTitles } from "../services/list-prewarm";
 import { getListCatalog, ListUnavailableError } from "../services/lists";
-import { toStremioMeta } from "../services/merged-lists";
+import { prefetchManifest } from "../services/list-cache";
+import { sourceCaches, toStremioMeta } from "../services/merged-lists";
 import {
   localizedTitlesForAccount,
   withAccountDisplay,
@@ -177,6 +178,13 @@ async function serveCatalog(c: Context) {
     const context = await getAccountContext(accountKey, {
       revalidateIf: (cached) =>
         !resolveCatalogTarget(cached, parsedCatalog, requestedType),
+      whileValidating: (held) => {
+        const target = resolveCatalogTarget(held, parsedCatalog, requestedType);
+        if (target?.kind !== "list") return;
+        for (const { cacheKey } of sourceCaches(target.list)) {
+          prefetchManifest(cacheKey);
+        }
+      },
     });
     if (!context) {
       return c.json({ metas: [] });
