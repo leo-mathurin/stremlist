@@ -124,7 +124,6 @@ function describeLinkProblem(
     case "unavailable":
       return { provider, message: `${title}. ${fix}` } satisfies LinkProblem;
   }
-  return { provider, message: `${title}. ${fix}` } satisfies LinkProblem;
 }
 
 async function resolveLink(

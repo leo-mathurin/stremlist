@@ -37,14 +37,6 @@ export function newTitlesTitle(settings: NewTitlesSettings) {
   return settings.catalogTitle.trim() || NEW_TITLES_FALLBACK_TITLE;
 }
 
-/** The catalog, as it was when "New titles" was added from Quick add. */
-export function addedNewTitles() {
-  return {
-    enabled: true,
-    settings: { ...DEFAULT_NEW_TITLES_SETTINGS, position: 0 },
-  } satisfies NewTitlesForm;
-}
-
 /** The "New titles" catalog of a saved config answer. */
 export function newTitlesFromAnswer(answer: {
   enabled: boolean;
