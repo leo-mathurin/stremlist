@@ -17,6 +17,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+env:
+  # `supabase start -x` does not run these services, but it still pulls their
+  # images and runs their migrations on a new database (about 35 s). The app
+  # uses only the public schema.
+  SUPABASE_AUTH_ENABLED: "false"
+  SUPABASE_REALTIME_ENABLED: "false"
+  SUPABASE_STORAGE_ENABLED: "false"
+
 jobs:
   checks:
     name: Lint, types, build & test
