@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.19",
+    "date": "December 25, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Lists open about 30 ms sooner."
+      }
+    ]
+  },
+  {
     "version": "v2.31.18",
     "date": "December 25, 2026",
     "changes": [
