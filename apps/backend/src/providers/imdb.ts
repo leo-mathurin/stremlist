@@ -15,16 +15,43 @@ import {
   validateImdbRatings,
   validateImdbWatchlist,
 } from "../services/imdb-scraper";
+import type { ImdbFirstPage } from "../services/imdb-scraper";
 import { OWN_LIST_FRESHNESS_MS, SHARED_LIST_FRESHNESS_MS } from "./freshness";
-import type { ProviderAdapter } from "./types";
+import type { ProviderAdapter, ProviderContext } from "./types";
 import { ReversePageUnsupportedError, SourceUnavailableError } from "./types";
 
-function readSource(ref: string, firstPage?: { reverse: boolean }) {
+const FIRST_TITLES = 24;
+
+function readSource(ref: string, firstPage?: ImdbFirstPage) {
   if (isChartId(ref)) return fetchChart(ref);
   if (isListId(ref)) return fetchList(ref, firstPage);
   const ratings = IMDB_RATINGS_REF_PATTERN.exec(ref);
   if (ratings) return fetchRatings(ratings[1]);
   return fetchWatchlist(ref, firstPage);
+}
+
+type ListData = Awaited<ReturnType<typeof readSource>>;
+
+function toEntries(data: ListData) {
+  return data.metas.map((meta) => {
+    const addedAt = data.addedAt?.get(meta.id);
+    return { imdbId: meta.id, meta, ...(addedAt ? { addedAt } : {}) };
+  });
+}
+
+async function offerFirstEntries(
+  ref: string,
+  { onFirstEntries, firstEnd = "oldest", firstPage }: ProviderContext,
+) {
+  if (!onFirstEntries || firstPage) return;
+  if (isChartId(ref) || IMDB_RATINGS_REF_PATTERN.test(ref)) return;
+  try {
+    const data = await readSource(ref, {
+      reverse: firstEnd === "newest",
+      size: FIRST_TITLES,
+    });
+    onFirstEntries(toEntries(data), firstEnd);
+  } catch {}
 }
 
 /**
@@ -76,13 +103,11 @@ export const imdbProvider: ProviderAdapter = {
   },
 
   async fetchSource(ref, ctx) {
+    void offerFirstEntries(ref, ctx);
     try {
       const data = await readSource(ref, ctx.firstPage);
       return {
-        entries: data.metas.map((meta) => {
-          const addedAt = data.addedAt?.get(meta.id);
-          return { imdbId: meta.id, meta, ...(addedAt ? { addedAt } : {}) };
-        }),
+        entries: toEntries(data),
         complete: data.complete,
         ...(data.hasMore ? { hasMore: true } : {}),
       };

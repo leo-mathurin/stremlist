@@ -50,6 +50,7 @@ export function firstTitlesFinder(
   emit: (rows: FirstTitlesRow[]) => void,
 ) {
   const newestFirst = parseSortOption(list.sortOption).order === "desc";
+  const end: EntriesEnd = newestFirst ? "newest" : "oldest";
   const catalogs = listCatalogs(list).filter(({ preset }) => !preset);
   const shows = (type: TitleType) =>
     catalogs.some(
@@ -97,13 +98,13 @@ export function firstTitlesFinder(
   }
 
   return {
+    end,
     offer(
       adapter: ProviderAdapter,
       entries: SourceEntry[],
-      end: EntriesEnd | "all",
+      offered: EntriesEnd | "all",
     ) {
-      if (resolving || (end !== "all" && (end === "newest") !== newestFirst))
-        return;
+      if (resolving || (offered !== "all" && offered !== end)) return;
       const first = firstEntries(entries);
       if (first.length === 0) return;
       const chosen = new Set(first);

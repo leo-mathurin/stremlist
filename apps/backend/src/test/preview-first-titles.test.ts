@@ -184,6 +184,56 @@ describe("first titles of a preview", () => {
     expect(wikidata.queries).toHaveLength(lookups * 2);
   });
 
+  it.each([
+    ["added_at-asc", ids(0, 12)],
+    ["added_at-desc", ids(28, 40).toReversed()],
+  ])(
+    "asks IMDb for a few titles beside the whole list (%s)",
+    async (sortOption, expected) => {
+      imdb.lists.set("ls123456789", TITLES);
+      const rest = Promise.withResolvers<void>();
+      const sizes: unknown[] = [];
+      server.use(
+        http.post(IMDB_GRAPHQL, async ({ request }) => {
+          const { variables } = imdbRequest.parse(await request.clone().json());
+          sizes.push(variables.first);
+          if (variables.first !== 24) await rest.promise;
+          return imdb.answer(request);
+        }),
+      );
+      const { first, last } = await firstLine(
+        await preview({
+          provider: "imdb",
+          sourceRef: "ls123456789",
+          sortOption,
+        }),
+      );
+      expect(first.partial).toBe(true);
+      expect(shown(first)).toEqual(expected);
+      rest.resolve();
+      const whole = await last();
+      expect(whole).toMatchObject({ ok: true, titleCount: 40 });
+      expect(shown(whole)).toEqual(expected);
+      expect(sizes).toHaveLength(2);
+    },
+  );
+
+  it("still sends the whole IMDb list when the request for a few titles fails", async () => {
+    imdb.lists.set("ls123456789", TITLES);
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        const { variables } = imdbRequest.parse(await request.clone().json());
+        return variables.first === 24
+          ? new HttpResponse(null, { status: 503 })
+          : imdb.answer(request);
+      }),
+    );
+    const answer = await lines(
+      await preview({ provider: "imdb", sourceRef: "ls123456789" }),
+    );
+    expect(answer.at(-1)).toMatchObject({ ok: true, titleCount: 40 });
+  });
+
   it("starts from the newest titles when the list shows them first", async () => {
     const answer = await lines(await preview({ sortOption: "added_at-desc" }));
     expect(answer).toHaveLength(2);

@@ -378,6 +378,7 @@ export async function buildCatalog(
               ...ctx,
               onFirstEntries: (entries, end) =>
                 firstTitles.offer(adapter, entries, end),
+              firstEnd: firstTitles.end,
             }
           : ctx,
       );

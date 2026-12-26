@@ -250,6 +250,8 @@ export interface ProviderContext {
    * they are known before the rest.
    */
   onFirstEntries?: (entries: SourceEntry[], end: EntriesEnd) => void;
+  /** The end that `onFirstEntries` waits for; entries of the other are ignored. */
+  firstEnd?: EntriesEnd;
   /**
    * The Connection to read through, or null. Null for Accounts without a
    * Connection and for requests that come through a Legacy alias.
