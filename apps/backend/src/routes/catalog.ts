@@ -13,6 +13,7 @@ import {
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { scheduleBackgroundTask } from "../lib/background";
+import type { AccountContext } from "../services/account-context";
 import {
   getAccountContext,
   isPublicContext,
@@ -32,7 +33,11 @@ import {
   LARGE_CATALOG_SIZE,
 } from "../services/catalog-pages";
 import { warmNewTitles } from "../services/list-prewarm";
-import { getListCatalog, ListUnavailableError } from "../services/lists";
+import {
+  getListCatalog,
+  HeldContextError,
+  ListUnavailableError,
+} from "../services/lists";
 import { prefetchManifest } from "../services/list-cache";
 import { sourceCaches, toStremioMeta } from "../services/merged-lists";
 import {
@@ -98,7 +103,7 @@ function routeParam(c: Context, name: string) {
 }
 
 function resolveCatalogTarget(
-  context: NonNullable<Awaited<ReturnType<typeof getAccountContext>>>,
+  context: AccountContext,
   parsedCatalog: NonNullable<ReturnType<typeof parseCatalogId>>,
   requestedType: "movie" | "series" | "mixed",
 ) {
@@ -133,7 +138,41 @@ function resolveCatalogTarget(
   return { kind: "list" as const, list, preset };
 }
 
-async function serveCatalog(c: Context) {
+/**
+ * A "New titles" catalog or a hidden-watched filter reads more than a fresh
+ * cached Catalog, so a held private context cannot answer it.
+ */
+function needsCurrentContext(
+  context: AccountContext,
+  target: NonNullable<ReturnType<typeof resolveCatalogTarget>>,
+) {
+  return (
+    !isPublicContext(context) &&
+    (target.kind === "new-titles" || !!target.list.catalogSettings?.hideWatched)
+  );
+}
+
+/** Rejects with `HeldContextError` unless `held` is still the current context. */
+function contextCheck(accountKey: string, held: AccountContext) {
+  let check: Promise<void> | undefined;
+  return () =>
+    (check ??= (async () => {
+      const current = getAccountContext(accountKey, { revalidate: true });
+      if ((await current.catch(() => undefined)) !== held) {
+        throw new HeldContextError(current);
+      }
+    })());
+}
+
+function serveCatalog(c: Context) {
+  return answerCatalog(c);
+}
+
+/** `current` is set on the second and last try, after a `HeldContextError`. */
+async function answerCatalog(
+  c: Context,
+  current?: Promise<AccountContext | null>,
+): Promise<Response> {
   c.header("Cache-Control", "no-store");
   const timing = catalogTiming();
   const accountKey = c.req.param("accountKey");
@@ -175,17 +214,32 @@ async function serveCatalog(c: Context) {
               : filter
                 ? "filtered"
                 : "first";
-    const context = await getAccountContext(accountKey, {
-      revalidateIf: (cached) =>
-        !resolveCatalogTarget(cached, parsedCatalog, requestedType),
-      whileValidating: (held) => {
-        const target = resolveCatalogTarget(held, parsedCatalog, requestedType);
-        if (target?.kind !== "list") return;
-        for (const { cacheKey } of sourceCaches(target.list)) {
-          prefetchManifest(cacheKey);
-        }
-      },
-    });
+    let isHeld = false;
+    const context = await (current ??
+      getAccountContext(accountKey, {
+        onHeld: () => {
+          isHeld = true;
+        },
+        revalidateIf: (cached) => {
+          const target = resolveCatalogTarget(
+            cached,
+            parsedCatalog,
+            requestedType,
+          );
+          return !target || needsCurrentContext(cached, target);
+        },
+        whileValidating: (held) => {
+          const target = resolveCatalogTarget(
+            held,
+            parsedCatalog,
+            requestedType,
+          );
+          if (target?.kind !== "list") return;
+          for (const { cacheKey } of sourceCaches(target.list)) {
+            prefetchManifest(cacheKey);
+          }
+        },
+      }));
     if (!context) {
       return c.json({ metas: [] });
     }
@@ -278,6 +332,7 @@ async function serveCatalog(c: Context) {
       policy: "catalog",
       onNewTitles: warmNewTitles(list, access.account, viewer),
       authorizations: context.authorizations,
+      confirmContext: isHeld ? contextCheck(accountKey, context) : undefined,
     });
 
     const filteredMetas = filterCatalog(
@@ -324,6 +379,7 @@ async function serveCatalog(c: Context) {
     }
     return c.json({ metas });
   } catch (err) {
+    if (err instanceof HeldContextError) return answerCatalog(c, err.current);
     if (err instanceof ListUnavailableError && err.hasInformationCard) {
       if (timing) timing.result = err.queued ? "queued" : "unavailable";
       if (catalogExtra(c).has("search")) {

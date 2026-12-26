@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import type { AccountContext } from "../services/account-context";
 import {
   getAccountContext,
   isPublicContext,
@@ -28,8 +29,9 @@ meta.get("/:accountKey/meta/:type/:id.json", async (c) => {
     "",
   );
 
+  const accountKey = c.req.param("accountKey");
   let held = false;
-  const context = await getAccountContext(c.req.param("accountKey"), {
+  let context = await getAccountContext(accountKey, {
     maxAgeMs: CONTEXT_HOLD_SECONDS * 1_000,
     onHeld: () => {
       held = true;
@@ -41,15 +43,21 @@ meta.get("/:accountKey/meta/:type/:id.json", async (c) => {
     return c.json({ meta: null });
   }
   let failed = false;
-  const item = await findMetaInAccountCache(
-    context.access,
-    type,
-    id,
-    context,
-    () => {
+  const find = (from: AccountContext) =>
+    findMetaInAccountCache(from.access, type, id, from, () => {
       failed = true;
-    },
-  );
+    });
+  let item = await find(context);
+  if (held && !item && !isPublicContext(context)) {
+    const current = await getAccountContext(accountKey, {
+      revalidate: true,
+    }).catch(() => null);
+    if (!current) return c.json({ meta: null });
+    if (current !== context) {
+      context = current;
+      item = await find(context);
+    }
+  }
   const notFoundInHeldContext = held && !item;
   if (
     !failed &&

@@ -77,6 +77,12 @@ const manifestCatalogKeySchema = z.object({
   catalogKey: z.string().optional(),
 });
 
+/** Ends the 1.5 s hold of every context, so the next request validates it. */
+function endHold() {
+  if (!vi.isFakeTimers()) vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 1_500);
+}
+
 function clearLog() {
   postgrestRequests.length = 0;
   rpcCalls.length = 0;
@@ -116,7 +122,7 @@ afterEach(() => {
 });
 
 describe("Stremio hot path request counts and etag validation", () => {
-  it("makes one account-context RPC per warm /catalog, /meta, /manifest.json and /stream, with etag-only repeat answers", async () => {
+  it("makes one account-context RPC per /catalog, /meta, /manifest.json and /stream 1.5 s apart, with etag-only repeat answers", async () => {
     const account = seedAccount({
       actions_enabled: true,
       action_providers: ["trakt"],
@@ -180,6 +186,7 @@ describe("Stremio hot path request counts and etag validation", () => {
 
     spy.rearm();
     clearLog();
+    endHold();
     const secondCatalog = await app.request(
       `/${account.id}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,
     );
@@ -200,6 +207,7 @@ describe("Stremio hot path request counts and etag validation", () => {
 
     spy.rearm();
     clearLog();
+    endHold();
     const metaRes = await app.request(
       `/${account.id}/meta/movie/${SHAWSHANK.id}.json`,
     );
@@ -212,6 +220,7 @@ describe("Stremio hot path request counts and etag validation", () => {
 
     spy.rearm();
     clearLog();
+    endHold();
     const manifestRes = await app.request(`/${account.id}/manifest.json`);
     expect(manifestRes.status).toBe(200);
     const manifest = await readJson(manifestRes, stremioManifest);
@@ -225,6 +234,7 @@ describe("Stremio hot path request counts and etag validation", () => {
 
     spy.rearm();
     clearLog();
+    endHold();
     const streamRes = await app.request(
       `/${account.id}/stream/movie/${SHAWSHANK.id}.json`,
     );
@@ -279,6 +289,7 @@ describe("Stremio hot path request counts and etag validation", () => {
     ]);
 
     clearLog();
+    endHold();
     const metaHit = await app.request(
       `/${account.id}/meta/movie/${SHAWSHANK.id}.json`,
     );
@@ -289,6 +300,7 @@ describe("Stremio hot path request counts and etag validation", () => {
     ]);
 
     clearLog();
+    endHold();
     const metaMiss = await app.request(
       `/${account.id}/meta/movie/tt9999999.json`,
     );
@@ -509,7 +521,7 @@ describe("cross-instance writes and disconnect/reconnect guarantees", () => {
   });
 
   it.each(["delete", "rotate"] as const)(
-    "serves no private Title on the very next request after a direct connection %s, then serves the new cache after reconnect",
+    "serves no private Title 1.5 s after a direct connection %s, then serves the new cache after reconnect",
     async (kind) => {
       const account = seedAccount();
       seedConnection(account.id, "trakt");
@@ -542,6 +554,7 @@ describe("cross-instance writes and disconnect/reconnect guarantees", () => {
       } else {
         db.getTable("connections")[0].authorization_version = randomUUID();
       }
+      endHold();
 
       const afterMeta = await readJson(
         await app.request(`/${account.id}/meta/movie/${SHAWSHANK.id}.json`),
@@ -614,6 +627,7 @@ describe("cross-instance writes and disconnect/reconnect guarantees", () => {
     ).toEqual([SHAWSHANK.id]);
 
     rpcHandlers.set("stremio_account_context", () => rpcError("db timeout"));
+    endHold();
 
     const catalogRes = await app.request(
       `/${account.id}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,

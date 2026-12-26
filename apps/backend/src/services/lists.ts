@@ -40,6 +40,7 @@ import {
 import { isRecentMovie, withDigitalReleases } from "../titles/digital-release";
 import { enrichTitles } from "../titles/enrich";
 import { DEFAULT_RESOLVE_BUDGET_MS, resolveEntries } from "../titles/resolver";
+import type { AccountContext } from "./account-context";
 import type { AccountAccess } from "./accounts";
 import {
   getAccountLists,
@@ -75,6 +76,7 @@ import {
   isNewCatalog,
   markCachedListStale,
   onCachedListDeleted,
+  peekCachedAt,
   rememberPageMetas,
   writeCachedList,
 } from "./list-cache";
@@ -194,6 +196,20 @@ export type SourceReadEvent =
       accountId: string | null;
     };
 
+/**
+ * The Account changed since the context that the request held. `current` is
+ * the validated context, or the error of its read.
+ */
+export class HeldContextError extends Error {
+  readonly current: Promise<AccountContext | null>;
+
+  constructor(current: Promise<AccountContext | null>) {
+    super("The held Account context is out of date");
+    this.name = "HeldContextError";
+    this.current = current;
+  }
+}
+
 /** How a request reads the Lists of an Account. */
 export interface ListRead {
   onPublishing?: (done: Promise<void>, deferred: boolean) => void;
@@ -215,6 +231,13 @@ export interface ListRead {
   queueDeadline?: number;
   /** Known authorization versions from the request context (cache read only). */
   authorizations?: KnownAuthorizations;
+  /**
+   * Set when the request holds a context that Postgres did not validate for
+   * it. Only a fresh cached Catalog may be served without this check, which
+   * rejects with `HeldContextError`: a Provider read or a cache write for an
+   * old List would outlast the hold.
+   */
+  confirmContext?: () => Promise<void>;
 }
 
 /** The List fields that a read needs. */
@@ -993,6 +1016,13 @@ async function loadSourceCatalog(
   let cachedCount: number | undefined;
   let ageBucket: SourceTimingDecision["ageBucket"];
   let expired: Pick<SourceCatalog, "data" | "generation"> | undefined;
+  const { confirmContext } = read;
+  if (confirmContext) {
+    const cachedAt = await peekCachedAt(cacheKey);
+    if (cachedAt === null || Date.now() - cachedAt >= freshnessMs) {
+      confirmContext().catch(() => {});
+    }
+  }
   if (!rules.forceFresh) {
     const publicImdbSource = isPublicImdbStaleRefreshSource(source);
     publicImdb =
@@ -1007,6 +1037,7 @@ async function loadSourceCatalog(
       manifest !== null &&
       !manifest.hasConnection &&
       isWithinImdbStaleWindow(manifest.cachedAt.getTime(), freshnessMs);
+    if (validate) await confirmContext?.();
     const loading = validate
       ? getCachedList(cacheKey, source, read.authorizations)
       : null;
@@ -1064,9 +1095,12 @@ async function loadSourceCatalog(
       explicitlyInvalidated ||
       (publicImdbSource && !cached && !manifest && !isNewCatalog(cacheKey));
     servable = !rules.noCacheFallback && (cached?.data.metas.length ?? 0) > 0;
-    if (cached && cached.data.metas.length > 0 && !revalidateSource) {
+    const usable = !!cached?.data.metas.length && !revalidateSource;
+    const isFresh = usable && now - cached.cachedAt.getTime() < freshnessMs;
+    if (!isFresh) await confirmContext?.();
+    if (usable) {
       const age = now - cached.cachedAt.getTime();
-      if (age < freshnessMs) {
+      if (isFresh) {
         report({
           provider: source.provider,
           cache: "ready",
@@ -1395,6 +1429,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
           cacheKey,
           queueDeadline: read.queueDeadline,
           authorizations: read.authorizations,
+          confirmContext: read.confirmContext,
         },
         timing
           ? (decision) => {
@@ -1404,6 +1439,14 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
       ),
     ),
   );
+  for (const result of results) {
+    if (
+      result.status === "rejected" &&
+      result.reason instanceof HeldContextError
+    ) {
+      throw result.reason;
+    }
+  }
   const collected = decisions.filter(
     (decision): decision is SourceTimingDecision => decision !== undefined,
   );

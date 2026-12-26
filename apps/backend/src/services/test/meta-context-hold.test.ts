@@ -137,15 +137,18 @@ describe("/meta holds the context of a public Account for 15 s", () => {
       },
     ],
     ["RPDB", () => seedAccount({ rpdb_api_key: "secret-rpdb" }).id],
-  ])("never holds the context of a %s Account", async (_label, seed) => {
-    const id = seed();
+  ])(
+    "holds the context of a %s Account for less than 1.6 s",
+    async (_label, seed) => {
+      const id = seed();
 
-    await readMeta(id);
-    at(1_600);
-    await readMeta(id);
+      await readMeta(id);
+      at(1_600);
+      await readMeta(id);
 
-    expect(contextReads()).toBe(2);
-  });
+      expect(contextReads()).toBe(2);
+    },
+  );
 
   it.each([
     ["its private Addon URL", () => seedAccount().id],

@@ -70,8 +70,10 @@ function seedImdbList() {
   return account;
 }
 
+/** Loads the context, then lets its 1.5 s hold end: the next request validates it. */
 async function warmContext(accountId: string) {
   expect(await titlesOf(open(accountId))).toEqual([OLD.id]);
+  vi.setSystemTime(Date.now() + 1_500);
   forgetMemoryCache();
   events.length = 0;
 }
@@ -90,6 +92,7 @@ function holdContext() {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
   useTraktApp();
   db.reset();
   resetRpc();

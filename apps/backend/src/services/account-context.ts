@@ -73,7 +73,7 @@ const lastMutationByAccount = new LruCache<string, number>({
 });
 let mutationSeq = 0;
 const JOIN_WINDOW_MS = 50;
-const PUBLIC_CONTEXT_TTL_MS = 1_500;
+const CONTEXT_TTL_MS = 1_500;
 const inFlight = new Map<
   string,
   {
@@ -97,8 +97,9 @@ function storeCachedContext(
   key: string,
   etag: string,
   context: AccountContext,
+  validatedAt: number,
 ) {
-  cache.set(key, { etag, context, validatedAt: Date.now() });
+  cache.set(key, { etag, context, validatedAt });
   if (key !== context.access.account.id) {
     aliasByAccountId.set(context.access.account.id, key);
   }
@@ -136,6 +137,7 @@ async function fetchAccountContext(
   via: AddonAccess,
   cached: CachedContext | undefined,
   canCommit: (accountId?: string) => boolean,
+  startedAt: number,
 ) {
   let candidate = cached;
   for (let attempt = 0; attempt < 2; attempt++) {
@@ -153,7 +155,7 @@ async function fetchAccountContext(
     if (full.success) {
       const context = parseContext(full.data, via);
       if (canCommit(context.access.account.id)) {
-        storeCachedContext(key, full.data.etag, context);
+        storeCachedContext(key, full.data.etag, context, startedAt);
       }
       return context;
     }
@@ -163,7 +165,7 @@ async function fetchAccountContext(
     const unchanged = etagOnly.data;
     if (candidate && candidate.etag === unchanged.etag) {
       if (canCommit(candidate.context.access.account.id)) {
-        storeCachedContext(key, candidate.etag, candidate.context);
+        storeCachedContext(key, candidate.etag, candidate.context, startedAt);
       }
       return candidate.context;
     }
@@ -174,14 +176,20 @@ async function fetchAccountContext(
 
 /**
  * Load an Account's Stremio read context in one database-validated RPC call.
- * Accounts with connections, actions, or watch tracking always validate their
- * cached etag against Postgres (zero staleness). Public-only accounts may
- * reuse a validated context for 1.5 s on catalog/meta bursts unless
- * `revalidate` is true (e.g. `/manifest.json`, `/stream`) or `revalidateIf`
- * requests a refresh on a cached miss. `maxAgeMs` lengthens that reuse for
- * public-only accounts without an RPDB key, the accounts whose answers the CDN
- * may store; only `/meta` passes it, and `onHeld` tells it that the context is
- * older than 1.5 s. While Postgres validates a held context,
+ * Catalog and meta bursts may reuse a validated context for 1.5 s, counted
+ * from the start of its database read, unless `revalidate` is true (e.g.
+ * `/manifest.json`, `/stream`) or `revalidateIf` requests a refresh. So after
+ * a save on another instance, an answer can be up to 1.5 s old; a save on this
+ * instance drops the context at once.
+ *
+ * `onHeld` tells the caller that a reused context needs care: always for an
+ * account that is not public-only, and past 1.5 s for a public-only one. The
+ * caller must then keep the answer out of the CDN, and revalidate before a
+ * Provider read or a cache write, which would outlast the 1.5 s.
+ *
+ * `maxAgeMs` lengthens the reuse for public-only accounts without an RPDB key,
+ * the accounts whose answers the CDN may store; only `/meta` passes it. While
+ * Postgres validates a held context,
  * `whileValidating` receives it: it may be out of date, so use it only to warm
  * caches, never to authorize or answer. Never caches null results, and
  * coalesces requests for the same key only with an RPC started < 50 ms ago.
@@ -191,7 +199,7 @@ export function getAccountContext(
   {
     revalidate = false,
     revalidateIf,
-    maxAgeMs = PUBLIC_CONTEXT_TTL_MS,
+    maxAgeMs = CONTEXT_TTL_MS,
     onHeld,
     whileValidating,
   }: {
@@ -212,16 +220,17 @@ export function getAccountContext(
   const now = Date.now();
   const cached = cache.get(key);
   const age = cached ? now - cached.validatedAt : Infinity;
-  if (
-    !revalidate &&
-    cached &&
-    (age < PUBLIC_CONTEXT_TTL_MS ||
-      (age < maxAgeMs && !cached.context.access.account.rpdbApiKey)) &&
-    isPublicContext(cached.context) &&
-    !revalidateIf?.(cached.context)
-  ) {
-    if (age >= PUBLIC_CONTEXT_TTL_MS) onHeld?.();
-    return Promise.resolve(cached.context);
+  if (!revalidate && cached && age < Math.max(CONTEXT_TTL_MS, maxAgeMs)) {
+    const { context } = cached;
+    const recent = age < CONTEXT_TTL_MS;
+    const isPublic = isPublicContext(context);
+    if (
+      (recent || (isPublic && !context.access.account.rpdbApiKey)) &&
+      !revalidateIf?.(context)
+    ) {
+      if (!recent || !isPublic) onHeld?.();
+      return Promise.resolve(context);
+    }
   }
   if (cached) whileValidating?.(cached.context);
 
@@ -247,7 +256,7 @@ export function getAccountContext(
     inFlight.get(key) === entry &&
     (accountId === undefined ||
       (lastMutationByAccount.get(accountId) ?? 0) <= startedSeq);
-  const promise = fetchAccountContext(key, via, cached, canCommit).finally(
+  const promise = fetchAccountContext(key, via, cached, canCommit, now).finally(
     () => {
       if (inFlight.get(key) === entry) inFlight.delete(key);
     },

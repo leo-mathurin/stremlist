@@ -416,6 +416,15 @@ export function prefetchManifest(listId: string) {
   readManifest(listId).catch(() => {});
 }
 
+/**
+ * When the cached Catalog was written, or null. It applies no access check:
+ * use it only to decide what to start early.
+ */
+export async function peekCachedAt(listId: string) {
+  const manifest = await readManifest(listId).catch(() => null);
+  return manifest ? Date.parse(manifest.cachedAt) : null;
+}
+
 async function readCatalog(manifest: CacheManifest) {
   const cached = catalogMemoryCache.get(manifest.catalogKey);
   if (cached) return cached;
