@@ -1,5 +1,61 @@
 [
   {
+    "version": "v2.31.21",
+    "date": "December 26, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Expired IMDb lists open from the saved copy when IMDb is slow."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "The Configure page loads and responds faster when you have many lists."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Trakt lists with more than 500 titles load faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Lists and previews with over 3,500 IMDb titles load 2 to 4 times faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Scrolling past the top panel on a phone no longer freezes the page for a moment."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "After you connect a service, all its lists load together instead of one by one."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Your lists from one service no longer wait for a slow one before you can add them."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Lists that hide watched shows open several times faster and no longer miss some shows."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Opening many Trakt lists together no longer stalls for several seconds."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Previews follow a new sort order or filter about 0.3 seconds sooner."
+      }
+    ]
+  },
+  {
     "version": "v2.31.19",
     "date": "December 25, 2026",
     "changes": [
