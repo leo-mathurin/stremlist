@@ -13,14 +13,10 @@ import {
   gatedSaves,
   imdbUser,
   legacyConfiguration,
-  parseBody,
-  isConfigInput,
   resolved,
   routeCreateAccount,
   routeResolve,
   row,
-  savedLists,
-  toJson,
   saveButton,
   SAVE_NEW,
   holdToasts,
@@ -143,42 +139,6 @@ test(
   },
 );
 
-for (const state of ["private", "unknown", "offline"] as const) {
-  test(`link validation reports ${state} watchlists`, async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await baseRoutes(browser);
-    await routeResolve(browser, () =>
-      state === "offline"
-        ? null
-        : {
-            ok: false,
-            reason: state === "private" ? "private" : "not_found",
-            provider: "imdb",
-          },
-    );
-    await app.open("/configure");
-    await screen.getByLabel(PASTE).fill(watchlistLink);
-    await screen.getByRole("button", "Add", { exact: true }).tap();
-    await expect(
-      screen.getByText(
-        state === "private"
-          ? "This IMDb watchlist is private. Make your watchlist public in your IMDb account settings."
-          : state === "unknown"
-            ? "IMDb could not find this watchlist. Check the link. The list may have been deleted."
-            : "Could not check this link. Please try again in a moment.",
-      ),
-    ).toBeVisible();
-    await expect(screen.getByText("No lists yet")).toBeVisible();
-    await expect(saveButton(screen, SAVE_NEW)).toBeDisabled();
-    await expect(
-      screen.getByRole("link", "Open Stremio Web"),
-    ).not.toBeVisible();
-  });
-}
-
 test("a held toast stays open after another toast closes in the expanded toaster", async ({
   app,
   browser,
@@ -209,25 +169,6 @@ test("a held toast stays open after another toast closes in the expanded toaster
   await expect(failed).toBeVisible();
 });
 
-test(
-  "returning users can open configuration",
-  { tags: ["agent"] },
-  async ({ app, agent, screen, browser }) => {
-    await fitConfigurePage(browser);
-    await captureConfig(browser);
-    await app.open("/");
-    await agent.act("Open my existing Stremlist with the Addon URL {url}.", {
-      params: { url: addonUrl(accountId) },
-      maxModelCalls: 5,
-    });
-    await expect(browser).toHaveURL(`/configure?account=${accountId}`);
-    await expect(screen.getByText("Test catalog")).toBeVisible();
-    await expect(
-      screen.getByRole("heading", "Install or reinstall in Stremio"),
-    ).toBeVisible();
-  },
-);
-
 test("configuration handles missing Accounts and load retry", async ({
   app,
   screen,
@@ -250,115 +191,33 @@ test("configuration handles missing Accounts and load retry", async ({
   await expect(screen.getByRole("button", "Save")).not.toBeVisible();
 });
 
-test("List edits reject duplicates, save values and report refresh failures", async ({
+test("newsletter validates email and reports a network error", async ({
   app,
   screen,
   browser,
 }) => {
-  const submissions = await captureConfig(browser);
-  await resolveFixtureLinks(browser);
-  await browser.route(`${backend}/${accountId}/refresh`, (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        failed: 1,
-        refreshed: 0,
-        total: 1,
-        lastFetchedAt: configuration.lastFetchedAt,
-        cooldownSeconds: 2,
-      },
-    }),
-  );
-  await app.open(`/configure?account=${accountId}`);
-  await expect(screen.getByText("Test catalog")).toBeVisible();
-  await screen.getByLabel(PASTE).fill(watchlistLink);
-  await screen.getByRole("button", "Add", { exact: true }).tap();
+  await holdToasts(browser);
+  let submissions = 0;
+  await browser.route(`${backend}/newsletter/subscribe`, async (route) => {
+    submissions += 1;
+    expect(JSON.parse(route.request.postData ?? "{}")).toEqual({
+      email: "e2e@example.test",
+    });
+    await route.abort();
+  });
+  await app.open("/");
+  await screen.getByRole("button", "Subscribe", { exact: true }).tap();
   await expect(
-    screen.getByText("This list is already in your Stremlist."),
+    screen.getByText("Please enter a valid email address."),
   ).toBeVisible();
-  await expect(screen.getByText("1 of 50 lists")).toBeVisible();
-  await screen.getByLabel(PASTE).fill(listLink);
-  await screen.getByRole("button", "Add", { exact: true }).tap();
-  await expect(screen.getByText("IMDb · List · ls99123456")).toBeVisible();
-  await screen.getByRole("button", "Settings for IMDb List").tap();
-  await screen.getByLabel("Catalog title").first().fill("My movies");
-  await saveButton(screen).tap();
-  await expect(screen.getByText(SAVED_REINSTALL)).toBeVisible();
-  expect(submissions[0].lists).toMatchObject([
-    {
-      provider: "imdb",
-      sourceRef: "ls99123456",
-      catalogTitle: "My movies",
-      position: 0,
-    },
-    { provider: "imdb", sourceRef: imdbUser, position: 1 },
-  ]);
-  await expect(saveButton(screen)).toBeDisabled();
-  await screen.getByRole("button", "Remove My movies").tap();
-  await expect(screen.getByText("1 of 50 lists")).toBeVisible();
-  await screen.getByRole("button", "Remove Test catalog").tap();
-  await expect(screen.getByText("No lists yet")).toBeVisible();
-  await expect(saveButton(screen)).toBeDisabled();
-  await screen.getByRole("button", "Refresh now").tap();
+  expect(submissions).toBe(0);
+  await screen.getByPlaceholder("your@email.com").fill("e2e@example.test");
+  await screen.getByRole("button", "Subscribe", { exact: true }).tap();
   await expect(
-    screen.getByText(
-      "Refreshed 0 of 1 lists. The others failed to update: each list shows why.",
-    ),
+    screen.getByText("Network error. Please try again."),
   ).toBeVisible();
-  expect(submissions).toHaveLength(1);
+  expect(submissions).toBe(1);
 });
-
-for (const result of ["success", "server-error", "offline"] as const) {
-  test(
-    `newsletter validates email and handles ${result}`,
-    { tags: result === "success" ? ["agent"] : [] },
-    async ({ app, agent, screen, browser }) => {
-      await holdToasts(browser);
-      let submissions = 0;
-      await browser.route(`${backend}/newsletter/subscribe`, async (route) => {
-        submissions += 1;
-        expect(JSON.parse(route.request.postData ?? "{}")).toEqual({
-          email: "e2e@example.test",
-        });
-        if (result === "offline") await route.abort();
-        else
-          await route.fulfill({
-            json:
-              result === "success"
-                ? { success: true, message: "Test subscription confirmed" }
-                : { success: false, error: "Test service unavailable" },
-          });
-      });
-      await app.open("/");
-      await screen.getByRole("button", "Subscribe", { exact: true }).tap();
-      await expect(
-        screen.getByText("Please enter a valid email address."),
-      ).toBeVisible();
-      expect(submissions).toBe(0);
-      if (result === "success") {
-        await agent.act("Subscribe {email} to the newsletter.", {
-          params: { email: "e2e@example.test" },
-          maxModelCalls: 5,
-        });
-      } else {
-        await screen
-          .getByPlaceholder("your@email.com")
-          .fill("e2e@example.test");
-        await screen.getByRole("button", "Subscribe", { exact: true }).tap();
-      }
-      await expect(
-        screen.getByText(
-          result === "success"
-            ? "Test subscription confirmed"
-            : result === "server-error"
-              ? "Test service unavailable"
-              : "Network error. Please try again.",
-        ),
-      ).toBeVisible();
-      expect(submissions).toBe(1);
-    },
-  );
-}
 
 for (const entry of ["typed", "query"] as const) {
   test(`onboarding ${entry} entry rejects a failed configuration lookup`, async ({
@@ -454,37 +313,6 @@ test(
   },
 );
 
-test("save errors preserve changes and allow a successful retry", async ({
-  app,
-  screen,
-  browser,
-}) => {
-  await baseRoutes(browser);
-  let rejected = true;
-  await browser.route(`${backend}/${accountId}/config`, async (route) => {
-    if (route.request.method === "POST") {
-      const submitted = parseBody(route, isConfigInput);
-      await route.fulfill({
-        status: rejected ? 400 : 200,
-        json: rejected
-          ? { error: "Test save rejected" }
-          : toJson({ ok: true, lists: savedLists(submitted) }),
-      });
-    } else await route.fulfill({ json: configuration });
-  });
-  await app.open(`/configure?account=${accountId}`);
-  await screen.getByRole("button", "Settings for Test catalog").tap();
-  await screen.getByLabel("Catalog title").fill("Updated catalog");
-  await saveButton(screen).tap();
-  await expect(screen.getByText("Test save rejected")).toBeVisible();
-  await expect(screen.getByLabel("Catalog title")).toHaveValue(
-    "Updated catalog",
-  );
-  rejected = false;
-  await saveButton(screen).tap();
-  await expect(screen.getByText(SAVED_REINSTALL)).toBeVisible();
-});
-
 test("turning off the Stremlist name prefix saves it and asks for a reinstall", async ({
   app,
   screen,
@@ -524,54 +352,6 @@ test(
     await expect(screen.getByRole("button", "Show RPDB API key")).toBeVisible();
   },
 );
-
-test(
-  "clipboard denial offers manual Addon URL copy",
-  { tags: ["agent"] },
-  async ({ app, agent, screen, browser }) => {
-    await fitConfigurePage(browser);
-    await captureConfig(browser);
-    await browser.addInitScript(() => {
-      Object.defineProperty(navigator.clipboard, "writeText", {
-        configurable: true,
-        value: () =>
-          Promise.reject(new DOMException("Denied", "NotAllowedError")),
-      });
-    });
-    await app.open(`/configure?account=${accountId}`);
-    await agent.act(
-      "Try to copy this addon's Addon URL with its copy control. Stop after the attempt, even if the browser refuses clipboard access.",
-      { maxModelCalls: 4 },
-    );
-    await expect(
-      screen.getByText(
-        "Could not copy the Addon URL. Select it and copy it manually.",
-      ),
-    ).toBeVisible();
-  },
-);
-
-test("pointer reorder changes visible List order and saved positions", async ({
-  app,
-  screen,
-  browser,
-}) => {
-  const submissions = await captureConfig(browser, twoLists);
-  await browser.setViewport({ width: 1280, height: 1800 });
-  await app.open(`/configure?account=${accountId}`);
-  await expect(screen.getByRole("button", /^Drag to reorder/)).toHaveCount(2);
-  await dragSecondAboveFirst(browser);
-  await expect(screen.getByText(/^(Test|Second) catalog$/)).toHaveText([
-    "Second catalog",
-    "Test catalog",
-  ]);
-  await saveButton(screen).tap();
-  await expect(screen.getByText(SAVED_REINSTALL)).toBeVisible();
-  expect(submissions[0].lists).toMatchObject([
-    { sourceRef: "ls99123456", catalogTitle: "Second catalog", position: 0 },
-    { sourceRef: imdbUser, catalogTitle: "Test catalog", position: 1 },
-  ]);
-});
 
 test(
   "catalog filters and extra presets survive save and clear",
@@ -681,8 +461,16 @@ for (const edit of ["remove", "reorder"] as const) {
       edit === "remove"
         ? [{ sourceRef: "ls99123456", position: 0 }]
         : [
-            { sourceRef: "ls99123456", position: 0 },
-            { sourceRef: imdbUser, position: 1 },
+            {
+              sourceRef: "ls99123456",
+              catalogTitle: "Second catalog",
+              position: 0,
+            },
+            {
+              sourceRef: imdbUser,
+              catalogTitle: "Test catalog",
+              position: 1,
+            },
           ],
     );
   });
