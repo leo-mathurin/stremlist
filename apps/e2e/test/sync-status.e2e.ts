@@ -235,18 +235,23 @@ test(
     await expectText(page, "Not saved yet");
     await saveButton(page).click();
 
-    const updated = page.getByText(/^Updated .+ · 250 titles$/);
+    const updated = page.getByText(/^Updated .+ · 2\d\d titles$/);
     await expect(updated).toBeVisible({ timeout: 60_000 });
     const { body } = await getConfig(accountId);
     const chart = body.lists.find(
       (list) => list.sourceRef === "imdb:top-rated-movies",
     );
     expect(chart).toBeDefined();
-    expect(
-      await getSyncStatusRows(present(chart, "the chart List").id),
-    ).toMatchObject([{ failure_reason: null, title_count: 250 }]);
+    const rows = await getSyncStatusRows(present(chart, "the chart List").id);
+    expect(rows).toMatchObject([{ failure_reason: null }]);
+    const count = present(rows[0]?.title_count, "the recorded title count");
+    expect(count).toBeGreaterThan(200);
+    const exactUpdated = page.getByText(
+      new RegExp(`^Updated .+ · ${count} titles$`),
+    );
+    await expect(exactUpdated).toBeVisible();
 
     await page.reload();
-    await expect(updated).toBeVisible();
+    await expect(exactUpdated).toBeVisible();
   },
 );

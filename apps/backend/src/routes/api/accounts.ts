@@ -36,7 +36,9 @@ import {
 } from "../../services/accounts";
 import { withAvailableGenres } from "../../services/catalog-genres";
 import { getNewTitlesSummary } from "../../services/detections";
+import { applyManualRefreshToPreviews } from "../../services/list-preview";
 import { prewarmLists, warmNewTitles } from "../../services/list-prewarm";
+import type { SourceReadEvent } from "../../services/lists";
 import { getListCatalog } from "../../services/lists";
 import { getStremioLink } from "../../services/stremio-link";
 import { accountKeyParam, requireAccess } from "./access";
@@ -315,7 +317,7 @@ const accounts = new Hono()
       }
 
       const visible = await getVisibleLists(access);
-      const refreshedAt = new Date();
+      const sourceReads: SourceReadEvent[] = [];
       const results = await Promise.allSettled(
         visible.map((list) =>
           getListCatalog(list, {
@@ -323,6 +325,9 @@ const accounts = new Hono()
             sort: parseSortOption(list.sortOption),
             allowConnection: access.via === "private",
             policy: "manual",
+            onSourceRead: (event) => {
+              sourceReads.push(event);
+            },
             onNewTitles: warmNewTitles(
               list,
               account,
@@ -334,6 +339,7 @@ const accounts = new Hono()
 
       const refreshed = results.filter((r) => r.status === "fulfilled").length;
       const failed = results.length - refreshed;
+      const refreshedAt = new Date();
 
       const [known] = await Promise.all([
         knownConnections(access),
@@ -345,6 +351,15 @@ const accounts = new Hono()
         visible,
         known,
       );
+      const completedAt = Math.max(
+        Date.now(),
+        refreshed > 0 ? refreshedAt.getTime() : 0,
+        ...Object.values(sync.syncStatus)
+          .flat()
+          .map((status) => (status ? Date.parse(status.lastAttemptAt) : 0))
+          .filter(Number.isFinite),
+      );
+      await applyManualRefreshToPreviews(sourceReads, completedAt);
       return c.json({
         ok: true,
         lastFetchedAt:
