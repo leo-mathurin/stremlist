@@ -83,6 +83,7 @@ export default function QuickAdd({
   const isAdded = (provider: ProviderId, sourceRef: string) =>
     usedKeys.includes(sourceKey({ provider, sourceRef }));
 
+  const [picked, setPicked] = useState<ProviderId | null>();
   const entries: ProviderEntry[] = [];
   for (const provider of PROVIDER_IDS) {
     if (provider === "imdb" || !providerStatus[provider].enabled) continue;
@@ -100,7 +101,10 @@ export default function QuickAdd({
         key: source.ref,
         label: source.label,
         added: isAdded(provider, source.ref),
-        onAdd: () => onAdd(provider, source),
+        onAdd: () => {
+          setPicked(provider);
+          onAdd(provider, source);
+        },
         url:
           source.url ??
           sourcePageUrl(provider, source.ref, connection?.username),
@@ -141,7 +145,10 @@ export default function QuickAdd({
       key: chart.id,
       label: chart.label,
       added: isAdded("imdb", chart.id),
-      onAdd: () => onAddChart(chart.id),
+      onAdd: () => {
+        setPicked("imdb");
+        onAddChart(chart.id);
+      },
       url: chart.url,
       hint: chart.description,
     } satisfies Chip,
@@ -162,7 +169,6 @@ export default function QuickAdd({
     ],
   });
 
-  const [picked, setPicked] = useState<ProviderId | null>();
   const newest = connections
     .filter((c) => entries.some((entry) => entry.provider === c.provider))
     .reduce<ConnectionSummary | undefined>(
