@@ -12,11 +12,16 @@ import { FakeImdb, IMDB_GRAPHQL } from "../../test/helpers/imdb.test-utils";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import {
   r2Objects,
+  r2Puts,
   r2Unreadable,
   r2Unwritable,
   resetR2,
 } from "../../test/helpers/r2.test-utils";
-import { FakeSimkl, useSimklApp } from "../../test/helpers/simkl.test-utils";
+import {
+  FakeSimkl,
+  SIMKL_CDN,
+  useSimklApp,
+} from "../../test/helpers/simkl.test-utils";
 import { FakeTrakt, useTraktApp } from "../../test/helpers/trakt.test-utils";
 import app from "../../index";
 import { clearTrendingReads } from "../../providers/simkl/trending";
@@ -189,8 +194,45 @@ it("does not share a chart whose details IMDb could not give", async () => {
     ),
   );
   expect(await open(FIRST_LIST)).toEqual([OLD.id]);
+  await background.settle();
+  expect(r2Objects.has(SHARED_KEY)).toBe(false);
+
+  server.use(imdb.handler);
+  clearTrendingReads();
+  expect(await open(OTHER_LIST)).toEqual([OLD.id]);
   await onAnotherServer();
   expect(r2Objects.has(SHARED_KEY)).toBe(false);
+
+  vi.setSystemTime(Date.now() + 7 * HOUR);
+  expect(await open(FIRST_LIST)).toEqual([OLD.id]);
+  await onAnotherServer();
+  expect(r2Objects.has(SHARED_KEY)).toBe(false);
+});
+
+it.each([
+  ["before the older build is saved", 0],
+  ["while the older build is saved", 1],
+])("keeps a newer copy that another server wrote %s", async (_, when) => {
+  await open(FIRST_LIST);
+  await onAnotherServer();
+  const newer = (r2Objects.get(SHARED_KEY) ?? "")
+    .replaceAll(OLD.id, NEW.id)
+    .replace(/"fetchedAt":\d+/, `"fetchedAt":${Date.now() + 8 * HOUR}`);
+  r2Objects.delete(SHARED_KEY);
+  if (when === 0) {
+    server.use(
+      http.get(`${SIMKL_CDN}/*`, () => {
+        r2Objects.set(SHARED_KEY, newer);
+      }),
+    );
+  } else {
+    r2Puts.before = (key) => {
+      if (key === SHARED_KEY) r2Objects.set(SHARED_KEY, newer);
+    };
+  }
+  expect(await open(OTHER_LIST)).toEqual([OLD.id]);
+  await background.settle();
+  expect(r2Objects.get(SHARED_KEY)).toBe(newer);
 });
 
 it("never shares the public list of a user", async () => {

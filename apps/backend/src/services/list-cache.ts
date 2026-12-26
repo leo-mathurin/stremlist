@@ -56,6 +56,8 @@ export type SourceMeta = StremioMeta &
     latestEpisodeAt?: string;
     nextEpisodeRuntimeMinutes?: number;
     enrichedAt?: string;
+    /** The details come from Cinemeta because IMDb failed. */
+    fallbackDetails?: true;
   };
 
 /** The canonical Catalog of one Source list, as the cache keeps it. */

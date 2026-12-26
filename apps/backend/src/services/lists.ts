@@ -307,6 +307,7 @@ function toSourceMeta(
   const linked: SourceMeta = {
     ...toStremioMeta(withLinkBack(meta, provider, entry.sourceUrl)),
     ...(meta.enrichedAt ? { enrichedAt: meta.enrichedAt } : {}),
+    ...(meta.fallbackDetails ? { fallbackDetails: true } : {}),
   };
   const time = entry.addedAt ? Date.parse(entry.addedAt) : Number.NaN;
   if (Number.isFinite(time)) linked.addedAt = new Date(time).toISOString();
@@ -393,12 +394,13 @@ export async function buildCatalog(
     return shared.built;
   }
   const readAt = Date.now();
-  let imdbFailed = false;
-  const built = await buildFromProvider(adapter, config, ctx, {
-    previous: shared?.built.data.metas,
-    onImdbFailure: () => (imdbFailed = true),
-  });
-  if (config.cacheKey && !imdbFailed) {
+  const built = await buildFromProvider(
+    adapter,
+    config,
+    ctx,
+    shared?.built.data.metas,
+  );
+  if (config.cacheKey) {
     scheduleBackgroundTask(() => writeSharedChart(config, built, readAt));
   }
   return built;
@@ -408,7 +410,7 @@ async function buildFromProvider(
   adapter: ProviderAdapter,
   config: BuildConfig,
   ctx: ProviderContext,
-  shared?: { previous?: SourceMeta[]; onImdbFailure: () => void },
+  sharedMetas?: SourceMeta[],
 ) {
   const snapshot = config.cacheKey
     ? await readCatalogSource(adapter, config.sourceRef, ctx)
@@ -422,7 +424,7 @@ async function buildFromProvider(
         metas: metas.some((meta) => isRecentMovie(meta))
           ? await addDigitalReleases(
               metas,
-              await previousMetas(config, shared?.previous),
+              await previousMetas(config, sharedMetas),
             )
           : metas,
       },
@@ -444,19 +446,14 @@ async function buildFromProvider(
     { budgetMs: config.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS },
   );
 
-  const previous = await previousMetas(config, shared?.previous);
+  const previous = await previousMetas(config, sharedMetas);
   let imdbFailed = false;
   const enriched = await enrichTitles(
     resolved
       .filter(({ entry }) => !entry.meta)
       .map(({ imdbId, entry }) => ({ imdbId, type: entry.type })),
     previous,
-    {
-      onImdbFailure: () => {
-        imdbFailed = true;
-        shared?.onImdbFailure();
-      },
-    },
+    { onImdbFailure: () => (imdbFailed = true) },
   );
 
   const seen = new Set<string>();

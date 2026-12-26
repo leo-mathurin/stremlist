@@ -4,13 +4,19 @@ import { PUBLIC_SOURCES } from "@stremlist/shared/providers";
 import type { SourceId } from "@stremlist/shared/providers";
 import { simklGenreChartOf } from "@stremlist/shared/simkl-charts";
 import { z } from "zod";
-import { readJson, writeJson } from "../lib/r2-json";
+import {
+  isPreconditionFailed,
+  readJson,
+  readJsonVersion,
+  writeJson,
+} from "../lib/r2-json";
 import type { SourceEntry } from "../providers/types";
 import { sourceMetasSchema } from "./list-cache";
 import type { BuiltCatalog } from "./lists";
 
 const FORMAT_VERSION = 1;
 const READ_TIMEOUT_MS = 500;
+const WRITE_ATTEMPTS = 3;
 
 const sharedChartSchema = z.object({
   version: z.literal(FORMAT_VERSION),
@@ -85,7 +91,42 @@ export async function readSharedChart(source: SourceId) {
   }
 }
 
-/** Keep a finished Catalog of a chart for the other Accounts. */
+async function storedVersion(key: string) {
+  try {
+    const stored = await readJsonVersion(key);
+    if (!stored) return { etag: null, fetchedAt: 0 };
+    const parsed = sharedChartSchema.safeParse(stored.value);
+    return {
+      etag: stored.etag,
+      fetchedAt: parsed.success ? parsed.data.fetchedAt : 0,
+    };
+  } catch (error) {
+    if (error instanceof SyntaxError) return { etag: undefined, fetchedAt: 0 };
+    throw error;
+  }
+}
+
+async function replaceOlder(
+  key: string,
+  chart: z.input<typeof sharedChartSchema>,
+) {
+  for (let attempt = 1; ; attempt++) {
+    const { etag, fetchedAt } = await storedVersion(key);
+    if (fetchedAt > chart.fetchedAt) return;
+    try {
+      await writeJson(key, chart, etag === undefined ? undefined : { etag });
+      return;
+    } catch (error) {
+      if (!isPreconditionFailed(error) || attempt === WRITE_ATTEMPTS)
+        throw error;
+    }
+  }
+}
+
+/**
+ * Keep a finished Catalog of a chart for the other Accounts, unless they
+ * already have a newer one.
+ */
 export async function writeSharedChart(
   source: SourceId,
   built: BuiltCatalog,
@@ -96,7 +137,8 @@ export async function writeSharedChart(
     snapshot.interrupted ||
     snapshot.hasMore ||
     built.deferred > 0 ||
-    data.metas.length === 0
+    data.metas.length === 0 ||
+    data.metas.some((meta) => meta.fallbackDetails)
   ) {
     return;
   }
@@ -119,7 +161,7 @@ export async function writeSharedChart(
     withoutMetadata: built.withoutMetadata,
   };
   try {
-    await writeJson(chartKey(source), chart);
+    await replaceOlder(chartKey(source), chart);
   } catch (error) {
     console.warn(
       `Sharing the chart ${sourceKey(source)} failed:`,
