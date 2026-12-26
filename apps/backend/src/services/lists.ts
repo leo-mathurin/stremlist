@@ -182,6 +182,20 @@ const READ_POLICIES: Record<ReadPolicy, ReadRules> = {
 
 const EARLY_PAGE_REFRESH_LIMIT = 24;
 
+export type SourceReadEvent =
+  | {
+      kind: "built";
+      source: SourceId;
+      connection: OwnedConnectionAccess | null;
+      built: BuiltCatalog;
+      finishedAt: number;
+    }
+  | {
+      kind: "failed";
+      source: SourceId;
+      accountId: string | null;
+    };
+
 /** How a request reads the Lists of an Account. */
 export interface ListRead {
   onPublishing?: (done: Promise<void>, deferred: boolean) => void;
@@ -190,6 +204,7 @@ export interface ListRead {
   /** Skip cloning every item through `toFilterableMeta` when the caller strips cache fields on its final slice. */
   keepSourceDates?: boolean;
   onNewTitles?: (metas: SourceMeta[]) => void;
+  onSourceRead?: (event: SourceReadEvent) => void;
   accountId: string;
   sort: CatalogSort;
   /**
@@ -532,12 +547,23 @@ async function readAndCacheList(
         );
       }));
   } catch (error) {
-    if (!(error instanceof SourceBusyError))
+    if (!(error instanceof SourceBusyError)) {
       await record({ kind: "failed", problem: sourceProblemReason(error) });
+      read.onSourceRead?.({
+        kind: "failed",
+        source,
+        accountId: read.allowConnection ? read.accountId : null,
+      });
+    }
     throw error;
   }
 
   if (connection && !(await isCurrentConnection(connection.identity))) {
+    read.onSourceRead?.({
+      kind: "failed",
+      source,
+      accountId: read.accountId,
+    });
     throw new ConnectionExpiredError(source.provider);
   }
   const { data, deferred } = built;
@@ -545,6 +571,13 @@ async function readAndCacheList(
   const interrupted = built.snapshot.interrupted === true;
   const resume = { interrupted, ticket: queue.ticket };
   if (signal.aborted) return { data, cachedAt, generation: null, ...resume };
+  read.onSourceRead?.({
+    kind: "built",
+    source,
+    connection,
+    built,
+    finishedAt: cachedAt.getTime(),
+  });
   let storedAt = built.snapshot.fetchedAt ?? cachedAt.getTime();
   if (deferred > 0 || interrupted) {
     const age = Math.max(
@@ -1395,6 +1428,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
           allowConnection: read.allowConnection,
           policy: read.policy,
           onNewTitles: read.onNewTitles,
+          onSourceRead: read.onSourceRead,
           earlyPage: singleCatalog ? read.earlyPage : undefined,
           overlapPublish:
             singleCatalog &&
