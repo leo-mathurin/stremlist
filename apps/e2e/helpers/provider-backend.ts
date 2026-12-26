@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-export interface ProviderBackend {
+interface ProviderBackend {
   url: string;
   stop: () => Promise<void>;
 }
