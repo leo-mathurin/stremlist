@@ -1,11 +1,12 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useNavigate } from "react-router";
+import { useNavigate, useNavigation } from "react-router";
 import { ArrowRight, Loader2 } from "lucide-react";
 import { parseSourceLink } from "@stremlist/shared/providers";
 import type { ParsedSourceLink } from "@stremlist/shared/providers";
 import { api } from "@/lib/api";
 import { findLegacyInstall } from "@/lib/legacy-install";
 import type { LegacyInstallLookup } from "@/lib/legacy-install";
+import { preloadConfigure } from "@/lib/pages";
 import {
   detectedLinkHint,
   extractAccountKey,
@@ -53,6 +54,7 @@ async function checkLegacyInstall(input: string, detected: ParsedSourceLink) {
  */
 export default function HomeEntry() {
   const navigate = useNavigate();
+  const opening = useNavigation().location?.pathname === "/configure";
   const linkId = useId();
   const addonId = useId();
   const [link, setLink] = useState("");
@@ -61,6 +63,7 @@ export default function HomeEntry() {
   const [addonError, setAddonError] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
+  const busy = checking || opening;
   const [found, setFound] = useState<string | null>(null);
   const addonInput = useRef<HTMLInputElement>(null);
 
@@ -83,7 +86,7 @@ export default function HomeEntry() {
 
   const start = async () => {
     const trimmed = link.trim();
-    if (checking) return;
+    if (checking || opening) return;
     if (pastedAccount && !detected) {
       openAccount(pastedAccount);
       return;
@@ -127,7 +130,11 @@ export default function HomeEntry() {
   };
 
   return (
-    <div className="space-y-5">
+    <div
+      className="space-y-5"
+      onPointerEnter={preloadConfigure}
+      onFocus={preloadConfigure}
+    >
       <form
         onSubmit={(event) => {
           event.preventDefault();
@@ -152,9 +159,9 @@ export default function HomeEntry() {
               spellCheck={false}
               className="min-w-0 flex-1 bg-transparent px-4 py-3 text-cloud outline-none placeholder:text-white/40"
             />
-            <Button type="submit" size="pill-xl" aria-busy={checking}>
+            <Button type="submit" size="pill-xl" aria-busy={busy}>
               {link.trim() ? "Add this list" : "Build my Stremlist"}
-              {checking ? (
+              {busy ? (
                 <Loader2 className="size-4 animate-spin" />
               ) : (
                 <ArrowRight className="size-4" />
@@ -179,9 +186,11 @@ export default function HomeEntry() {
               <Button
                 type="button"
                 size="pill-lg"
+                aria-busy={opening}
                 onClick={() => openAccount(found, { entry: "home" })}
               >
                 Open my Stremlist
+                {opening && <Loader2 className="size-4 animate-spin" />}
               </Button>
               <Button
                 type="button"
@@ -238,8 +247,14 @@ export default function HomeEntry() {
               spellCheck={false}
               className="min-w-0 flex-1 rounded-full bg-white/10 px-4 py-2.5 text-sm text-cloud outline-none ring-1 ring-transparent placeholder:text-white/40 focus:ring-brand/60"
             />
-            <Button type="submit" variant="outline-dark" size="pill-lg">
+            <Button
+              type="submit"
+              variant="outline-dark"
+              size="pill-lg"
+              aria-busy={opening}
+            >
               Open
+              {opening && <Loader2 className="size-4 animate-spin" />}
             </Button>
           </div>
           {addonError ? (

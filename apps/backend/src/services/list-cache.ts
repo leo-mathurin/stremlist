@@ -56,6 +56,8 @@ export type SourceMeta = StremioMeta &
     latestEpisodeAt?: string;
     nextEpisodeRuntimeMinutes?: number;
     enrichedAt?: string;
+    /** The details come from Cinemeta because IMDb failed. */
+    fallbackDetails?: true;
   };
 
 /** The canonical Catalog of one Source list, as the cache keeps it. */
@@ -133,9 +135,14 @@ function isValidCatalogMeta(value: unknown) {
   return true;
 }
 
+/** The Titles of a stored Catalog. */
+export const sourceMetasSchema = z.array(
+  z.custom<SourceMeta>(isValidCatalogMeta),
+);
+
 const catalogObjectSchema = z.object({
   version: z.literal(CACHE_FORMAT_VERSION),
-  metas: z.array(z.custom<SourceMeta>(isValidCatalogMeta)),
+  metas: sourceMetasSchema,
 });
 
 type CatalogObject = z.infer<typeof catalogObjectSchema>;

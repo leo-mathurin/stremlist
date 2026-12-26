@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import type {
@@ -35,6 +36,8 @@ const PASTE = "Paste a link to a watchlist or list";
 const NEEDS_REINSTALL = "These changes need a reinstall.";
 const LIST_LINK = "https://www.imdb.com/list/ls99887766/";
 const IMDB_REQUEST = {
+  firstTitles: true,
+  posterLookup: null,
   provider: "imdb",
   sortOption: "added_at-asc",
   displayMode: "split",
@@ -118,6 +121,43 @@ test("the preview follows the sort and Show of the List", async ({
   await expect(screen.getByRole("heading", /^TV shows/)).not.toBeVisible();
   await expect(screen.getByText(NEEDS_REINSTALL)).toBeVisible();
   expect(submissions).toHaveLength(0);
+});
+
+test("a setting updates the preview at once, and quick changes ask only for the last", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await captureConfig(browser);
+  const requests = await routePreview(browser, (request) => previewOf(request));
+  await app.open(`/configure?account=${accountId}`);
+  await screen.getByRole("button", "Settings for Test catalog").tap();
+  await expect(screen.getByRole("radio", "Movies only")).toBeVisible();
+
+  await browser.evaluate(async () => {
+    const pause = (ms: number) =>
+      new Promise((resolve) => setTimeout(resolve, ms));
+    const choose = (label: string) =>
+      document
+        .querySelector<HTMLElement>(`input[type=radio][aria-label="${label}"]`)
+        ?.click();
+    document
+      .querySelector<HTMLElement>('[aria-label="Preview Test catalog"]')
+      ?.click();
+    while (!document.body.innerText.includes("The Godfather")) await pause(5);
+    choose("Movies only");
+    await pause(50);
+    choose("TV shows only");
+    await pause(50);
+    choose("Together");
+    return null;
+  });
+  await expect.poll(() => requests.at(-1)?.displayMode).toBe("mixed");
+  expect(requests.map((request) => request.displayMode)).toEqual([
+    "split",
+    "movie",
+    "mixed",
+  ]);
 });
 
 test("Unresolved entries are listed, with the ones not checked yet", async ({
@@ -307,6 +347,75 @@ function catalogsOf(
     })),
   );
 }
+
+test("the first titles show while the rest of the List is still being read", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await captureConfig(browser);
+  let finish = () => {};
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (part: Buffer) => (body += part.toString()));
+    request.on("end", () => {
+      const parsed: unknown = JSON.parse(body);
+      if (!isPreviewRequest(parsed)) throw new Error("not a preview request");
+      const catalogs = catalogsOf(parsed, {
+        "movie:main": { total: 30, titles: MOVIES },
+      });
+      response.writeHead(200, {
+        "Content-Type": "application/x-ndjson",
+        "Access-Control-Allow-Origin": "*",
+      });
+      const first = catalogs.map(({ type, preset, titles }) => ({
+        type,
+        preset,
+        titles,
+      }));
+      response.write(`${JSON.stringify({ partial: true, catalogs: first })}\n`);
+      finish = () => {
+        const whole = previewOf(parsed, {
+          titleCount: 30,
+          typeCounts: { movie: 30, series: 0 },
+          catalogs,
+        });
+        response.end(`${JSON.stringify(whole)}\n`);
+      };
+    });
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no port");
+    await browser.route(`${backend}/lists/preview`, (route) =>
+      route.continue({ url: `http://127.0.0.1:${address.port}/` }),
+    );
+    await app.open(`/configure?account=${accountId}`);
+    await screen.getByRole("button", "Preview Test catalog").tap();
+
+    await expect(screen.getByText("The Godfather")).toBeVisible();
+    await expect(screen.getByText("Loading the rest")).toBeVisible();
+    await expect(screen.getByRole("heading", /^Movies$/)).toBeVisible();
+    await expect(
+      screen.getByText("This list has no TV shows", { exact: false }),
+    ).not.toBeVisible();
+
+    finish();
+    await expect(
+      screen.getByRole("heading", /^Movies\s*30 titles$/),
+    ).toBeVisible();
+    await expect(screen.getByText("Loading the rest")).not.toBeVisible();
+    await expect(
+      screen.getByText("This list has no TV shows", { exact: false }),
+    ).toBeVisible();
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
 
 test("the preview shows a loading state, then every Catalog with its empty hints", async ({
   app,

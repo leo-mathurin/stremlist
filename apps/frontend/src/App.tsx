@@ -1,32 +1,12 @@
-import { useMemo } from "react";
-import {
-  createBrowserRouter,
-  createRoutesFromElements,
-  Outlet,
-  Route,
-  RouterProvider,
-  ScrollRestoration,
-  useLocation,
-} from "react-router";
+import { useEffect, type ReactNode } from "react";
+import { Outlet, ScrollRestoration } from "react-router";
 import { Analytics } from "@vercel/analytics/react";
 import { Toaster } from "sonner";
 import { CircleCheck, CircleX, Info, TriangleAlert } from "lucide-react";
-import Home from "./pages/Home";
-import Terms from "./pages/Terms";
-import Changelog from "./pages/Changelog";
-import Configure from "./pages/Configure";
-import ConnectReturn from "./pages/ConnectReturn";
-import NotFound from "./pages/NotFound";
-import { parseConnectAnswer } from "./lib/connections";
+import { replayEarlyInput } from "./lib/early-input";
 
-function ConfigureRoute() {
-  const { hash } = useLocation();
-  const answer = useMemo(() => parseConnectAnswer(hash), [hash]);
-  if (answer) return <ConnectReturn answer={answer} />;
-  return <Configure />;
-}
-
-function RootLayout() {
+/** What every page shares. */
+export function RootLayout() {
   return (
     <>
       <Outlet />
@@ -35,22 +15,12 @@ function RootLayout() {
   );
 }
 
-const router = createBrowserRouter(
-  createRoutesFromElements(
-    <Route element={<RootLayout />}>
-      <Route path="/" element={<Home />} />
-      <Route path="/terms" element={<Terms />} />
-      <Route path="/changelog" element={<Changelog />} />
-      <Route path="/configure" element={<ConfigureRoute />} />
-      <Route path="*" element={<NotFound />} />
-    </Route>,
-  ),
-);
-
-export default function App() {
+/** The app around its router: the browser's, or the build's static one. */
+export default function App({ children }: { children: ReactNode }) {
+  useEffect(replayEarlyInput, []);
   return (
     <>
-      <RouterProvider router={router} />
+      {children}
       <Toaster
         position="bottom-left"
         closeButton

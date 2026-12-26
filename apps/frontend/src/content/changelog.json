@@ -1,5 +1,149 @@
 [
   {
+    "version": "v2.31.24",
+    "date": "December 26, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "The website opens up to a second sooner on slow connections."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Home, Changelog and Terms show up to 10x sooner on slow phones."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Your lists show sooner on the configure page."
+      }
+    ]
+  },
+  {
+    "version": "v2.31.23",
+    "date": "December 26, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "List previews show their first titles much sooner, even for very long lists."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Charts such as Trakt Trending or IMDb Top 250 appear up to 10x sooner when you add them."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Previews of long IMDb lists show their first titles up to 3x sooner."
+      }
+    ]
+  },
+  {
+    "version": "v2.31.22",
+    "date": "December 26, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "New lists of more than 100 titles open sooner."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Changing the sort of a list preview is faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Previews of your saved lists open faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "New Letterboxd lists load several times faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "The preview of a new IMDb list comes sooner after you add it."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "IMDb lists open faster and are more often up to date when you start Stremio."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "List previews with recent movies open up to a second faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "New lists with recent movies open about twice as fast."
+      }
+    ]
+  },
+  {
+    "version": "v2.31.21",
+    "date": "December 26, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Expired IMDb lists open from the saved copy when IMDb is slow."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "The Configure page loads and responds faster when you have many lists."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Trakt lists with more than 500 titles load faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Lists and previews with over 3,500 IMDb titles load 2 to 4 times faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Scrolling past the top panel on a phone no longer freezes the page for a moment."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "After you connect a service, all its lists load together instead of one by one."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Your lists from one service no longer wait for a slow one before you can add them."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Lists that hide watched shows open several times faster and no longer miss some shows."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Opening many Trakt lists together no longer stalls for several seconds."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Previews follow a new sort order or filter about 0.3 seconds sooner."
+      }
+    ]
+  },
+  {
     "version": "v2.31.19",
     "date": "December 25, 2026",
     "changes": [
