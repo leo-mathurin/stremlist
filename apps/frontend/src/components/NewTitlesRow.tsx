@@ -17,7 +17,7 @@ import {
   newTitlesSort,
   newTitlesTitle,
 } from "@/lib/new-titles";
-import { cn, formatRelativeTime } from "@/lib/utils";
+import { cn, count, formatRelativeTime } from "@/lib/utils";
 import { Collapsible, CollapsibleContent } from "@/components/ui/collapsible";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -35,14 +35,10 @@ import CatalogPreview from "./CatalogPreview";
 import { DisplayModeField } from "./DisplayModeField";
 import { CatalogOrderControls, RowActions } from "./ListRowParts";
 
-function plural(count: number, one: string, other: string) {
-  return `${count.toLocaleString("en")} ${count === 1 ? one : other}`;
-}
-
 function summaryLine(summary: NewTitlesSummary | null, now: number) {
   if (!summary) return "From your other lists";
   if (summary.detected === 0) return "Nothing detected yet";
-  return `${plural(summary.detected, "title", "titles")} detected, the latest ${formatRelativeTime(summary.latestDetectedAt, now)}`;
+  return `${count(summary.detected, "title", "titles")} detected, the latest ${formatRelativeTime(summary.latestDetectedAt, now)}`;
 }
 
 function SummaryLine({ summary }: { summary: NewTitlesSummary | null }) {
@@ -221,7 +217,7 @@ export default function NewTitlesRow({
               not count. Dates show when Stremlist detected a title, which can
               be later than when you added it.
               {waiting > 0 &&
-                ` Stremlist could not read ${plural(waiting, "list", "lists")} in full yet, so it cannot compare ${waiting === 1 ? "it" : "them"}.`}
+                ` Stremlist could not read ${count(waiting, "list", "lists")} in full yet, so it cannot compare ${waiting === 1 ? "it" : "them"}.`}
             </p>
             <div className="flex flex-wrap gap-3">
               <div className="min-w-0 flex-[2_1_11rem]">

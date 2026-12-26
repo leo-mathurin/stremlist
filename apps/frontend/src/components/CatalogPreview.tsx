@@ -37,8 +37,7 @@ import {
   countCatalogFilters,
 } from "@stremlist/shared/catalog-settings";
 import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
-import { DISPLAY_MODE_OPTIONS } from "@stremlist/shared/constants";
-import type { DisplayMode, TitleType } from "@stremlist/shared/constants";
+import type { DisplayMode } from "@stremlist/shared/constants";
 import { isMergedList, listSources } from "@stremlist/shared/list-merge";
 import { joinProviderLabels } from "@stremlist/shared/providers";
 import type { SourceId } from "@stremlist/shared/providers";
@@ -55,7 +54,7 @@ import { useCatalogTitles } from "@/hooks/useCatalogTitles";
 import { useNow } from "@/hooks/useNow";
 import { previewQueueMessage, queueProgress } from "@/lib/provider-queue";
 import type { QueueWait } from "@/lib/provider-queue";
-import { cn } from "@/lib/utils";
+import { cn, count } from "@/lib/utils";
 
 const UNRESOLVED_COLLAPSED = 5;
 const DIALOG_CHUNK = 60;
@@ -71,16 +70,6 @@ const TYPE_NOUNS = {
   series: { one: "TV show", other: "TV shows" },
 } as const;
 const OTHER_TYPE = { movie: "series", series: "movie" } as const;
-
-function count(value: number, one: string, other: string) {
-  return `${value.toLocaleString("en")} ${value === 1 ? one : other}`;
-}
-
-function showOnlyLabel(type: TitleType) {
-  const option = DISPLAY_MODE_OPTIONS.find((entry) => entry.value === type);
-  if (!option) throw new Error(`No Show option for ${type}.`);
-  return option.label;
-}
 
 function catalogLabel(row: CatalogPreviewRow) {
   const preset = CATALOG_PRESETS.find((entry) => entry.id === row.preset);
@@ -446,7 +435,7 @@ function PreviewBody({
             )}{" "}
             {newTitles ? "detected" : "of this list"}{" "}
             {hiddenCount === 1 ? "does" : "do"} not show, because Show is set to{" "}
-            {showOnlyLabel(shownType)}.
+            {TYPE_LABELS[shownType]} only.
           </p>
         )}
 
@@ -544,7 +533,7 @@ function CatalogRow({
               : typeCounts[row.type] === 0
                 ? `This list has no ${nouns.other}, so this catalog stays empty in Stremio.${
                     typeCounts[OTHER_TYPE[row.type]] > 0
-                      ? ` Set Show to ${showOnlyLabel(OTHER_TYPE[row.type])} in Settings to remove it.`
+                      ? ` Set Show to ${TYPE_LABELS[OTHER_TYPE[row.type]]} only in Settings to remove it.`
                       : ""
                   }`
                 : filtered
@@ -610,7 +599,6 @@ function posterCandidates(
   return [
     ...new Set([
       choosePoster(title.id, posters, { posterSource, rpdbApiKey }),
-      choosePoster(title.id, posters, { posterSource }),
       title.poster,
     ]),
   ].filter((poster): poster is string => poster !== null);
@@ -764,13 +752,11 @@ function CatalogTitlesContent({
 
   return (
     <>
-      <div className="flex items-start justify-between gap-3 border-b border-black/5 py-3 pr-12 pl-4 sm:pr-12 sm:pl-5">
-        <div className="min-w-0">
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            {catalogLabel(row)} · {count(total, "title", "titles")}
-          </DialogDescription>
-        </div>
+      <div className="border-b border-black/5 py-3 pr-12 pl-4 sm:pr-12 sm:pl-5">
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>
+          {catalogLabel(row)} · {count(total, "title", "titles")}
+        </DialogDescription>
       </div>
       <div
         ref={scroller}
@@ -956,7 +942,7 @@ function UnresolvedRow({ entry }: { entry: PreviewUnresolvedEntry }) {
 function WatchedPoster({ title }: { title: PreviewTitle }) {
   const [failed, setFailed] = useState(false);
   return (
-    <span className="flex aspect-[2/3] h-full shrink-0 items-center justify-center overflow-hidden rounded-sm bg-cloud ring-1 ring-black/10 ring-inset">
+    <span className="flex aspect-[2/3] h-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-cloud ring-1 ring-black/10 ring-inset">
       {title.poster && !failed ? (
         <img
           src={title.poster}
@@ -1033,9 +1019,7 @@ function WatchSummary({
                     key={title.id}
                     className="flex min-w-0 items-center gap-2.5"
                   >
-                    <span className="h-12 shrink-0">
-                      <WatchedPoster title={title} />
-                    </span>
+                    <WatchedPoster title={title} />
                     <div className="min-w-0">
                       <p
                         className="line-clamp-2 text-xs leading-snug font-semibold text-ink"

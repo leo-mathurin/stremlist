@@ -1,5 +1,5 @@
 import {
-  DISPLAY_MODE_OPTIONS,
+  DISPLAY_MODES,
   IMDB_RATINGS_REF_PATTERN,
   IMDB_WATCHLIST_SOURCE_ID_PATTERN,
   SORT_OPTIONS,
@@ -41,16 +41,7 @@ import { getListSyncStatuses } from "./sync-status";
 
 export const providerParam = z.enum(PROVIDER_IDS);
 
-const [firstSortOption, ...otherSortOptions] = SORT_OPTIONS;
-const sortOptionValues: [string, ...string[]] = [
-  firstSortOption.value,
-  ...otherSortOptions.map((o) => o.value),
-];
-const [firstDisplayMode, ...otherDisplayModes] = DISPLAY_MODE_OPTIONS;
-const displayModeValues = [
-  firstDisplayMode.value,
-  ...otherDisplayModes.map((o) => o.value),
-] as const;
+const sortOptionValues: string[] = SORT_OPTIONS.map(({ value }) => value);
 
 /** One List as the configure page submits it. */
 export const listBody = z.object({
@@ -63,7 +54,7 @@ export const listBody = z.object({
     .max(60, "Catalog titles must be 60 characters or fewer.")
     .optional(),
   sortOption: z.enum(sortOptionValues),
-  displayMode: z.enum(displayModeValues).optional(),
+  displayMode: z.enum(DISPLAY_MODES).optional(),
   position: z.number().int().min(0).optional(),
   catalogSettings: catalogSettingsSchema.optional(),
   sourceLabel: z.string().trim().max(60).optional(),
@@ -262,7 +253,7 @@ export async function normalizeLists(
     });
   }
   const problem = accountListsProblem(normalized);
-  if (problem) throw new ConfigError(problem.message);
+  if (problem) throw new ConfigError(problem);
   for (const input of normalized) {
     const mergeProblem = listMergeProblem(input);
     if (mergeProblem) throw new ConfigError(mergeProblem);
