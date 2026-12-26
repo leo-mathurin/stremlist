@@ -1,15 +1,31 @@
 import { useEffect, type RefObject } from "react";
 
+/**
+ * Colors the page edges next to Safari's bars like the content behind them.
+ * It sets the colors on the four elements that show them: a custom property on
+ * the root makes the browser restyle every element of the page.
+ */
 export function useSafariEdges(panelRef: RefObject<HTMLElement | null>) {
   useEffect(() => {
     const panel = panelRef.current;
     if (!panel) return;
 
     const root = document.documentElement;
-    const properties = ["--edge-top-background", "--edge-bottom-background"];
-    const previous = properties.map((name) => ({
-      value: root.style.getPropertyValue(name),
-      priority: root.style.getPropertyPriority(name),
+    const topEdge = document.querySelector<HTMLElement>(".edge-top");
+    const bottomEdge = document.querySelector<HTMLElement>(".edge-bottom");
+    const targets = {
+      top: [
+        { style: root.style, property: "background-color" },
+        { style: topEdge?.style, property: "--edge-top-background" },
+      ],
+      bottom: [
+        { style: document.body.style, property: "background-color" },
+        { style: bottomEdge?.style, property: "--edge-bottom-background" },
+      ],
+    };
+    const previous = [...targets.top, ...targets.bottom].map((target) => ({
+      ...target,
+      value: target.style?.getPropertyValue(target.property) ?? "",
     }));
     const theme = document.querySelector<HTMLMetaElement>(
       'meta[name="theme-color"]',
@@ -17,8 +33,8 @@ export function useSafariEdges(panelRef: RefObject<HTMLElement | null>) {
     const previousTheme = theme?.content;
     const mobile = window.matchMedia("(max-width: 1023px)");
     const viewport = window.visualViewport;
-    const topEdge = document.querySelector(".edge-top");
-    const bottomEdge = document.querySelector(".edge-bottom");
+    let topColor = "";
+    let bottomColor = "";
     let frame = 0;
 
     const update = () => {
@@ -41,10 +57,19 @@ export function useSafariEdges(panelRef: RefObject<HTMLElement | null>) {
             parseFloat(bottomStyle.height) + parseFloat(bottomStyle.bottom),
           )
         : 5;
-      const topColor = colorAt(top + topInset);
-      root.style.setProperty(properties[0], topColor);
-      root.style.setProperty(properties[1], colorAt(bottom - bottomInset - 1));
-      if (theme) theme.content = topColor;
+      const nextTop = colorAt(top + topInset);
+      const nextBottom = colorAt(bottom - bottomInset - 1);
+      if (nextTop !== topColor) {
+        topColor = nextTop;
+        for (const { style, property } of targets.top)
+          style?.setProperty(property, nextTop);
+        if (theme) theme.content = nextTop;
+      }
+      if (nextBottom !== bottomColor) {
+        bottomColor = nextBottom;
+        for (const { style, property } of targets.bottom)
+          style?.setProperty(property, nextBottom);
+      }
     };
     const schedule = () => {
       cancelAnimationFrame(frame);
@@ -70,11 +95,8 @@ export function useSafariEdges(panelRef: RefObject<HTMLElement | null>) {
       mobile.removeEventListener("change", schedule);
       viewport?.removeEventListener("resize", schedule);
       viewport?.removeEventListener("scroll", schedule);
-      properties.forEach((name, index) => {
-        const { value, priority } = previous[index];
-        if (value) root.style.setProperty(name, value, priority);
-        else root.style.removeProperty(name);
-      });
+      for (const { style, property, value } of previous)
+        style?.setProperty(property, value);
       if (theme && previousTheme !== undefined) theme.content = previousTheme;
     };
   }, [panelRef]);
