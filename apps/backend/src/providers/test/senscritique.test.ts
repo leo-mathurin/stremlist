@@ -1,4 +1,3 @@
-import { parseSourceLink } from "@stremlist/shared/providers";
 import { http } from "msw";
 import {
   afterEach,
@@ -459,27 +458,10 @@ describe("SensCritique fetchSource", () => {
 });
 
 describe("SensCritique validateSource", () => {
-  it("normalizes the username and suggests a title", async () => {
-    handler = () => ({
-      data: {
-        user: {
-          username: "Sergent_Pepper",
-          settings: { privacyProfile: false },
-        },
-      },
-    });
-    await expect(
-      senscritiqueProvider.validateSource("users/sergent_pepper/wishes", ctx),
-    ).resolves.toEqual({
-      ok: true,
-      ref: "users/Sergent_Pepper/wishes",
-      suggestedTitle: "Sergent_Pepper's wishlist",
-      defaultDisplayMode: "split",
-    });
-  });
-
   it.each([
+    ["wishes", "wishlist"],
     ["done", "watched"],
+    ["done/2024", "watched in 2024"],
     ["rated", "ratings"],
     ["recommend", "favorites"],
     ["current", "in progress"],
@@ -499,28 +481,6 @@ describe("SensCritique validateSource", () => {
       ok: true,
       ref: `users/Sergent_Pepper/${name}`,
       suggestedTitle: `Sergent_Pepper's ${noun}`,
-      defaultDisplayMode: "split",
-    });
-  });
-
-  it("keeps the year of the done collection", async () => {
-    handler = () => ({
-      data: {
-        user: {
-          username: "Sergent_Pepper",
-          settings: { privacyProfile: false },
-        },
-      },
-    });
-    await expect(
-      senscritiqueProvider.validateSource(
-        "users/sergent_pepper/done/2024",
-        ctx,
-      ),
-    ).resolves.toEqual({
-      ok: true,
-      ref: "users/Sergent_Pepper/done/2024",
-      suggestedTitle: "Sergent_Pepper's watched in 2024",
       defaultDisplayMode: "split",
     });
   });
@@ -673,10 +633,6 @@ describe("productToEntry", () => {
       ).toBe(year);
     },
   );
-
-  it.each([2, 3])("skips universe %i (books, games, music)", (universe) => {
-    expect(productToEntry(product(1, { universe }))).toBeNull();
-  });
 
   it("gives the resolver a SensCritique key", () => {
     expect(
@@ -960,55 +916,5 @@ describe("TMDB search match", () => {
     };
     await expect(matchOnTmdb(series)).resolves.toBe("tt1266020");
     await expect(matchOnTmdb({ ...series, directors: [] })).resolves.toBeNull();
-  });
-});
-
-describe("parseSourceLink for SensCritique", () => {
-  const wishes = {
-    sourceRef: "users/Sergent_Pepper/wishes",
-    kind: "watchlist",
-    suggestedTitle: "Sergent_Pepper's wishlist",
-  };
-  const done = {
-    sourceRef: "users/Sergent_Pepper/done",
-    kind: "history",
-    suggestedTitle: "Sergent_Pepper's watched",
-  };
-
-  it.each([
-    ["https://www.senscritique.com/Sergent_Pepper", wishes],
-    [
-      "https://www.senscritique.com/Sergent_Pepper/collection?action=WISH&universe=1",
-      wishes,
-    ],
-    ["senscritique.com/Sergent_Pepper/listes", wishes],
-    [
-      "https://www.senscritique.com/Sergent_Pepper/collection?action=DONE&universe=1",
-      done,
-    ],
-    [
-      "https://www.senscritique.com/films/tops/top111",
-      { sourceRef: "top111-movies", kind: "chart" },
-    ],
-    [
-      "https://www.senscritique.com/liste/les_arcanes_du_blockbuster/369869",
-      { sourceRef: "lists/369869", kind: "list" },
-    ],
-  ])("parses %s", (link, expected) => {
-    expect(parseSourceLink(link)).toMatchObject({
-      provider: "senscritique",
-      ...expected,
-    });
-  });
-
-  it.each([
-    "https://www.senscritique.com/film/pacific_rim/473747",
-    "https://www.senscritique.com/serie/generation_kill/149118",
-    "https://www.senscritique.com/films",
-    "https://www.senscritique.com/liste/no-id",
-    "https://www.senscritique.com/Sergent_Pepper/collection?action=SHOPPING_LIST",
-    "https://www.senscritique.com/",
-  ])("does not parse %s as a SensCritique Source list", (link) => {
-    expect(parseSourceLink(link)?.provider === "senscritique").toBe(false);
   });
 });

@@ -163,7 +163,7 @@ export async function seedList(accountId: string, list: SeedListInput) {
   return id;
 }
 
-function encryptToken(plaintext: string) {
+export function encryptToken(plaintext: string) {
   const iv = randomBytes(12);
   const cipher = createCipheriv(
     "aes-256-gcm",
@@ -186,8 +186,6 @@ export async function seedConnection(
     accessToken?: string;
     refreshToken?: string | null;
     expiresAt?: Date | null;
-    /** The callback of the authorization; refreshes send it again. */
-    redirectUri?: string;
     /** Since when the Provider refuses it (the renewal mark). */
     needsRenewalSince?: Date;
   } = {},
@@ -202,8 +200,7 @@ export async function seedConnection(
       account_id: accountId,
       provider,
       provider_username: username,
-      redirect_uri:
-        options.redirectUri ?? `${BACKEND_URL}/oauth/${provider}/callback`,
+      redirect_uri: `${BACKEND_URL}/oauth/${provider}/callback`,
       access_token: encryptToken(options.accessToken ?? "fixture-access-token"),
       refresh_token: refreshToken ? encryptToken(refreshToken) : null,
       expires_at: expiresAt?.toISOString() ?? null,

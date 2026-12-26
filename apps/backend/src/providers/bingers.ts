@@ -12,6 +12,7 @@ import {
   providerFetchJson,
   RateLimiter,
 } from "./http";
+import { oldestFirst } from "./listing";
 import { oauthClient, revokeToken } from "./oauth-app";
 import { readPages } from "./paging";
 import type {
@@ -27,6 +28,7 @@ import type {
 } from "./types";
 import {
   ActionRefusedError,
+  requireConnection,
   SourceUnavailableError,
   targetEpisodes,
   UnknownTitleError,
@@ -484,21 +486,6 @@ const LIBRARY_SOURCES = {
   "me/library": { test: () => true, date: followed },
 } satisfies Record<string, LibrarySource>;
 
-function time(at: string | null | undefined) {
-  const parsed = at ? Date.parse(at) : Number.NaN;
-  return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
-}
-
-function oldestFirst(
-  rows: LibraryRow[],
-  date: (row: LibraryRow) => string | null | undefined,
-) {
-  return rows
-    .map((row, index) => ({ row, index, at: time(date(row)) }))
-    .sort((a, b) => (a.at === b.at ? a.index - b.index : a.at < b.at ? -1 : 1))
-    .map(({ row }) => row);
-}
-
 async function readLibrarySource(
   connection: ConnectionAccess,
   source: LibrarySource,
@@ -597,22 +584,12 @@ function parseRef(ref: string) {
   return null;
 }
 
-function requireConnection(ctx: ProviderContext) {
-  if (!ctx.connection) {
-    throw new SourceUnavailableError(
-      "needs_connection",
-      "Bingers lists need a Connection",
-    );
-  }
-  return ctx.connection;
-}
-
 async function fetchSource(ref: string, ctx: ProviderContext) {
   const parsed = parseRef(ref);
   if (!parsed) {
     throw new SourceUnavailableError("not_found", `Unknown Bingers ref ${ref}`);
   }
-  const connection = requireConnection(ctx);
+  const connection = requireConnection(ctx, "Bingers lists need a Connection");
   switch (parsed.kind) {
     case "library":
       return readLibrarySource(connection, parsed.source);
@@ -774,7 +751,6 @@ async function performWatchlist(
           ? "you started this show"
           : "it is already in your Bingers library");
       throw new ActionRefusedError(
-        "bingers",
         `Bingers did not add it to your watchlist, because ${reason}.`,
       );
     }

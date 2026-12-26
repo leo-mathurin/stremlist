@@ -137,33 +137,7 @@ describe("the Watch tracking cron", () => {
     vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
     rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
     seedConnection("sl_watcher", "mdblist");
-    let claimed = false;
-    rpcHandlers.set("claim_watch_writes", (args) => {
-      if (claimed || args.p_provider !== "simkl" || !args.p_exclude)
-        return { data: [], error: null };
-      claimed = true;
-      const rows = Array.from({ length: 105 }, (_, index) => ({
-        id: index + 1,
-        kind: "watched",
-        account_id: "sl_watcher",
-        provider: "mdblist",
-        imdb_id: "tt4644488",
-        item_type: "series",
-        season: 1,
-        episode: index + 1,
-        watched_at: "2026-11-24T20:40:00.000Z",
-        attempts: 0,
-        first_failed_at: null,
-        uncertain: false,
-      }));
-      for (const row of rows)
-        db.getTable("watch_writes").push({
-          ...row,
-          lease_token: args.p_lease_token,
-        });
-      return { data: rows, error: null };
-    });
-    rpcHandlers.set("finish_watch_writes", () => ({ data: null, error: null }));
+    claimEpisodes("mdblist", 0, false, 105);
     server.use(
       http.get(
         "https://v3-cinemeta.strem.io/meta/series/:file",
@@ -314,9 +288,7 @@ describe("the Watch tracking cron", () => {
   it("sends no ping for a step that only lost its connection to a reset", async () => {
     const heartbeat = "https://uptime.betterstack.com/api/v1/heartbeat/watch";
     vi.stubEnv("BETTERSTACK_HEARTBEAT_URL_WATCH", heartbeat);
-    const reset =
-      "TypeError: ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
-    rpcHandlers.set("watch_cron_preflight", () => rpcError(reset));
+    rpcHandlers.set("watch_cron_preflight", () => rpcError(RESET));
     rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
 
     const report = await runWatchCron();
@@ -324,7 +296,7 @@ describe("the Watch tracking cron", () => {
     expect(report).toMatchObject({
       ok: false,
       errors: [],
-      resets: [`preflight: ${reset}`],
+      resets: [`preflight: ${RESET}`],
     });
     expect(heartbeats).toEqual([]);
 
@@ -336,7 +308,7 @@ describe("the Watch tracking cron", () => {
       {
         url: `${heartbeat}/fail`,
         method: "POST",
-        body: `simkl writes: canceling statement due to lock timeout\npreflight: ${reset}`,
+        body: `simkl writes: canceling statement due to lock timeout\npreflight: ${RESET}`,
       },
     ]);
   });
@@ -801,14 +773,19 @@ describe("the Watch tracking cron preflight", () => {
 const RESET =
   "TypeError: ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
 
-function claimEpisodes(provider: string, attempts: number, separate = false) {
+function claimEpisodes(
+  provider: string,
+  attempts: number,
+  separate = false,
+  count = 6,
+) {
   let claimed = false;
   rpcHandlers.set("claim_watch_writes", (args) => {
     const simkl = provider === "simkl";
     if (claimed || args.p_provider !== "simkl" || args.p_exclude === simkl)
       return { data: [], error: null };
     claimed = true;
-    const rows = Array.from({ length: 6 }, (_, index) => ({
+    const rows = Array.from({ length: count }, (_, index) => ({
       id: index + 1,
       kind: "watched",
       account_id: "sl_watcher",

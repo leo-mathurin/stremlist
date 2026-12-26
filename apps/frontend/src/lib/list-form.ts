@@ -6,7 +6,6 @@ import type { DisplayMode } from "@stremlist/shared/constants";
 import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import type { ListSource } from "@stremlist/shared/list-merge";
 import { listSources, sourceKey } from "@stremlist/shared/list-merge";
-import { listTitle } from "@stremlist/shared/manifest-catalogs";
 import type { ProviderId } from "@stremlist/shared/providers";
 import type { ConfigList } from "@stremlist/shared/stremio.types";
 
@@ -83,14 +82,6 @@ export function listPayload(rows: ListFormRow[]) {
     mergedSources: list.mergedSources,
     sourceLabel: list.sourceLabel,
   }));
-}
-
-/**
- * The title that a row shows: its own, or the name of its Source list. The
- * manifest names the List's Catalogs in Stremio with the same title.
- */
-export function rowTitle(row: ListFormRow) {
-  return listTitle(row);
 }
 
 /**

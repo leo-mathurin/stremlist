@@ -124,11 +124,8 @@ export const imdbProvider: ProviderAdapter = {
         throw error;
       }
       const reason = classifyImdbError(error);
-      if (reason) {
-        throw new SourceUnavailableError(
-          reason,
-          error instanceof Error ? error.message : String(error),
-        );
+      if (reason && error instanceof Error) {
+        throw new SourceUnavailableError(reason, error.message);
       }
       throw error;
     }

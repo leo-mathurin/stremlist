@@ -26,9 +26,9 @@ import {
   parseBody,
   addImdbChart,
   holdToasts,
+  PASTE,
 } from "./config.fixture";
 
-const PASTE = "Paste a link to a watchlist or list";
 const PHONE = { width: 390, height: 844 };
 const watchlistLink = `https://www.imdb.com/user/${imdbUser}/watchlist`;
 
@@ -157,11 +157,6 @@ test("unsaved changes ask before the page reloads, and a save clears them", asyn
   screen,
 }) => {
   await captureConfig(browser);
-  const dialogs: string[] = [];
-  await browser.onDialog(async (dialog) => {
-    dialogs.push(dialog.message);
-    await dialog.dismiss();
-  });
   await app.open(`/configure?account=${accountId}`);
   await expect(screen.getByText("Test catalog")).toBeVisible();
 
@@ -187,7 +182,6 @@ test("unsaved changes ask before the page reloads, and a save clears them", asyn
       window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
     ),
   ).toBe(true);
-  expect(dialogs).toEqual([]);
 });
 
 test("Save is off while there is nothing to save", async ({

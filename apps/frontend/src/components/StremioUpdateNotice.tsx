@@ -405,7 +405,7 @@ function OutdatedCard({
             type="button"
             variant="dark"
             size="pill-lg"
-            onClick={() => void stremio.retry()}
+            onClick={() => void stremio.update()}
           >
             Update Stremio now
           </Button>
@@ -473,16 +473,14 @@ function LinkCard({ stremio }: { stremio: StremioSync }) {
     );
   }
 
-  if (link.kind === "failed") {
+  if (link.kind === "failed" || link.kind === "expired") {
+    const copy = LINK_FAILURES[link.kind];
     return (
       <div className={ENTER}>
         <Alert size="card">
           <div>
-            <AlertTitle>Stremio did not give a code</AlertTitle>
-            <AlertDescription className="mt-0.5">
-              Stremio did not answer. Nothing changed in your Stremio account.
-              Try again in a moment.
-            </AlertDescription>
+            <AlertTitle>{copy.title}</AlertTitle>
+            <AlertDescription className="mt-0.5">{copy.body}</AlertDescription>
           </div>
           <div className="flex flex-wrap gap-2">
             <Button
@@ -491,41 +489,7 @@ function LinkCard({ stremio }: { stremio: StremioSync }) {
               size="pill-lg"
               onClick={() => void stremio.connect()}
             >
-              Try again
-            </Button>
-            <Button
-              type="button"
-              variant="soft"
-              size="pill-lg"
-              onClick={stremio.cancelLink}
-            >
-              Cancel
-            </Button>
-          </div>
-        </Alert>
-      </div>
-    );
-  }
-
-  if (link.kind === "expired") {
-    return (
-      <div className={ENTER}>
-        <Alert size="card">
-          <div>
-            <AlertTitle>The Stremio code expired</AlertTitle>
-            <AlertDescription className="mt-0.5">
-              Nothing changed in your Stremio account. Get a new code to try
-              again.
-            </AlertDescription>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="dark"
-              size="pill-lg"
-              onClick={() => void stremio.connect()}
-            >
-              Get a new code
+              {copy.action}
             </Button>
             <Button
               type="button"
@@ -592,6 +556,19 @@ function LinkCard({ stremio }: { stremio: StremioSync }) {
   );
 }
 
+const LINK_FAILURES = {
+  failed: {
+    title: "Stremio did not give a code",
+    body: "Stremio did not answer. Nothing changed in your Stremio account. Try again in a moment.",
+    action: "Try again",
+  },
+  expired: {
+    title: "The Stremio code expired",
+    body: "Nothing changed in your Stremio account. Get a new code to try again.",
+    action: "Get a new code",
+  },
+} as const;
+
 const FAILURES = {
   unavailable: {
     title: "Saved, but Stremio did not get the update",
@@ -626,7 +603,7 @@ function FailureCard({
       ? { label: "Install it again", run: () => void stremio.installAgain() }
       : reason === "signed-out" || !stremio.connection
         ? { label: "Connect Stremio again", run: () => void stremio.connect() }
-        : { label: "Try again", run: () => void stremio.retry() };
+        : { label: "Try again", run: () => void stremio.update() };
 
   return (
     <div className={ENTER}>

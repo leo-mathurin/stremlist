@@ -18,9 +18,6 @@ export default defineConfig({
       { name: "landmines-types", specifier: "@interfere/landmines/types" },
     ],
     ignorePatterns: [
-      "**/dist/**",
-      "**/coverage/**",
-      "**/test-results/**",
       ".agents/**",
       ".claude/**",
       "tools/oxlint/anti-slop/**",
@@ -194,14 +191,7 @@ export default defineConfig({
   fmt: {
     printWidth: 80,
     sortPackageJson: false,
-    ignorePatterns: [
-      "**/dist/**",
-      "**/node_modules",
-      "**/.turbo",
-      "**/coverage",
-      "apps/e2e/.e2e/**",
-      "tools/oxlint/anti-slop/**",
-    ],
+    ignorePatterns: ["apps/e2e/.e2e/**", "tools/oxlint/anti-slop/**"],
   },
   staged: {
     "*": "vp check --fix",

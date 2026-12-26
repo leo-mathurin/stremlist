@@ -27,9 +27,7 @@ export class StremioUnavailableError extends Error {
 const stremioAddonSchema = z
   .object({
     transportUrl: z.string(),
-    transportName: z.unknown().optional(),
     manifest: z.object({ id: z.string() }).loose(),
-    flags: z.unknown().optional(),
   })
   .loose();
 export type StremioAddon = z.infer<typeof stremioAddonSchema>;
@@ -40,8 +38,6 @@ type BuiltManifest = object & { id: string };
 
 const TIMEOUT_MS = 10_000;
 
-type Fetch = typeof fetch;
-
 async function readJson(response: Response) {
   try {
     const json: unknown = await response.json();
@@ -51,9 +47,9 @@ async function readJson(response: Response) {
   }
 }
 
-async function send(fetchImpl: Fetch, input: string, init?: RequestInit) {
+async function send(input: string, init?: RequestInit) {
   try {
-    return await fetchImpl(input, {
+    return await fetch(input, {
       ...init,
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
@@ -78,12 +74,8 @@ function parseResult<T>(result: unknown, schema: z.ZodType<T>) {
   return parsed.data;
 }
 
-async function callStremio(
-  method: string,
-  body: Record<string, unknown>,
-  fetchImpl: Fetch,
-) {
-  const response = await send(fetchImpl, `${STREMIO_API}/${method}`, {
+async function callStremio(method: string, body: Record<string, unknown>) {
+  const response = await send(`${STREMIO_API}/${method}`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify(body),
@@ -98,28 +90,20 @@ async function callStremio(
   return answer.result;
 }
 
-interface LinkCode {
-  code: string;
-  link: string;
-}
-
 const LINK_CODE = /^[A-Za-z0-9]{1,32}$/;
 
 /** Asks Stremio for a code that the member confirms on stremio.com. */
-export async function createLinkCode(fetchImpl: Fetch = fetch) {
-  const response = await send(fetchImpl, `${LINK_API}/create?type=Create`);
+export async function createLinkCode() {
+  const response = await send(`${LINK_API}/create?type=Create`);
   const answer = await readAnswer(response);
-  const { code, link } = z
-    .object({ code: z.unknown().optional(), link: z.unknown().optional() })
-    .catch({})
-    .parse(answer.result);
-  if (!response.ok || typeof code !== "string" || !LINK_CODE.test(code)) {
-    throw new StremioUnavailableError();
-  }
-  if (typeof link !== "string" || !link.startsWith("https://")) {
-    throw new StremioUnavailableError();
-  }
-  return { code, link } satisfies LinkCode;
+  if (!response.ok) throw new StremioUnavailableError();
+  return parseResult(
+    answer.result,
+    z.object({
+      code: z.string().regex(LINK_CODE),
+      link: z.string().startsWith("https://"),
+    }),
+  );
 }
 
 /**
@@ -127,9 +111,8 @@ export async function createLinkCode(fetchImpl: Fetch = fetch) {
  * have not. Stremio gives the same answer for a pending and an expired code,
  * so the caller decides when to stop asking.
  */
-export async function readLinkCode(code: string, fetchImpl: Fetch = fetch) {
+export async function readLinkCode(code: string) {
   const response = await send(
-    fetchImpl,
     `${LINK_API}/read?type=Read&code=${encodeURIComponent(code)}`,
   );
   if (!response.ok) throw new StremioUnavailableError();
@@ -142,14 +125,11 @@ export async function readLinkCode(code: string, fetchImpl: Fetch = fetch) {
 }
 
 /** The email of the linked Stremio account, to show which one it is. */
-export async function getStremioEmail(
-  authKey: string,
-  fetchImpl: Fetch = fetch,
-) {
+export async function getStremioEmail(authKey: string) {
   const user = z
     .object({ email: z.unknown().optional() })
     .catch({})
-    .parse(await getUser(authKey, fetchImpl));
+    .parse(await getUser(authKey));
   return typeof user.email === "string" ? user.email : null;
 }
 
@@ -158,16 +138,13 @@ export async function getStremioEmail(
  * user record then holds a Trakt token. Watch tracking writes nothing to
  * Trakt meanwhile, so a play is never written twice (ADR 0003).
  */
-export async function hasStremioTrakt(
-  authKey: string,
-  fetchImpl: Fetch = fetch,
-) {
+export async function hasStremioTrakt(authKey: string) {
   const user = z
     .object({
       trakt: z.object({ access_token: z.unknown().optional() }).nullish(),
     })
     .catch({})
-    .parse(await getUser(authKey, fetchImpl));
+    .parse(await getUser(authKey));
   return typeof user.trakt?.access_token === "string";
 }
 
@@ -192,53 +169,42 @@ const libraryItemSchema = z.object({
 });
 export type LibraryItem = z.infer<typeof libraryItemSchema>;
 
-async function readStremio(
-  method: string,
-  body: Record<string, unknown>,
-  fetchImpl: Fetch,
-) {
+async function readStremio(method: string, body: Record<string, unknown>) {
   try {
-    return await callStremio(method, body, fetchImpl);
+    return await callStremio(method, body);
   } catch (error) {
     if (!(error instanceof StremioUnavailableError)) throw error;
-    return callStremio(method, body, fetchImpl);
+    return callStremio(method, body);
   }
 }
 
 /** These items of the library (at most 100 IDs a call). */
-export async function getLibraryItems(
-  authKey: string,
-  ids: string[],
-  fetchImpl: Fetch = fetch,
-) {
-  const items = await readStremio(
-    "datastoreGet",
-    { authKey, collection: "libraryItem", ids, all: false },
-    fetchImpl,
-  );
+export async function getLibraryItems(authKey: string, ids: string[]) {
+  const items = await readStremio("datastoreGet", {
+    authKey,
+    collection: "libraryItem",
+    ids,
+    all: false,
+  });
   return parseResult(items, z.array(libraryItemSchema));
 }
 
 /** Every item of the library as [ID, last change in ms]. */
-export async function getLibraryMeta(
-  authKey: string,
-  fetchImpl: Fetch = fetch,
-) {
-  const meta = await readStremio(
-    "datastoreMeta",
-    { authKey, collection: "libraryItem" },
-    fetchImpl,
-  );
+export async function getLibraryMeta(authKey: string) {
+  const meta = await readStremio("datastoreMeta", {
+    authKey,
+    collection: "libraryItem",
+  });
   return parseResult(meta, z.array(z.tuple([z.string(), z.number()])));
 }
 
-function getUser(authKey: string, fetchImpl: Fetch) {
-  return callStremio("getUser", { type: "GetUser", authKey }, fetchImpl);
+function getUser(authKey: string) {
+  return callStremio("getUser", { type: "GetUser", authKey });
 }
 
-async function isProfilesAdmin(authKey: string, fetchImpl: Fetch) {
+async function isProfilesAdmin(authKey: string) {
   const user = parseResult(
-    await getUser(authKey, fetchImpl),
+    await getUser(authKey),
     z.object({
       parent_id: z.string().nullish(),
       features: z.object({ profiles: z.number().nullish() }).nullish(),
@@ -247,33 +213,28 @@ async function isProfilesAdmin(authKey: string, fetchImpl: Fetch) {
   return !user.parent_id && (user.features?.profiles ?? 0) > 1;
 }
 
-async function getCollection(authKey: string, fetchImpl: Fetch) {
-  const result = await callStremio(
-    "addonCollectionGet",
-    { type: "AddonCollectionGet", authKey, update: true },
-    fetchImpl,
-  );
+async function getCollection(authKey: string) {
+  const result = await callStremio("addonCollectionGet", {
+    type: "AddonCollectionGet",
+    authKey,
+    update: true,
+  });
   return parseResult(result, addonCollectionSchema).addons;
 }
 
-async function setCollection(
-  authKey: string,
-  addons: StremioAddon[],
-  fetchImpl: Fetch,
-) {
-  await callStremio(
-    "addonCollectionSet",
-    { type: "AddonCollectionSet", authKey, addons },
-    fetchImpl,
-  );
+async function setCollection(authKey: string, addons: StremioAddon[]) {
+  await callStremio("addonCollectionSet", {
+    type: "AddonCollectionSet",
+    authKey,
+    addons,
+  });
 }
 
-async function getProfileCollections(authKey: string, fetchImpl: Fetch) {
-  const result = await callStremio(
-    "premiumPrefs/getProfilesAddons",
-    { type: "GetProfilesAddons", authKey },
-    fetchImpl,
-  );
+async function getProfileCollections(authKey: string) {
+  const result = await callStremio("premiumPrefs/getProfilesAddons", {
+    type: "GetProfilesAddons",
+    authKey,
+  });
   return parseResult(
     result,
     z.object({ profiles: z.record(z.string(), addonCollectionSchema) }),
@@ -284,13 +245,13 @@ async function setProfileAddon(
   authKey: string,
   profileId: string,
   addon: StremioAddon,
-  fetchImpl: Fetch,
 ) {
-  await callStremio(
-    "premiumPrefs/setProfileAddons",
-    { type: "SetProfileAddons", authKey, profileId, addAddon: addon },
-    fetchImpl,
-  );
+  await callStremio("premiumPrefs/setProfileAddons", {
+    type: "SetProfileAddons",
+    authKey,
+    profileId,
+    addAddon: addon,
+  });
 }
 
 function pathSegments(url: string) {
@@ -365,9 +326,8 @@ async function updateLinkedCollection(
   authKey: string,
   addonUrl: string,
   manifest: BuiltManifest,
-  fetchImpl: Fetch,
 ) {
-  const collection = await getCollection(authKey, fetchImpl);
+  const collection = await getCollection(authKey);
   const plan = planManifestUpdate(collection, addonUrl, manifest);
   if (plan.kind !== "updated") return plan.kind;
   await setCollection(
@@ -375,9 +335,8 @@ async function updateLinkedCollection(
     collection.map((addon, index) =>
       index === plan.index ? plan.addon : addon,
     ),
-    fetchImpl,
   );
-  const written = await readIfAvailable(getCollection(authKey, fetchImpl));
+  const written = await readIfAvailable(getCollection(authKey));
   if (
     written &&
     planManifestUpdate(written, addonUrl, manifest).kind !== "unchanged"
@@ -391,13 +350,12 @@ async function updateSecondaryCollections(
   authKey: string,
   addonUrl: string,
   manifest: BuiltManifest,
-  fetchImpl: Fetch,
 ) {
-  if (!(await isProfilesAdmin(authKey, fetchImpl))) {
+  if (!(await isProfilesAdmin(authKey))) {
     return "missing" satisfies UpdateResult;
   }
 
-  const profiles = await getProfileCollections(authKey, fetchImpl);
+  const profiles = await getProfileCollections(authKey);
   const plans = Object.entries(profiles).map(([profileId, { addons }]) => ({
     profileId,
     ...planManifestUpdate(addons, addonUrl, manifest),
@@ -411,16 +369,14 @@ async function updateSecondaryCollections(
 
   const outcomes = await Promise.allSettled(
     changes.map(({ profileId, addon }) =>
-      setProfileAddon(authKey, profileId, addon, fetchImpl),
+      setProfileAddon(authKey, profileId, addon),
     ),
   );
   for (const outcome of outcomes) {
     if (outcome.status === "rejected") throw outcome.reason;
   }
 
-  const written = await readIfAvailable(
-    getProfileCollections(authKey, fetchImpl),
-  );
+  const written = await readIfAvailable(getProfileCollections(authKey));
   if (
     written &&
     changes.some(
@@ -443,16 +399,10 @@ export const updateInstalledStremlist: (
   authKey: string,
   addonUrl: string,
   manifest: BuiltManifest,
-  fetchImpl?: Fetch,
-) => Promise<UpdateResult> = async (
-  authKey,
-  addonUrl,
-  manifest,
-  fetchImpl = fetch,
-) => {
+) => Promise<UpdateResult> = async (authKey, addonUrl, manifest) => {
   const [linked, secondary] = await Promise.allSettled([
-    updateLinkedCollection(authKey, addonUrl, manifest, fetchImpl),
-    updateSecondaryCollections(authKey, addonUrl, manifest, fetchImpl),
+    updateLinkedCollection(authKey, addonUrl, manifest),
+    updateSecondaryCollections(authKey, addonUrl, manifest),
   ]);
   if (linked.status === "rejected") throw linked.reason;
   if (secondary.status === "rejected") throw secondary.reason;
@@ -472,21 +422,16 @@ export async function installStremlist(
   authKey: string,
   addonUrl: string,
   built: BuiltManifest,
-  fetchImpl: Fetch = fetch,
 ) {
-  const collection = await getCollection(authKey, fetchImpl);
+  const collection = await getCollection(authKey);
   if (collection.some((addon) => isThisStremlist(addon, addonUrl))) return;
-  await setCollection(
-    authKey,
-    [
-      ...collection,
-      {
-        transportUrl: addonUrl,
-        transportName: "http",
-        manifest: built,
-        flags: {},
-      },
-    ],
-    fetchImpl,
-  );
+  await setCollection(authKey, [
+    ...collection,
+    {
+      transportUrl: addonUrl,
+      transportName: "http",
+      manifest: built,
+      flags: {},
+    },
+  ]);
 }

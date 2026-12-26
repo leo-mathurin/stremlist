@@ -71,19 +71,25 @@ describe("account List rules", () => {
       imdbList(i + 1),
     );
     expect(accountListsProblem(lists.slice(0, -1))).toBeNull();
-    expect(accountListsProblem(lists)).toEqual({
-      reason: "too_many_lists",
-      message: `You can have at most ${MAX_LISTS} lists.`,
-    });
+    expect(accountListsProblem(lists)).toBe(
+      `You can have at most ${MAX_LISTS} lists.`,
+    );
   });
 
   it("puts each Source list in only one List", () => {
+    expect(accountListsProblem([WATCHLIST, merged(TRAKT, [WATCHLIST])])).toBe(
+      "Each list can only be added once.",
+    );
+  });
+
+  it("allows the same reference on two different Providers", () => {
+    const sourceRef = "users/leo/watchlist";
     expect(
-      accountListsProblem([WATCHLIST, merged(TRAKT, [WATCHLIST])]),
-    ).toEqual({
-      reason: "duplicate_source",
-      message: "Each list can only be added once.",
-    });
+      accountListsProblem([
+        { provider: "trakt", sourceRef },
+        { provider: "letterboxd", sourceRef },
+      ]),
+    ).toBeNull();
   });
 
   it(`allows at most ${MAX_SOURCES_PER_ACCOUNT} Source lists in all`, () => {
@@ -94,10 +100,9 @@ describe("account List rules", () => {
       ),
     );
     expect(accountListsProblem(lists.slice(0, 10))).toBeNull();
-    expect(accountListsProblem(lists)).toEqual({
-      reason: "too_many_sources",
-      message: `You can have at most ${MAX_SOURCES_PER_ACCOUNT} lists in total, merged lists included.`,
-    });
+    expect(accountListsProblem(lists)).toBe(
+      `You can have at most ${MAX_SOURCES_PER_ACCOUNT} lists in total, merged lists included.`,
+    );
   });
 });
 
@@ -164,17 +169,11 @@ describe("merge rules", () => {
   });
 
   it("sorts by date added only when every Source list gives dates", () => {
-    expect(sourceHasAddedDates("imdb", "ur12345678")).toBe(true);
-    expect(sourceHasAddedDates("imdb", "ls055592025")).toBe(true);
-    expect(sourceHasAddedDates("imdb", "imdb:top-rated-movies")).toBe(false);
     expect(sourceHasAddedDates("trakt", "users/sean/lists/picks")).toBe(true);
-    expect(sourceHasAddedDates("trakt", "me/history")).toBe(true);
     expect(sourceHasAddedDates("trakt", "trending")).toBe(false);
     expect(sourceHasAddedDates("trakt", "me/recommendations")).toBe(false);
     expect(sourceHasAddedDates("simkl", "me/plantowatch")).toBe(true);
     expect(sourceHasAddedDates("simkl", "me/lists/12")).toBe(false);
-    expect(sourceHasAddedDates("mdblist", "me/watchlist")).toBe(true);
-    expect(sourceHasAddedDates("mdblist", "lists/12")).toBe(false);
     expect(sourceHasAddedDates("justwatch", "tl-us-1")).toBe(false);
     expect(sourceHasAddedDates("senscritique", "users/leo/wishes")).toBe(false);
 

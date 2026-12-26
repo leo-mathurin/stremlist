@@ -4,10 +4,7 @@ import { HttpError } from "../providers/http";
 import { currentReadPriority } from "../providers/read-priority";
 
 export class TmdbRateLimitedError extends Error {
-  constructor(
-    readonly reason: "cooldown" | "saturated" | "timeout",
-    readonly retryAfterMs = 0,
-  ) {
+  constructor(readonly reason: "cooldown" | "saturated" | "timeout") {
     super(`TMDB request deferred (${reason})`);
     this.name = "TmdbRateLimitedError";
   }
@@ -25,6 +22,12 @@ const BACKGROUND_LIMIT = 20;
 const MAX_QUEUE = 120;
 const BACKGROUND_WAIT_MS = 15_000;
 
+const sleep = (ms: number) =>
+  new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    timer.unref?.();
+  });
+
 interface Waiter {
   interactiveUntil: number;
   deadline: number;
@@ -36,7 +39,7 @@ interface Waiter {
  * Per-instance rolling-window TMDB rate limiter shared by every TMDB endpoint
  * and retry:
  * - Enforces at most `limit` requests per rolling `windowMs` (30/s by default).
- * - Background work is capped at `backgroundLimit` per rolling window (20/s)
+ * - Background work is capped at `BACKGROUND_LIMIT` per rolling window (20/s)
  *   at dispatch time so interactive requests retain reserved headroom.
  * - Interactive waiters whose `withinBudget` deadline expires are demoted to
  *   the background queue with a 15 s deadline.
@@ -56,21 +59,14 @@ export class TmdbLimiter {
     private readonly options: {
       limit?: number;
       windowMs?: number;
-      backgroundLimit?: number;
       interactiveMaxWaitMs?: number;
-      now?: () => number;
-      sleep?: (ms: number) => Promise<void>;
     } = {},
   ) {}
-
-  private now() {
-    return this.options.now?.() ?? Date.now();
-  }
 
   /** Queued lookups and retries keep priority only while a caller is waiting. */
   async withinBudget(budgetMs: number, work: () => Promise<void>) {
     if (!Number.isFinite(budgetMs)) return work();
-    const completion = this.budgets.run(this.now() + budgetMs, work);
+    const completion = this.budgets.run(Date.now() + budgetMs, work);
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       const timedOut = await Promise.race([
@@ -113,7 +109,7 @@ export class TmdbLimiter {
   }
 
   acquire() {
-    const now = this.now();
+    const now = Date.now();
     const interactiveUntil = this.priorityUntil();
     const background = interactiveUntil <= now;
     const queue = background ? this.background : this.interactive;
@@ -124,9 +120,7 @@ export class TmdbLimiter {
         ? BACKGROUND_WAIT_MS
         : (this.options.interactiveMaxWaitMs ?? 5000));
     if (this.blockedUntil > (background ? now : deadline)) {
-      return Promise.reject(
-        new TmdbRateLimitedError("cooldown", this.blockedUntil - now),
-      );
+      return Promise.reject(new TmdbRateLimitedError("cooldown"));
     }
     if (queue.length >= MAX_QUEUE) {
       return Promise.reject(new TmdbRateLimitedError("saturated"));
@@ -138,22 +132,18 @@ export class TmdbLimiter {
   }
 
   onRateLimited(retryAfterMs: number | null) {
-    const now = this.now();
+    const now = Date.now();
     const until = now + Math.max(500, retryAfterMs ?? 1000);
     this.blockedUntil = Math.max(this.blockedUntil, until);
     this.releaseExpired(now);
     for (const waiter of this.background.splice(0)) {
-      waiter.reject(
-        new TmdbRateLimitedError("cooldown", this.blockedUntil - now),
-      );
+      waiter.reject(new TmdbRateLimitedError("cooldown"));
     }
     for (let i = 0; i < this.interactive.length;) {
       const waiter = this.interactive[i];
       if (waiter.deadline <= this.blockedUntil) {
         this.interactive.splice(i, 1);
-        waiter.reject(
-          new TmdbRateLimitedError("cooldown", this.blockedUntil - now),
-        );
+        waiter.reject(new TmdbRateLimitedError("cooldown"));
       } else {
         i++;
       }
@@ -163,20 +153,9 @@ export class TmdbLimiter {
   private async drain() {
     const limit = this.options.limit ?? DEFAULT_LIMIT;
     const windowMs = this.options.windowMs ?? 1000;
-    const backgroundLimit = Math.min(
-      limit,
-      this.options.backgroundLimit ?? BACKGROUND_LIMIT,
-    );
-    const sleep =
-      this.options.sleep ??
-      ((ms: number) =>
-        new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, ms);
-          timer.unref?.();
-        }));
 
     while (this.interactive.length || this.background.length) {
-      const now = this.now();
+      const now = Date.now();
       this.releaseExpired(now);
       for (const window of [this.sent, this.backgroundSent]) {
         while (window.length && window[0] + windowMs <= now) window.shift();
@@ -195,7 +174,7 @@ export class TmdbLimiter {
       const ready = Math.max(
         this.blockedUntil,
         this.sent.length >= limit ? this.sent[0] + windowMs + 1 : now,
-        background && this.backgroundSent.length >= backgroundLimit
+        background && this.backgroundSent.length >= BACKGROUND_LIMIT
           ? this.backgroundSent[0] + windowMs + 1
           : now,
       );

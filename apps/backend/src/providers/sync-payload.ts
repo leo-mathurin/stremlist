@@ -1,10 +1,6 @@
 import { z } from "zod";
 import type { ActionIntent, ActionTarget } from "./types";
 
-interface SyncIds {
-  imdb: string;
-}
-
 /** A /sync body: items by bucket ("movies" or "shows"). */
 export type SyncBody = Record<string, unknown[]>;
 
@@ -15,7 +11,7 @@ export interface SyncWrite {
 }
 
 export function syncIds(target: ActionTarget) {
-  return { imdb: target.imdbId } satisfies SyncIds;
+  return { imdb: target.imdbId };
 }
 
 /** Where a Title goes in a /sync body (anime and series go under "shows"). */

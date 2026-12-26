@@ -1,6 +1,6 @@
 import {
   DEFAULT_DISPLAY_MODE,
-  DISPLAY_MODE_OPTIONS,
+  DISPLAY_MODES,
 } from "@stremlist/shared/constants";
 import type { Tables } from "@stremlist/shared/database";
 import type { ListSource } from "@stremlist/shared/list-merge";
@@ -39,10 +39,7 @@ function mapMergedSources(value: unknown) {
 }
 
 function displayModeOf(value: string) {
-  return (
-    DISPLAY_MODE_OPTIONS.find((option) => option.value === value)?.value ??
-    DEFAULT_DISPLAY_MODE
-  );
+  return DISPLAY_MODES.find((mode) => mode === value) ?? DEFAULT_DISPLAY_MODE;
 }
 
 /** The columns of a `lists` row that `mapList` reads. */

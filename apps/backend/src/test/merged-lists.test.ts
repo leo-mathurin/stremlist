@@ -1,4 +1,3 @@
-import type { TitleType } from "@stremlist/shared/constants";
 import type { Tables } from "@stremlist/shared/database";
 import type { ListSource } from "@stremlist/shared/list-merge";
 import { http, HttpResponse } from "msw";
@@ -19,7 +18,7 @@ import {
   seedLegacyAccount,
   seedList,
 } from "./helpers/account.fixture.js";
-import { sourceCacheKeys } from "./helpers/config-api.js";
+import { postJson, sourceCacheKeys } from "./helpers/config-api.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
 import { cinemetaWithoutTitles, FakeImdb } from "./helpers/imdb.test-utils.js";
 import { FakeJustWatch } from "./helpers/justwatch.test-utils.js";
@@ -63,13 +62,12 @@ let accountId = "";
 
 interface Entry {
   id: string;
-  type: TitleType;
   addedAt?: string;
 }
 
-function entry(id: string, addedAt?: string, type: TitleType = "movie") {
-  imdb.titles.set(id, movie(id, { type, name: `Title ${id}` }));
-  const value: Entry = { id, type, ...(addedAt ? { addedAt } : {}) };
+function entry(id: string, addedAt?: string) {
+  imdb.titles.set(id, movie(id, { name: `Title ${id}` }));
+  const value: Entry = { id, ...(addedAt ? { addedAt } : {}) };
   return value;
 }
 
@@ -86,15 +84,11 @@ function traktSources(sources: Record<string, Entry[] | number>) {
     }
     trakt.paths.set(
       traktPath(sourceRef),
-      value.map(({ id, type, addedAt }) => {
-        const media = { title: `Title ${id}`, ids: { imdb: id } };
-        return {
-          ...(type === "series"
-            ? { type: "show", show: media }
-            : { type: "movie", movie: media }),
-          listed_at: addedAt ?? null,
-        };
-      }),
+      value.map(({ id, addedAt }) => ({
+        type: "movie",
+        movie: { title: `Title ${id}`, ids: { imdb: id } },
+        listed_at: addedAt ?? null,
+      })),
     );
   }
 }
@@ -102,12 +96,12 @@ function traktSources(sources: Record<string, Entry[] | number>) {
 function justwatchSources(sources: Record<string, Entry[]>) {
   justwatch.reset();
   for (const [id, entries] of Object.entries(sources)) {
-    justwatch.serveList(id, {
+    justwatch.lists.set(id, {
       type: "USER_LIST",
       name: "Picks",
-      titles: entries.map(({ id: imdbId, type }) => ({
+      titles: entries.map(({ id: imdbId }) => ({
         id: `tm${imdbId.slice(2)}`,
-        objectType: type === "series" ? "SHOW" : "MOVIE",
+        objectType: "MOVIE",
         title: `Title ${imdbId}`,
         originalReleaseYear: 2000,
         imdbId,
@@ -134,13 +128,9 @@ function seedMergedList(
   return sourceCacheKeys(LIST_1, [TRAKT_WATCHLIST, ...merged]);
 }
 
-async function catalog(
-  key = accountId,
-  type = "movie",
-  listId: string = LIST_1,
-) {
+async function catalog(key = accountId) {
   const res = await app.request(
-    `/${key}/catalog/${type}/wl-${listId}-${type}.json`,
+    `/${key}/catalog/movie/wl-${LIST_1}-movie.json`,
   );
   return {
     status: res.status,
@@ -149,11 +139,7 @@ async function catalog(
 }
 
 function postConfig(lists: unknown[], key = accountId) {
-  return app.request(`/${key}/config`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ lists }),
-  });
+  return postJson(`/${key}/config`, { lists });
 }
 
 function listBody(
@@ -609,11 +595,7 @@ describe("saving merged Lists", () => {
       configBody,
     );
 
-    const res = await app.request("/accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lists: legacy.lists }),
-    });
+    const res = await postJson("/accounts", { lists: legacy.lists });
     expect(res.status).toBe(200);
     const { accountId: copyId } = await readJson(res, accountIdBody);
 

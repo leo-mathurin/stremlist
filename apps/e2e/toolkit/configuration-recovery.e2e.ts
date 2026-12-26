@@ -23,9 +23,8 @@ import {
   holdToasts,
   fitConfigurePage,
   openFilters,
+  PASTE,
 } from "./config.fixture";
-
-const PASTE = "Paste a link to a watchlist or list";
 
 test("a canonical duplicate offers to show the existing list and keeps the link", async ({
   app,

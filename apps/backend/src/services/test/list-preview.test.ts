@@ -38,10 +38,10 @@ import type { PreviewRequest } from "../list-preview";
 import {
   previewCatalogTitles,
   previewList,
-  previewPoster,
   resetPreviewReadings,
   toUnresolvedEntry,
 } from "../list-preview";
+import { imdbThumbnail } from "../posters";
 
 const imdb = new FakeImdb();
 const trakt = new FakeTrakt();
@@ -316,19 +316,8 @@ describe("previewList: Unresolved entries", () => {
     });
   });
 
-  it("shows each kind of Unresolved entry with the best page about it", () => {
+  it("prefers the Source page, takes the type from TMDB, and leaves unknown fields null", () => {
     const entries: SourceEntry[] = [
-      {
-        type: "movie",
-        title: "Le Film Inconnu",
-        year: 2004,
-        externalIds: { justwatchPath: "/fr/film/le-film-inconnu" },
-      },
-      {
-        type: "series",
-        originalTitle: "Original Only",
-        externalIds: { tmdb: { id: 42, type: "series" } },
-      },
       {
         title: "On Simkl",
         sourceUrl: "https://simkl.com/movies/1/on-simkl",
@@ -338,18 +327,6 @@ describe("previewList: Unresolved entries", () => {
     ];
 
     expect(entries.map(toUnresolvedEntry)).toEqual([
-      {
-        title: "Le Film Inconnu",
-        year: 2004,
-        type: "movie",
-        url: "https://www.justwatch.com/fr/film/le-film-inconnu",
-      },
-      {
-        title: "Original Only",
-        year: null,
-        type: "series",
-        url: "https://www.themoviedb.org/tv/42",
-      },
       {
         title: "On Simkl",
         year: null,
@@ -786,18 +763,20 @@ describe("previewCatalogTitles", () => {
   });
 });
 
-describe("previewPoster", () => {
+describe("imdbThumbnail", () => {
   it("asks IMDb for a small image", () => {
     expect(
-      previewPoster(
+      imdbThumbnail(
         "https://m.media-amazon.com/images/M/MV5BMGRiOWQy@._V1_.jpg",
+        240,
       ),
     ).toBe(
       "https://m.media-amazon.com/images/M/MV5BMGRiOWQy@._V1_QL75_UX240_.jpg",
     );
     expect(
-      previewPoster(
+      imdbThumbnail(
         "https://m.media-amazon.com/images/M/MV5BMGRiOWQy@._V1_SX300.jpg",
+        240,
       ),
     ).toBe(
       "https://m.media-amazon.com/images/M/MV5BMGRiOWQy@._V1_QL75_UX240_.jpg",
@@ -805,9 +784,9 @@ describe("previewPoster", () => {
   });
 
   it("keeps other posters as they are", () => {
-    expect(previewPoster("https://images.metahub.space/poster/tt1.jpg")).toBe(
-      "https://images.metahub.space/poster/tt1.jpg",
-    );
-    expect(previewPoster(null)).toBeNull();
+    expect(
+      imdbThumbnail("https://images.metahub.space/poster/tt1.jpg", 240),
+    ).toBe("https://images.metahub.space/poster/tt1.jpg");
+    expect(imdbThumbnail(null, 240)).toBeNull();
   });
 });

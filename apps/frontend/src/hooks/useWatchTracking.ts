@@ -131,105 +131,96 @@ export function useWatchTracking(
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [load]);
 
-  const save = useCallback(
-    async (
-      destinations: WatchProviderId[],
-      watchlist: WatchProviderId[],
-      change: WatchChange,
-      consent: boolean,
-    ) => {
-      if (!accountId || !status || changing.current) return false;
-      const previous = status;
-      const current = ++run.current;
-      changing.current = true;
-      setBusy(change);
-      setNotice(null);
-      setStatus({
-        ...status,
-        destinations: status.destinations.map((d) => ({
-          ...d,
-          enabled: destinations.includes(d.provider),
-          watchlistEnabled: watchlist.includes(d.provider),
-        })),
-      });
-      const answer = await sendChange(
-        accountId,
-        destinations,
-        watchlist,
-        consent,
-      );
-      const body = answer.saved;
-      if (current !== run.current) return false;
-      if (body) {
-        setStatus(body.status);
-        if (body.stremio === "signed-out") onSignedOut();
-        if (
-          body.status.destinations.some((d) => d.enabled || d.watchlistEnabled)
-        ) {
-          setNotice(
-            body.stremio === "missing" || body.stremio === "unavailable"
-              ? body.stremio
-              : null,
-          );
-        }
-      } else {
-        setStatus(previous);
-        reloadAfterChange.current = true;
-        toast.error(refusal(answer.reason), TOAST);
-        if (
-          answer.reason === "signed-out" ||
-          answer.reason === "stremio-not-linked"
-        )
-          onSignedOut();
+  const save = async (
+    destinations: WatchProviderId[],
+    watchlist: WatchProviderId[],
+    change: WatchChange,
+    consent: boolean,
+  ) => {
+    if (!accountId || !status || changing.current) return false;
+    const previous = status;
+    const current = ++run.current;
+    changing.current = true;
+    setBusy(change);
+    setNotice(null);
+    setStatus({
+      ...status,
+      destinations: status.destinations.map((d) => ({
+        ...d,
+        enabled: destinations.includes(d.provider),
+        watchlistEnabled: watchlist.includes(d.provider),
+      })),
+    });
+    const answer = await sendChange(
+      accountId,
+      destinations,
+      watchlist,
+      consent,
+    );
+    const body = answer.saved;
+    if (current !== run.current) return false;
+    if (body) {
+      setStatus(body.status);
+      if (body.stremio === "signed-out") onSignedOut();
+      if (
+        body.status.destinations.some((d) => d.enabled || d.watchlistEnabled)
+      ) {
+        setNotice(
+          body.stremio === "missing" || body.stremio === "unavailable"
+            ? body.stremio
+            : null,
+        );
       }
-      changing.current = false;
-      setBusy(null);
-      if (reloadAfterChange.current) {
-        reloadAfterChange.current = false;
-        void load();
-      }
-      return !!body;
-    },
-    [accountId, load, onSignedOut, status],
-  );
-  const toggle = useCallback(
-    (
-      provider: WatchProviderId,
-      enabled: boolean,
-      kind: ActivityKind = "watched",
-      consent = false,
-    ) => {
-      if (!status) return Promise.resolve(false);
-      const watched = status.destinations
-        .filter((d) =>
-          kind === "watched" && d.provider === provider ? enabled : d.enabled,
-        )
-        .map((d) => d.provider);
-      const watchlist = status.destinations
-        .filter((d) =>
-          kind === "watchlist" && d.provider === provider
-            ? enabled
-            : d.watchlistEnabled,
-        )
-        .map((d) => d.provider);
-      return save(
-        watched,
-        watchlist,
-        {
-          provider,
-          starting:
-            enabled &&
-            !status.destinations.some((d) => d.enabled || d.watchlistEnabled),
-        },
-        consent,
-      );
-    },
-    [save, status],
-  );
-  const stop = useCallback(
-    () => save([], [], { provider: null, starting: false }, false),
-    [save],
-  );
+    } else {
+      setStatus(previous);
+      reloadAfterChange.current = true;
+      toast.error(refusal(answer.reason), TOAST);
+      if (
+        answer.reason === "signed-out" ||
+        answer.reason === "stremio-not-linked"
+      )
+        onSignedOut();
+    }
+    changing.current = false;
+    setBusy(null);
+    if (reloadAfterChange.current) {
+      reloadAfterChange.current = false;
+      void load();
+    }
+    return !!body;
+  };
+  const toggle = (
+    provider: WatchProviderId,
+    enabled: boolean,
+    kind: ActivityKind = "watched",
+    consent = false,
+  ) => {
+    if (!status) return Promise.resolve(false);
+    const watched = status.destinations
+      .filter((d) =>
+        kind === "watched" && d.provider === provider ? enabled : d.enabled,
+      )
+      .map((d) => d.provider);
+    const watchlist = status.destinations
+      .filter((d) =>
+        kind === "watchlist" && d.provider === provider
+          ? enabled
+          : d.watchlistEnabled,
+      )
+      .map((d) => d.provider);
+    return save(
+      watched,
+      watchlist,
+      {
+        provider,
+        starting:
+          enabled &&
+          !status.destinations.some((d) => d.enabled || d.watchlistEnabled),
+      },
+      consent,
+    );
+  };
+  const stop = () => save([], [], { provider: null, starting: false }, false);
   const retryWrites = useCallback(async () => {
     if (!accountId || changing.current) return;
     try {

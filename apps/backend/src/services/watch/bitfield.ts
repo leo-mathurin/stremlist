@@ -10,12 +10,6 @@ export interface SeriesVideo {
   tvdb?: number;
 }
 
-interface WatchedField {
-  anchorVideo: string;
-  anchorLength: number;
-  bits: Uint8Array;
-}
-
 function parse(field: string) {
   const parts = field.split(":");
   if (parts.length < 3) return null;
@@ -27,7 +21,7 @@ function parse(field: string) {
       anchorVideo: parts.join(":"),
       anchorLength,
       bits: inflateSync(Buffer.from(encoded, "base64")),
-    } satisfies WatchedField;
+    };
   } catch {
     return null;
   }

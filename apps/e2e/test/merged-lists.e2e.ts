@@ -16,7 +16,6 @@ import {
   configureUrl,
   SAVED,
   SAVED_REINSTALL,
-  saveButton,
   saveConfigure,
 } from "../helpers/configure.js";
 import {
@@ -529,8 +528,7 @@ test(
       const before = await getManifest(accountId);
       await removeSource(page, accountId, name);
       await expect(page.getByText(BEFORE_SAVE)).toHaveCount(0);
-      await saveButton(page).click();
-      await expect(page.getByText(SAVED)).toBeVisible();
+      await saveConfigure(page, { message: SAVED });
       expect((await getManifest(accountId)).catalogs).toEqual(before.catalogs);
     }
 
@@ -541,8 +539,7 @@ test(
     );
     await removeSource(page, accountId, "Western QA");
     await expect(page.getByText(BEFORE_SAVE)).toBeVisible();
-    await saveButton(page).click();
-    await expect(page.getByText(SAVED_REINSTALL)).toBeVisible();
+    await saveConfigure(page, { message: SAVED_REINSTALL });
     await expect(
       page.getByRole("heading", {
         name: "Reinstall in Stremio to see your changes",
@@ -593,8 +590,7 @@ test(
     await page.getByRole("menuitem", { name: "Other QA" }).click();
     await expect(page.getByText("2 of 5")).toBeVisible();
     await expect(page.getByText(BEFORE_SAVE)).toBeVisible();
-    await saveButton(page).click();
-    await expect(page.getByText(SAVED_REINSTALL)).toBeVisible();
+    await saveConfigure(page, { message: SAVED_REINSTALL });
     expect(await catalogIds(accountId)).toEqual([`wl-${watchlist}-movie`]);
   },
 );

@@ -12,6 +12,7 @@ import {
   movie,
   seedAccount,
   seedConnection,
+  authorizationOf,
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
 import { cinemetaWithoutTitles, FakeImdb } from "./helpers/imdb.test-utils.js";
@@ -64,7 +65,7 @@ function seedMembership(
     `connections/${accountId}/${provider}/membership.json`,
     JSON.stringify({
       fetchedAt: new Date().toISOString(),
-      username: "leo",
+      authorization: authorizationOf(accountId, provider),
       membership: {
         watchlist: [],
         watched: [],

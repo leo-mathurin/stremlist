@@ -1,11 +1,11 @@
 /**
  * What Stremio read when the user last installed: the catalog signature of
  * the Lists (see `getListReinstallSignature`) and whether Actions were on.
- * Null parts are not known yet (the configuration has not loaded).
+ * A null baseline is not known yet (the configuration has not loaded).
  */
 export interface InstallBaseline {
-  signature: string | null;
-  actionsLive: boolean | null;
+  signature: string;
+  actionsLive: boolean;
 }
 
 /**
@@ -14,12 +14,12 @@ export interface InstallBaseline {
  * without Lists has a known, empty signature: its first List changes it.
  */
 export function requiresReinstall(
-  baseline: InstallBaseline,
-  current: { signature: string; actionsLive: boolean },
+  baseline: InstallBaseline | null,
+  current: InstallBaseline,
 ) {
   return (
-    (baseline.signature !== null && current.signature !== baseline.signature) ||
-    (baseline.actionsLive !== null &&
+    baseline !== null &&
+    (current.signature !== baseline.signature ||
       current.actionsLive !== baseline.actionsLive)
   );
 }
@@ -32,18 +32,11 @@ export function requiresReinstall(
 export type ReinstallState = "none" | "after-save" | "required";
 
 export function reinstallState(
-  installed: InstallBaseline,
-  saved: InstallBaseline,
-  current: { signature: string; actionsLive: boolean },
+  installed: InstallBaseline | null,
+  saved: InstallBaseline | null,
+  current: InstallBaseline,
 ) {
-  if (
-    saved.signature !== null &&
-    saved.actionsLive !== null &&
-    requiresReinstall(installed, {
-      signature: saved.signature,
-      actionsLive: saved.actionsLive,
-    })
-  ) {
+  if (saved && requiresReinstall(installed, saved)) {
     return "required" as const;
   }
   const state: ReinstallState =

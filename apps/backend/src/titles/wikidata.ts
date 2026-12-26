@@ -6,10 +6,7 @@ import type { ResolverStrategy, SourceEntry } from "../providers/types";
 // WARNING: query.wikidata.org is WDQS v1, which stops on June 30, 2027.
 const WIKIDATA_SPARQL = "https://query-next.wikidata.org/sparql";
 const IMDB_PROPERTY = "P345";
-const BATCH_SIZE = 200;
 const wikidataLimiter = new RateLimiter(2, 1000);
-
-const PROPERTY_PATTERN = /^P\d+$/;
 
 const sparqlResponseSchema = z.object({
   results: z
@@ -28,43 +25,37 @@ const sparqlResponseSchema = z.object({
 
 /**
  * Map external IDs of one Wikidata property (for example P10100, SensCritique
- * work ID) to IMDb IDs, with one SPARQL query per batch. An external ID that
+ * work ID) to IMDb IDs, with one SPARQL query. An external ID that
  * Wikidata links to several different Titles is left out: it is ambiguous.
  */
 export async function wikidataImdbIds(property: string, ids: string[]) {
-  if (!PROPERTY_PATTERN.test(property)) {
-    throw new Error(`Invalid Wikidata property: ${property}`);
-  }
   const found = new Map<string, string>();
+  if (ids.length === 0) return found;
   const ambiguous = new Set<string>();
-  const unique = [...new Set(ids)];
 
-  for (let start = 0; start < unique.length; start += BATCH_SIZE) {
-    const batch = unique.slice(start, start + BATCH_SIZE);
-    const query = `SELECT ?external ?imdb WHERE {
-  VALUES ?external { ${batch.map((id) => JSON.stringify(id)).join(" ")} }
+  const query = `SELECT ?external ?imdb WHERE {
+  VALUES ?external { ${ids.map((id) => JSON.stringify(id)).join(" ")} }
   ?item wdt:${property} ?external ;
         wdt:${IMDB_PROPERTY} ?imdb .
 }`;
-    const { data } = await providerFetchJson(WIKIDATA_SPARQL, {
-      method: "POST",
-      headers: {
-        Accept: "application/sparql-results+json",
-        "Content-Type": "application/x-www-form-urlencoded",
-      },
-      body: new URLSearchParams({ query }).toString(),
-      limiter: wikidataLimiter,
-      timeoutMs: 30_000,
-    });
-    const json = sparqlResponseSchema.parse(data);
-    for (const binding of json.results?.bindings ?? []) {
-      const external = binding.external?.value;
-      const imdbId = binding.imdb?.value;
-      if (!external || !imdbId || !IMDB_TITLE_ID_PATTERN.test(imdbId)) continue;
-      const previous = found.get(external);
-      if (previous && previous !== imdbId) ambiguous.add(external);
-      found.set(external, imdbId);
-    }
+  const { data } = await providerFetchJson(WIKIDATA_SPARQL, {
+    method: "POST",
+    headers: {
+      Accept: "application/sparql-results+json",
+      "Content-Type": "application/x-www-form-urlencoded",
+    },
+    body: new URLSearchParams({ query }).toString(),
+    limiter: wikidataLimiter,
+    timeoutMs: 30_000,
+  });
+  const json = sparqlResponseSchema.parse(data);
+  for (const binding of json.results?.bindings ?? []) {
+    const external = binding.external?.value;
+    const imdbId = binding.imdb?.value;
+    if (!external || !imdbId || !IMDB_TITLE_ID_PATTERN.test(imdbId)) continue;
+    const previous = found.get(external);
+    if (previous && previous !== imdbId) ambiguous.add(external);
+    found.set(external, imdbId);
   }
 
   for (const external of ambiguous) found.delete(external);

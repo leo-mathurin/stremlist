@@ -15,44 +15,31 @@ import {
   simklLimiters,
   simklRequest,
 } from "./simkl/api";
-import { airingSoonEntries, clearCalendarReads } from "./simkl/calendar";
+import { airingSoonEntries } from "./simkl/calendar";
 import {
   AIRING_SOON_REF,
   CONNECTION_REFS,
   libraryEntries,
   PLAYBACK_REF,
 } from "./simkl/entries";
-import {
-  clearInFlightSyncs,
-  forgetInFlightSync,
-  syncLibrary,
-} from "./simkl/library";
+import { forgetInFlightSync, syncLibrary } from "./simkl/library";
 import { fetchCustomList, readListPage } from "./simkl/lists";
 import { fetchPlayback } from "./simkl/playback";
-import { clearMemoryState, forgetMemoryState } from "./simkl/state";
+import { forgetMemoryState } from "./simkl/state";
 import {
   chartFreshness,
-  clearTrendingReads,
   genreExists,
   isChartRef,
   readTrending,
 } from "./simkl/trending";
 import type { ProviderAdapter } from "./types";
-import { SourceUnavailableError } from "./types";
+import { requireConnection, SourceUnavailableError } from "./types";
 
 const LIST_REF = /^me\/lists\/(\d+)$/;
 
 const simklSettingsSchema = z.object({
   user: z.object({ name: z.string().nullish() }).nullish(),
 });
-
-/** Test hook: forget the in-memory fallback state. */
-export function resetSimklState() {
-  clearMemoryState();
-  clearInFlightSyncs();
-  clearTrendingReads();
-  clearCalendarReads();
-}
 
 /**
  * Simkl: the Connection's own statuses (`me/plantowatch`, `me/watching`,
@@ -126,13 +113,7 @@ export const simklProvider: ProviderAdapter = {
         `Unknown Simkl source ${ref}`,
       );
     }
-    const { connection } = ctx;
-    if (!connection) {
-      throw new SourceUnavailableError(
-        "needs_connection",
-        "Simkl lists need a Connection",
-      );
-    }
+    const connection = requireConnection(ctx, "Simkl lists need a Connection");
     if (listId) return fetchCustomList(connection, listId);
     if (ref === PLAYBACK_REF) return fetchPlayback(connection);
     const library = await syncLibrary(connection);

@@ -33,11 +33,6 @@ export interface QueuedAnswer {
   ticket: string | null;
 }
 
-export interface QueuedCatalogCopy {
-  title: string;
-  description: string;
-}
-
 /**
  * The Stremio card of a List that is not read yet because the Provider is
  * busy: the read goes on in the background.

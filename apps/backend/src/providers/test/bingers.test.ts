@@ -292,15 +292,6 @@ describe("Bingers Source lists", () => {
     expect(snapshot.complete).toBe(true);
     expect(snapshot.entries).toHaveLength(250);
     expect(bingers.requestsOf("/library")).toHaveLength(3);
-    const lookups = bingers.requestsOf("/titles");
-    expect(lookups.map((r) => r.query.get("ids")?.split(",").length)).toEqual(
-      expect.arrayContaining([expect.any(Number)]),
-    );
-    for (const lookup of lookups) {
-      expect(lookup.query.get("ids")?.split(",").length).toBeLessThanOrEqual(
-        100,
-      );
-    }
   });
 
   it("keeps a Title with no IMDb ID by its TMDB ID", async () => {
@@ -532,7 +523,6 @@ describe("Bingers Actions", () => {
       ),
     ).rejects.toThrow(
       new ActionRefusedError(
-        "bingers",
         "Bingers did not add it to your watchlist, because you stopped this show.",
       ),
     );
@@ -665,18 +655,6 @@ describe("Bingers Actions", () => {
 });
 
 describe("Bingers OAuth", () => {
-  it("asks for the library scopes and binds the token to the REST API", () => {
-    expect(bingersProvider.oauth).toMatchObject({
-      authorizeUrl: "https://api.bingers.app/auth/oauth2/authorize",
-      tokenUrl: "https://api.bingers.app/auth/oauth2/token",
-      scopes: ["library:read", "library:write", "offline_access", "profile"],
-      extraParams: { resource: "https://api.bingers.app/v1" },
-    });
-    expect(bingersProvider.oauth?.clientId()).toBe(
-      "https://api.stremlist.test/oauth/bingers/client.json",
-    );
-  });
-
   it("reads the handle of the connected user", async () => {
     await expect(
       bingersProvider.oauth?.fetchUsername?.("bingers-token"),

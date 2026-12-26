@@ -28,12 +28,6 @@ const limitersFor = limitersPerUser(() => ({
 
 export const traktClient = oauthClient("TRAKT");
 
-/** The string, or null when it is missing or empty. */
-export function nonEmpty(value: string | null | undefined) {
-  if (!value) return null;
-  return value;
-}
-
 /** Headers of every Trakt API call; the token goes in `bearer`. */
 export function traktHeaders() {
   const clientId = traktClient.clientId();

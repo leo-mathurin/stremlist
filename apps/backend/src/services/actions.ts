@@ -406,12 +406,7 @@ export async function performAction(
 
   return Promise.all(
     providers.map(async (provider) => {
-      const actions = getProvider(provider).actions;
-      if (
-        !actions ||
-        !allowed.has(provider) ||
-        !supports(provider, intent.kind)
-      ) {
+      if (!allowed.has(provider) || !supports(provider, intent.kind)) {
         return { provider, ok: false, error: "not_available" };
       }
       const connection = await getConnectionAccess(account.id, provider);

@@ -1,4 +1,3 @@
-import { SITE } from "../content/site";
 import { ACCOUNT_KEY_PATTERN } from "@stremlist/shared/constants";
 import {
   PROVIDERS,
@@ -9,9 +8,6 @@ import {
 import type { ParsedSourceLink, ProviderId } from "@stremlist/shared/providers";
 import { sourcePageUrl } from "@stremlist/shared/source-pages";
 import { stremioDeepLink } from "./stremio-links";
-
-/** Reorders Stremio addons, so Stremlist can sit just after Cinemeta. */
-export const ADDON_MANAGER_URL = SITE.addonManager;
 
 /**
  * Official Provider marks (files in public/providers). Brand rules: show
@@ -44,13 +40,6 @@ export function detectedLinkHint(parsed: ParsedSourceLink) {
   return `${info.label} ${SOURCE_KIND_LABELS[parsed.kind].toLowerCase()} detected`;
 }
 
-interface SourceDescription {
-  kindLabel: string;
-  detail: string | null;
-  url: string | null;
-  suggestedTitle: string;
-}
-
 /**
  * Describe a stored Source list reference for the configure page. The
  * reference formats are the ones in `@stremlist/shared/providers`.
@@ -68,7 +57,7 @@ export function describeSource(
     detail,
     url: sourcePageUrl(provider, ref, username) ?? null,
     suggestedTitle: sourceTitle(provider, ref),
-  } satisfies SourceDescription;
+  };
 }
 
 function keyInPath(url: URL) {

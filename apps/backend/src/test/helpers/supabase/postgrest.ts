@@ -23,10 +23,6 @@ type CallRpc = (name: string, args: RpcArgs) => Promise<Result>;
 const SINGLE = "application/vnd.pgrst.object+json";
 const RESERVED = new Set(["select", "order", "limit", "offset", "columns"]);
 
-function supabaseUrl() {
-  return process.env.SUPABASE_URL ?? "http://supabase.test";
-}
-
 function listValues(raw: string) {
   const inner = raw.replace(/^\(/, "").replace(/\)$/, "");
   const values: string[] = [];
@@ -250,7 +246,7 @@ export function postgrestHandlers(
   rpcCalls: RpcCall[],
   requests?: PostgrestRequest[],
 ) {
-  const base = `${supabaseUrl()}/rest/v1`;
+  const base = `${process.env.SUPABASE_URL}/rest/v1`;
   return [
     http.post(`${base}/rpc/:name`, async ({ request, params }) => {
       const name = String(params.name);

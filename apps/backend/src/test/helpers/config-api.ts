@@ -25,9 +25,6 @@ const replaceConfigArgs = z.object({
   p_rpdb_api_key: z.string().nullable(),
 }) satisfies z.ZodType<ReplaceConfig["Args"]>;
 
-/** The real Provider adapters of the app, for spies that only observe them. */
-export { getProvider } from "../../providers/registry";
-
 /** The legacy install of OWNER reaches its Account through the Legacy alias. */
 export const OWNER = "ur12345678";
 export const OTHER_IMDB = "ur87654321";

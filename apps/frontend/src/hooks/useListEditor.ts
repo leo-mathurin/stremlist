@@ -7,7 +7,8 @@ import {
   listMergeProblem,
   sourceKey,
 } from "@stremlist/shared/list-merge";
-import { createListRow, rowTitle } from "../lib/list-form";
+import { listTitle } from "@stremlist/shared/manifest-catalogs";
+import { createListRow } from "../lib/list-form";
 import type { ListFormRow } from "../lib/list-form";
 import { mergeRows, removeRowSource, splitRowSource } from "../lib/merged-rows";
 import {
@@ -141,11 +142,11 @@ export function useListEditor() {
     if (problem)
       return {
         kind: "error",
-        message: problem.message,
+        message: problem,
       } satisfies AddListProblem;
     const row = createListRow(partial);
     setLists((current) => [row, ...current]);
-    setLastAdded({ localId: row.localId, title: rowTitle(row) });
+    setLastAdded({ localId: row.localId, title: listTitle(row) });
     return null;
   };
 
@@ -179,10 +180,10 @@ export function useListEditor() {
 
   const validationError = (() => {
     const problem = accountListsProblem(lists);
-    if (problem) return problem.message;
+    if (problem) return problem;
     for (const list of lists) {
       const problem = listMergeProblem(list);
-      if (problem) return `${rowTitle(list)}: ${problem}`;
+      if (problem) return `${listTitle(list)}: ${problem}`;
     }
     return null;
   })();

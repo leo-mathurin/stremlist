@@ -34,18 +34,21 @@ function encryptionKey() {
   return key;
 }
 
-/**
- * Encrypt a Connection secret (OAuth token) for storage. AES-256-GCM with a
- * random IV; the output is "v1:" + base64(iv | tag | ciphertext).
- */
-export function encryptSecret(plaintext: string) {
-  const iv = randomBytes(IV_BYTES);
+function seal(plaintext: string, iv: Buffer) {
   const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
   const ciphertext = Buffer.concat([
     cipher.update(plaintext, "utf8"),
     cipher.final(),
   ]);
   return `${VERSION}:${Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString("base64")}`;
+}
+
+/**
+ * Encrypt a Connection secret (OAuth token) for storage. AES-256-GCM with a
+ * random IV; the output is "v1:" + base64(iv | tag | ciphertext).
+ */
+export function encryptSecret(plaintext: string) {
+  return seal(plaintext, randomBytes(IV_BYTES));
 }
 
 /**
@@ -60,12 +63,7 @@ export function encryptStable(plaintext: string) {
     .update(plaintext, "utf8")
     .digest()
     .subarray(0, IV_BYTES);
-  const cipher = createCipheriv("aes-256-gcm", encryptionKey(), iv);
-  const ciphertext = Buffer.concat([
-    cipher.update(plaintext, "utf8"),
-    cipher.final(),
-  ]);
-  return `${VERSION}:${Buffer.concat([iv, cipher.getAuthTag(), ciphertext]).toString("base64")}`;
+  return seal(plaintext, iv);
 }
 
 export function decryptSecret(stored: string) {
@@ -104,6 +102,17 @@ export function hasValidSignature(
   const expected = Buffer.from(signValue(purpose, value));
   const given = Buffer.from(signature);
   return expected.length === given.length && timingSafeEqual(expected, given);
+}
+
+/** Whether an Authorization header is `Bearer {secret}`; never without a secret. */
+export function hasBearerToken(
+  header: string | undefined,
+  secret: string | undefined,
+) {
+  if (!secret || !header) return false;
+  const given = Buffer.from(header);
+  const expected = Buffer.from(`Bearer ${secret}`);
+  return given.length === expected.length && timingSafeEqual(given, expected);
 }
 
 /** URL-safe random string, for OAuth `state` and PKCE verifiers. */

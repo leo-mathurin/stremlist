@@ -16,8 +16,6 @@ const stremioRequest = z.object({
 });
 const stateFile = z.string().min(1).parse(process.env.E2E_WATCH_STRESS_STATE);
 const receipts = z.string().min(1).parse(process.env.E2E_WATCH_STRESS_RECEIPTS);
-if (!stateFile || !receipts)
-  throw new Error("Stress fixture files are required");
 const state = () => config.parse(JSON.parse(readFileSync(stateFile, "utf8")));
 function stremio({ url, body }: FixtureRequest) {
   const input = stremioRequest.parse(body);

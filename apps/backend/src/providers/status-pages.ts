@@ -13,10 +13,15 @@ interface StatusPage {
   read: (data: unknown) => StatusPageState | null;
 }
 
-function stateOf(states: (boolean | null)[]) {
-  if (states.length === 0) return null;
-  if (states.some((down) => down === true)) return "down";
-  return states.every((down) => down === false) ? "up" : null;
+function stateOf(
+  statuses: (string | null | undefined)[],
+  words: { down: string[]; up: string[] },
+) {
+  const says = (list: string[]) => (status: string | null | undefined) =>
+    !!status && list.includes(status);
+  if (statuses.length === 0) return null;
+  if (statuses.some(says(words.down))) return "down";
+  return statuses.every(says(words.up)) ? "up" : null;
 }
 
 const uptimeRobotSchema = z.object({
@@ -44,13 +49,8 @@ function uptimeRobot(
       return stateOf(
         parsed.data.psp.monitors
           .filter(isApi)
-          .map((monitor) =>
-            monitor.statusClass === "danger"
-              ? true
-              : monitor.statusClass === "success"
-                ? false
-                : null,
-          ),
+          .map((monitor) => monitor.statusClass),
+        { down: ["danger"], up: ["success"] },
       );
     },
   } satisfies StatusPage;
@@ -97,14 +97,8 @@ const STATUS_PAGES: Partial<Record<ProviderId, StatusPage>> = {
               item.type === "status_page_resource" &&
               item.attributes.public_name === "api.mdblist.com",
           )
-          .map((item) =>
-            item.attributes.status === "downtime"
-              ? true
-              : item.attributes.status === "operational" ||
-                  item.attributes.status === "degraded"
-                ? false
-                : null,
-          ),
+          .map((item) => item.attributes.status),
+        { down: ["downtime"], up: ["operational", "degraded"] },
       );
     },
   },
@@ -116,15 +110,11 @@ const STATUS_PAGES: Partial<Record<ProviderId, StatusPage>> = {
       return stateOf(
         parsed.data.components
           .filter((component) => component.name === "senscritique.com")
-          .map((component) =>
-            component.status === "MAJOROUTAGE" ||
-            component.status === "PARTIALOUTAGE"
-              ? true
-              : component.status === "OPERATIONAL" ||
-                  component.status === "DEGRADEDPERFORMANCE"
-                ? false
-                : null,
-          ),
+          .map((component) => component.status),
+        {
+          down: ["MAJOROUTAGE", "PARTIALOUTAGE"],
+          up: ["OPERATIONAL", "DEGRADEDPERFORMANCE"],
+        },
       );
     },
   },

@@ -1,6 +1,12 @@
 import type { DisplayMode } from "@stremlist/shared/constants";
+import {
+  sourceRequiresConnection,
+  TRAKT_CHARTS,
+  TRAKT_WEEKLY_CHARTS,
+} from "@stremlist/shared/providers";
 import { z } from "zod";
 import { HttpError } from "../http";
+import { oldestFirst } from "../listing";
 import type {
   ConnectionAccess,
   ProviderContext,
@@ -10,7 +16,6 @@ import type {
 import { SourceUnavailableError } from "../types";
 import type { TraktReadOptions } from "./api";
 import {
-  nonEmpty,
   toSourceError,
   traktGetAll,
   traktGetJson,
@@ -21,36 +26,16 @@ import {
   interleave,
   itemToEntry,
   mediaToEntry,
-  oldestFirst,
   traktItemSchema,
   traktMediaSchema,
   uniqueEntries,
-  withAddedAt,
 } from "./entries";
 
 const MAX_SOURCE_ITEMS = 5000;
 const CHART_ITEMS = 100;
 const SMART_LIST_ITEMS = 1000;
 
-const TRAKT_CHARTS = [
-  "trending",
-  "popular",
-  "anticipated",
-  "boxoffice",
-  "watched",
-  "played",
-  "collected",
-  "favorited",
-  "recommended",
-] as const;
 type TraktChart = (typeof TRAKT_CHARTS)[number];
-const WEEKLY_CHARTS = new Set<TraktChart>([
-  "watched",
-  "played",
-  "collected",
-  "favorited",
-  "recommended",
-]);
 
 const TRAKT_CALENDARS = [
   "shows/new",
@@ -226,13 +211,7 @@ function sourceToRef(source: TraktSource) {
 }
 
 export function isPersonal(source: TraktSource) {
-  if ("user" in source) return source.user === "me";
-  return (
-    source.kind === "recommendations" ||
-    source.kind === "up_next" ||
-    source.kind === "continue_watching" ||
-    source.kind === "my_calendar"
-  );
+  return sourceRequiresConnection("trakt", sourceToRef(source));
 }
 
 function userPath(user: string) {
@@ -298,7 +277,9 @@ function newestRows(
       .slice(-MAX_SOURCE_ITEMS)
       .flatMap((row) => {
         const entry = itemToEntry(row);
-        return entry ? [withAddedAt(entry, date(row))] : [];
+        if (!entry) return [];
+        const addedAt = date(row);
+        return [addedAt ? { ...entry, addedAt } : entry];
       }),
     complete: complete && rows.length <= MAX_SOURCE_ITEMS,
   };
@@ -312,7 +293,7 @@ function rankedPath(
   kind: "movies" | "shows",
 ) {
   if (source.kind === "recommendations") return `/recommendations/${kind}`;
-  return WEEKLY_CHARTS.has(source.chart)
+  return TRAKT_WEEKLY_CHARTS.has(source.chart)
     ? `/${kind}/${source.chart}/weekly`
     : `/${kind}/${source.chart}`;
 }
@@ -427,9 +408,7 @@ async function upNextEntries(connection: ConnectionAccess | null) {
       const aired = show.last_aired;
       const runtime = row.progress.next_episode?.runtime;
       const nextRuntime =
-        typeof runtime === "number" && Number.isFinite(runtime) && runtime > 0
-          ? Math.round(runtime)
-          : undefined;
+        runtime && runtime > 0 ? Math.round(runtime) : undefined;
       return [
         {
           ...entry,
@@ -736,11 +715,11 @@ export async function validateTraktSource(
           connection,
           options,
         );
-        const slug = nonEmpty(user.ids?.slug)?.toLowerCase() ?? source.user;
+        const slug = user.ids?.slug?.toLowerCase() || source.user;
         return {
           ok: true,
           ref: sourceToRef({ kind: source.kind, user: slug }),
-          suggestedTitle: `${nonEmpty(user.username) ?? slug}'s ${source.kind}`,
+          suggestedTitle: `${user.username || slug}'s ${source.kind}`,
           defaultDisplayMode: displayMode,
         } satisfies SourceValidation;
       }
@@ -761,7 +740,7 @@ export async function validateTraktSource(
         return {
           ok: true,
           ref: sourceToRef(normalized),
-          suggestedTitle: nonEmpty(list.name) ?? undefined,
+          suggestedTitle: list.name || undefined,
           defaultDisplayMode: displayMode,
         } satisfies SourceValidation;
       }
@@ -774,11 +753,11 @@ export async function validateTraktSource(
         );
         if (!list)
           return { ok: false, reason: "not_found" } satisfies SourceValidation;
-        const slug = nonEmpty(list.ids?.slug)?.toLowerCase() ?? source.slug;
+        const slug = list.ids?.slug?.toLowerCase() || source.slug;
         return {
           ok: true,
           ref: sourceToRef({ ...source, slug }),
-          suggestedTitle: nonEmpty(list.name) ?? undefined,
+          suggestedTitle: list.name || undefined,
           defaultDisplayMode: smartListDisplayMode(list.media_type),
         } satisfies SourceValidation;
       }

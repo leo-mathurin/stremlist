@@ -120,10 +120,8 @@ jobs:
           tar -xzf "$archive" -C "$HOME/.local/bin" gitleaks
 
       - parallel:
-          # The squash title becomes the commit on the base branch, and the
-          # version bump reads it. The commit-msg hook lints each commit. CI
-          # does not lint the commit range: the v2 branch has older commits
-          # that were made before the rules, and its history is shared.
+          # A squash title becomes the commit that the version bump reads.
+          # The commit-msg hook lints each commit; CI does not lint the range.
           - name: Conventional Commits
             if: github.event_name == 'pull_request'
             env:
@@ -154,21 +152,9 @@ jobs:
 
       - name: Test the RPCs, views and queues
         run: |
-          for test in \
-            replace_account_config \
-            record_list_refresh \
-            account_writes \
-            oauth_and_upgrade \
-            letterboxd_gate \
-            letterboxd_queue \
-            letterboxd_request_log \
-            provider_outages \
-            watch_tracking \
-            stremio_activity \
-            stremio_account_context
-          do
+          for test in supabase/tests/*.sql; do
             echo "::group::$test"
-            docker exec -i supabase_db_stremlist psql -U postgres -v ON_ERROR_STOP=1 < "supabase/tests/$test.sql"
+            docker exec -i supabase_db_stremlist psql -U postgres -v ON_ERROR_STOP=1 < "$test"
             echo "::endgroup::"
           done
 

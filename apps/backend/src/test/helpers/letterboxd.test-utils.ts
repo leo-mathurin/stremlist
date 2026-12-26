@@ -20,7 +20,6 @@ export function letterboxdFilmPage(imdbId: string) {
 /** One request that the fake Letterboxd site received. */
 export interface LetterboxdRequest {
   url: string;
-  method: string;
   redirect: RequestRedirect;
   headers: Headers;
 }
@@ -88,7 +87,6 @@ export class FakeLetterboxd {
   async answer(request: Request) {
     this.requests.push({
       url: request.url,
-      method: request.method,
       redirect: request.redirect,
       headers: request.headers,
     });

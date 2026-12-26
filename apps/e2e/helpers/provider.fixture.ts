@@ -3,6 +3,7 @@ import { plexHosts } from "./plex.fixture.js";
 import type { FixtureRequest } from "./fetch.fixture.js";
 import {
   bearer,
+  cinemetaWithoutTitles,
   graphql,
   installFetchFixture,
   unsupported,
@@ -87,8 +88,7 @@ const mdblistItems = [
   { mediatype: "show", ids: { imdb: "tt0903747", tmdb: 1396 } },
 ];
 
-const json = (body: unknown, status = 200, headers: HeadersInit = {}) =>
-  Response.json(body, { status, headers });
+const json = (body: unknown, status = 200) => Response.json(body, { status });
 
 function syncWrite(body: unknown, known: readonly string[]) {
   const notFound = (bucket: "movies" | "shows") => {
@@ -215,8 +215,6 @@ function trakt({ request, url, body }: FixtureRequest) {
       return json({ error: "private" }, 401);
     case "/users/fixture-user/watchlist":
       return json(url.searchParams.has("sort_by") ? traktEntries : []);
-    case "/users/fixture-user/ratings":
-      return json([]);
     case "/users/fixture-user/ratings/movies":
       return json(traktRatings.movies);
     case "/users/fixture-user/ratings/shows":
@@ -239,6 +237,16 @@ function trakt({ request, url, body }: FixtureRequest) {
   );
   if (calendar?.[1] === "all") return traktCalendar(calendar[2]);
   requireToken(request);
+  if (TRAKT_WRITES.has(path)) {
+    return json(
+      {
+        added: { movies: 1, shows: 0 },
+        existing: { movies: 0, shows: 0 },
+        not_found: { movies: [], shows: [], episodes: [] },
+      },
+      201,
+    );
+  }
   if (calendar) return traktCalendar(calendar[2]);
   switch (path) {
     case "/users/settings":
@@ -246,8 +254,6 @@ function trakt({ request, url, body }: FixtureRequest) {
         user: { username: "fixture-user", ids: { slug: "fixture-user" } },
       });
     case "/users/me/watchlist":
-      return json(url.searchParams.has("sort_by") ? traktEntries : []);
-    case "/users/me/favorites":
       return json(url.searchParams.has("sort_by") ? traktEntries : []);
     case "/users/me/ratings/movies":
       return json(traktRatings.movies);
@@ -343,20 +349,6 @@ function trakt({ request, url, body }: FixtureRequest) {
     case "/sync/ratings/movies":
     case "/sync/ratings/shows":
       return json([]);
-    case "/sync/watchlist":
-    case "/sync/watchlist/remove":
-    case "/sync/history":
-    case "/sync/history/remove":
-    case "/sync/ratings":
-    case "/sync/ratings/remove":
-      return json(
-        {
-          added: { movies: 1, shows: 0 },
-          existing: { movies: 0, shows: 0 },
-          not_found: { movies: [], shows: [], episodes: [] },
-        },
-        201,
-      );
   }
   unsupported(request, "Unexpected Trakt request");
 }
@@ -517,8 +509,6 @@ function simklCdn({ request, url }: FixtureRequest) {
     case "/discover/trending/movies/today_100.json":
     case "/discover/dvd/releases_100.json":
       return json([{ title: SHAWSHANK.title, ids: ids(1, "tt0111161") }]);
-    case "/discover/trending/tv/genre/index.json":
-      return json([{ name: "Drama", slug: "drama", count: 500 }]);
     case "/discover/trending/tv/genre/drama_month_500.json":
       return json([{ title: BREAKING_BAD.title, ids: ids(2, "tt0903747") }]);
     case "/calendar/v2/movie_release.json":
@@ -746,8 +736,7 @@ function letterboxd({ request, url }: FixtureRequest) {
   }
   if (
     url.pathname !== "/fixture_user/watchlist/" &&
-    !/^\/fixture_[a-f0-9]{12}\/watchlist\/$/u.test(url.pathname) &&
-    url.pathname !== "/fixture_user/list/weekend/"
+    !/^\/fixture_[a-f0-9]{12}\/watchlist\/$/u.test(url.pathname)
   ) {
     unsupported(request, "Unexpected Letterboxd page");
   }
@@ -846,16 +835,6 @@ function tmdb({ request, url }: FixtureRequest) {
     tv_results:
       found[1] === "tt0903747" ? [{ id: 1396, poster_path: null }] : [],
   });
-}
-
-function cinemetaWithoutTitles({ request, url }: FixtureRequest) {
-  if (
-    request.method !== "GET" ||
-    !/^\/meta\/(?:movie|series)\/tt\d+\.json$/u.test(url.pathname)
-  ) {
-    unsupported(request, "Unexpected Cinemeta request");
-  }
-  return new Response("Not found", { status: 404 });
 }
 
 installFetchFixture({

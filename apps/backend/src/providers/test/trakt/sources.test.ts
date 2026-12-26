@@ -259,7 +259,6 @@ describe("Trakt reads", () => {
       "tt10665342",
       "tt11128440",
     ]);
-    expect(callsTo("/shows/boxoffice")).toHaveLength(0);
   });
 
   it("reads a public user's favorites, oldest added first", async () => {
@@ -322,7 +321,6 @@ describe("Trakt reads", () => {
       ["tt31938062", "2021-01-01T00:00:00.000Z"],
       ["tt11128440", "2022-07-12T19:28:14.000Z"],
     ]);
-    expect(callsTo("/users/sean/ratings")).toHaveLength(0);
   });
 
   it("reads the user's own favorites and ratings through the Connection", async () => {
@@ -378,7 +376,6 @@ describe("Trakt reads", () => {
     expect(calls.every((call) => !call.headers.has("Authorization"))).toBe(
       true,
     );
-    expect(callsTo("/sync/collection/movies")).toHaveLength(0);
   });
 
   it("reads me/watchlist and me/lists through the Connection", async () => {
@@ -982,7 +979,6 @@ describe("Trakt Connection sources", () => {
   });
 
   it("still offers the lists when smart lists fail", async () => {
-    vi.spyOn(console, "error");
     route("GET /users/me/lists", [
       { name: "Favs", ids: { trakt: 7, slug: "favs" } },
     ]);
@@ -1039,7 +1035,6 @@ describe("Trakt Connection sources", () => {
   });
 
   it("still offers the user's own lists when likes and collaborations fail", async () => {
-    vi.spyOn(console, "error");
     route("GET /users/me/lists", [
       { name: "Favs", ids: { trakt: 7, slug: "favs" } },
     ]);

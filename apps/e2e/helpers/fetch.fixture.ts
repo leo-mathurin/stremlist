@@ -1,7 +1,7 @@
 import { appendFileSync } from "node:fs";
 import { http, HttpResponse, passthrough } from "msw";
 import { setupServer } from "msw/node";
-import { type Guard, isRecord, isString, parsed } from "./json.js";
+import { field, type Guard, isString, parsed } from "./json.js";
 
 /** One intercepted request: its URL and its body, read once. */
 export interface FixtureRequest {
@@ -64,6 +64,17 @@ export function unsupported(request: Request, reason: string): never {
   throw new Error(
     `${reason}: ${request.method} ${new URL(request.url).pathname}`,
   );
+}
+
+/** Cinemeta without any Title: every meta request is a 404. */
+export function cinemetaWithoutTitles({ request, url }: FixtureRequest) {
+  if (
+    request.method !== "GET" ||
+    !/^\/meta\/(?:movie|series)\/tt\d+\.json$/u.test(url.pathname)
+  ) {
+    unsupported(request, "Unexpected Cinemeta request");
+  }
+  return new Response("Not found", { status: 404 });
 }
 
 function hostPattern(host: string) {
@@ -137,15 +148,14 @@ export function installFetchFixture(options: {
  * the variables; absent variables are `{}`.
  */
 export function graphql<Variables>(body: unknown, is: Guard<Variables>) {
-  const field = (key: string) => (isRecord(body) ? body[key] : undefined);
-  const query = field("query");
-  const operationName = field("operationName");
+  const query = field(body, "query");
+  const operationName = field(body, "operationName");
   const text = isString(query) ? query : "";
   return {
     operation: isString(operationName)
       ? operationName
       : (/query (\w+)/.exec(text)?.[1] ?? ""),
     query: text,
-    variables: parsed(field("variables") ?? {}, is, "GraphQL variables"),
+    variables: parsed(field(body, "variables") ?? {}, is, "GraphQL variables"),
   };
 }

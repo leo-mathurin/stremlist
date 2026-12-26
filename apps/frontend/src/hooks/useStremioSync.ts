@@ -2,6 +2,7 @@ import type { StremioLink } from "@stremlist/shared/stremio.types";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
+import { readStorage, writeStorage } from "@/lib/storage";
 
 export type StremioLinkState =
   | { kind: "idle" }
@@ -31,21 +32,6 @@ export const RELOAD_HINT =
 const MANUAL_KEY = "stremlist:stremio-manual";
 const LINK_TIMEOUT_MS = 5 * 60_000;
 const LINK_POLL_MS = 2_000;
-
-function readManual() {
-  try {
-    return localStorage.getItem(MANUAL_KEY) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function writeManual(value: boolean) {
-  try {
-    if (value) localStorage.setItem(MANUAL_KEY, "1");
-    else localStorage.removeItem(MANUAL_KEY);
-  } catch {}
-}
 
 const wait = (ms: number) =>
   new Promise<void>((resolve) => {
@@ -82,7 +68,9 @@ export function useStremioSync(
     undefined,
   );
   const connection = changed === undefined ? loaded : changed;
-  const [manualPreferred, setManualPreferredState] = useState(readManual);
+  const [manualPreferred, setManualPreferredState] = useState(
+    () => readStorage("local", MANUAL_KEY) === "1",
+  );
   const [link, setLink] = useState<StremioLinkState>({ kind: "idle" });
   const [sync, setSync] = useState<StremioSyncState>({ kind: "idle" });
   const linkRun = useRef(0);
@@ -205,7 +193,7 @@ export function useStremioSync(
       } catch {}
       if (run !== linkRun.current) return;
       if (linked) {
-        writeManual(false);
+        writeStorage("local", MANUAL_KEY, null);
         setConnection(linked);
         setManualPreferredState(false);
         setLink({ kind: "idle" });
@@ -251,8 +239,6 @@ export function useStremioSync(
     if (await forget()) setLink({ kind: "switching" });
   }, [forget]);
 
-  const retry = useCallback(() => update(), [update]);
-
   const installAgain = useCallback(async () => {
     if (!accountId) return;
     setSync({ kind: "updating" });
@@ -275,7 +261,7 @@ export function useStremioSync(
   const clearStatus = useCallback(() => setSync({ kind: "idle" }), []);
 
   const setManualPreferred = useCallback((value: boolean) => {
-    writeManual(value);
+    writeStorage("local", MANUAL_KEY, value ? "1" : null);
     setManualPreferredState(value);
   }, []);
 
@@ -305,7 +291,6 @@ export function useStremioSync(
     disconnect,
     switchAccount,
     update: () => update(),
-    retry,
     installAgain,
     clearStatus,
   };

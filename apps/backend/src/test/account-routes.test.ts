@@ -9,10 +9,10 @@ import {
 } from "vite-plus/test";
 
 import app from "../index.js";
+import { getProvider } from "../providers/registry";
 import * as listPrewarm from "../services/list-prewarm";
 import {
   getConfig,
-  getProvider,
   legacyAccountId,
   OWNER,
   postConfig,

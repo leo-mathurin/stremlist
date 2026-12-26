@@ -26,12 +26,6 @@ docker exec -i supabase_db_stremlist psql -U postgres -v ON_ERROR_STOP=1 < supab
 
 For cache, scraper, and throughput changes, consult `apps/backend/stress/README.md` and use its existing load runner. Load tests are not part of a routine documentation change. `bun run knip` checks unused code, and CI runs it.
 
-## Command supervisor checks
-
-Run `python3 .agents/skills/verify-stremlist/tests/run-check.py` from a fresh checkout. The committed harness and its fixtures need Python 3 and the helper's Linux tools. They start only owned processes and loopback listeners. No Bun installation, Codex skill directory, application stack, or credentials are required.
-
-The suite checks exit codes, timeouts, signals, forced termination, locale preservation, orphaned and detached listeners, occupied ports, invalid arguments, evidence preservation, and local Markdown links. Each invocation writes a unique folder under `test-results/verify-stremlist-helper/`, including `REPORT.md`, `results.json`, and raw process and listener evidence. These outputs stay ignored; the harness stays tracked. A passing expected `BLOCKED` case verifies the helper's verdict, not application teardown.
-
 ## User path matrix
 
 Levels: **U** unit (Vitest or SQL), **T** toolkit replay, **P** e2e integration `@local` (real backend and database, fixture or real IMDb transport), **L** live (`@live-smoke` or `@live-regression`, public IMDb or hosted Stremio Web). Spec files are in `apps/e2e/test`, journeys in `apps/e2e/toolkit`. A gap names the level that is missing.
@@ -62,7 +56,7 @@ Levels: **U** unit (Vitest or SQL), **T** toolkit replay, **P** e2e integration 
 | Phone width (390 x 844)                                       | `phone-journey` "on a phone, a link pasted on Home…"; `phone` "on a phone, Home adds a List…"                                           | T, P    | Real phones, Safari          |
 | Legacy v1 installs                                            | `addon-api` bootstrap; `stremio-install` Legacy; `sync-status`; `new-titles`; `provider-connections` Legacy; `ui` `?userId`             | T, P, L |                              |
 | Kill switch                                                   | `provider-actions` kill switch; `providers` "a Provider turned off…"; `provider-connections` turned off                                 | T, P    |                              |
-| Poster source (IMDb, TMDB, TheTVDB or RPDB)                   | `poster-source` (spec and journey); backend `poster-source`, `tmdb-posters`                                                             | U, T, P | Real TMDB answers            |
+| Poster source (IMDb, TMDB, TheTVDB or RPDB)                   | `poster-source` (spec and journey); backend `poster-source`, `title-posters`                                                            | U, T, P | Real TMDB answers            |
 | Playback, RPDB poster delivery                                | `addon-api` "RPDB key rewrites posters" (URL only)                                                                                      | L       | Playback, authenticated RPDB |
 
 ## Coverage gaps
@@ -70,17 +64,12 @@ Levels: **U** unit (Vitest or SQL), **T** toolkit replay, **P** e2e integration 
 - **UI replay has no persistent backend.** It proves browser state and requests. Use integration specs for saved data, atomicity, cache invalidation, and manifests.
 - **Live Provider authorization is unverified by fixtures.** Consent screens, real token issuance, revoked live credentials, and real Provider writes need a disposable authorized account when those integrations change.
 - **Newsletter delivery is unverified.** UI tests intercept subscribe requests and integration boot uses a dummy Resend key. Neither proves receipt of email.
-- **Other Providers have no live data.** Trakt, Simkl, MDBList, Bingers, JustWatch, SensCritique, and Letterboxd reach Stremio only through `helpers/provider.fixture.ts`. A change in a real Provider response is not detected.
 - **Real RPDB delivery, playback, and desktop Stremio protocol handling are outside automated E2E coverage.** Verify the affected path separately before claiming it works.
 - **Browser coverage is Chromium.** The e2e integration projects use Desktop Chrome. There is no configured Firefox or WebKit project, dedicated mobile project, accessibility audit, or screenshot regression suite. `phone-journey.e2e.ts` and `toolkit/phone.e2e.ts` run one journey at 390 x 844 in Chromium. Other journeys and real phone browsers stay unverified at phone width.
 - **No coverage percentage gate is configured.** Vitest has no coverage threshold in the backend config, and frontend unit tests target scripts and extracted logic. Passing tests do not establish complete component or route coverage.
 - **Stress is opt-in.** Normal backend tests exclude `*.stress.test.ts`. CI does not run the load runner.
 - **Live dependencies can fail independently of the change.** Record public IMDb and hosted Stremio failures separately. Do not relabel them as passes based on controlled fixtures.
-- **The local project is not fully offline.** Saving a chart in `configure-page.e2e.ts` starts real IMDb prewarming on the main backend. The tag alone does not establish transport isolation. Provider fixture specs use explicit intercepted transports.
-- **Inherited environment matters.** The main e2e integration backend inherits exported Provider credentials. Clear them and all Supabase and R2 target overrides as described in Launch. Prevent E2E dotenv files from restoring overrides. The resolved-target check prints only service URLs and the test bucket name.
 - **CI scope differs by event.** The Database and E2E jobs run on pull requests and workflow dispatch, not normal branch pushes. A branch push alone is incomplete release evidence.
-- **Isolation is fixed.** Toolkit ports, integration ports, the Supabase project ID, and destructive cleanup are shared within a host. Serial workers do not isolate two independent runs.
-- **Process groups do not contain detached runner children.** Both runners detach servers or browsers. The helper gates the selected server ports but cannot prove detached-browser teardown. Require a separate ownership and exit check. Timeout, interruption, or forced termination leaves runner teardown unverified. e2e integration spec cleanup does not run through this helper's SIGTERM path. Discard the disposable integration stack after an interrupted run.
 
 ## Delivery criteria
 
@@ -93,11 +82,6 @@ Levels: **U** unit (Vitest or SQL), **T** toolkit replay, **P** e2e integration 
 7. For every Provider, metadata, poster, or external-API change, require real-data proof against live upstream responses per [real-data verification](live-data.md). Fixture transports are regression checks only and never satisfy delivery for external-service changes. When a test account or live credential is missing or expired, report `blocked` with the exact error and ask to set up or renew the test account.
 8. Preserve reports, traces, logs, exit codes, revision, feature IDs, and any skipped entry points in the run's evidence directory. Confirm cleanup removed only run-owned processes and scratch state while keeping evidence.
 9. Report every required check as passed, failed, blocked, or not run. An unresolved failure or a required blocked check prevents a verified delivery claim. Identify the missing evidence without weakening the journey.
-
-## Documentation sources
-
-- Local scripts and configuration are authoritative for the pinned tools. The inventory comes from root and workspace `package.json`, `turbo.json`, `.github/workflows/ci.yml`, `apps/e2e/README.md`, and the existing specs.
-- [e2e configuration documentation](https://e2e.tester.army/docs/reference/config) describes traces and report artifacts.
 
 ## Recorded verification on 2026-10-16
 

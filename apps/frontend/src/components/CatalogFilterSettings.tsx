@@ -79,7 +79,7 @@ function CheckboxTile({
       className={cn(
         "flex cursor-pointer items-center gap-2.5 rounded-lg border px-3 py-2 text-sm select-none transition-[background-color,border-color,color,scale] duration-150 ease-out active:scale-[0.96] motion-reduce:active:scale-100",
         checked
-          ? "border-imdb bg-imdb/10 text-ink"
+          ? "border-brand bg-brand/10 text-ink"
           : "border-border bg-white text-black/70 hover:border-black/20 hover:bg-black/[0.02]",
       )}
     >
@@ -145,7 +145,7 @@ export default function CatalogFilterSettings({
               Filters &amp; extra catalogs
             </span>
             {activeCount > 0 && (
-              <span className="inline-flex items-center rounded-full bg-imdb/15 px-2 py-0.5 text-2xs font-semibold text-imdb-dark tabular-nums transition-[opacity,scale] duration-150 ease-out starting:scale-90 starting:opacity-0 motion-reduce:transition-none">
+              <span className="inline-flex items-center rounded-full bg-brand/15 px-2 py-0.5 text-2xs font-semibold text-brand-dark tabular-nums transition-[opacity,scale] duration-150 ease-out starting:scale-90 starting:opacity-0 motion-reduce:transition-none">
                 {activeCount} active
               </span>
             )}

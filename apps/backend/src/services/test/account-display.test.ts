@@ -1,5 +1,3 @@
-import type { MetadataLanguage } from "@stremlist/shared/metadata-language";
-import type { PosterSource } from "@stremlist/shared/poster";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { http, HttpResponse } from "msw";
 import {
@@ -188,16 +186,10 @@ describe("withAccountDisplay", () => {
     expect(calls).toEqual(["fr-FR", "fr-FR"]);
   });
 
-  const settingsCases: [PosterSource, MetadataLanguage][] = [
-    ["imdb", "en-US"],
-    ["imdb", "stremio"],
-    ["imdb", "fr-FR"],
-    ["tmdb", "en-US"],
+  it.each([
     ["tmdb", "stremio"],
     ["tmdb", "fr-FR"],
-  ];
-
-  it.each(settingsCases)(
+  ] as const)(
     "serves what posters then metadata serve (%s posters, %s metadata)",
     async (posterSource, metadataLanguage) => {
       answerTmdb();

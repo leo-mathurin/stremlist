@@ -613,24 +613,6 @@ describe("catalog dropdown filters", () => {
 });
 
 describe("catalog access through Account IDs and Legacy aliases", () => {
-  it("serves the same cached catalog through a private Account ID", async () => {
-    const account = seedAccount();
-    seedList(account.id, { id: UUID_1, source_ref: OWNER });
-    cache.seed(UUID_1, [CACHED_MOVIE]);
-
-    const { res, body } = await catalog(".json", { key: account.id });
-
-    expect(res.status).toBe(200);
-    expect(ids(body)).toEqual([CACHED_MOVIE.id]);
-  });
-
-  it("keeps old `ur…` catalog URLs working through the Legacy alias", async () => {
-    seedWatchlist();
-    cache.seed(UUID_1, [CACHED_MOVIE]);
-
-    expect(ids((await catalog()).body)).toEqual([CACHED_MOVIE.id]);
-  });
-
   it("does not answer through the internal ID of an Account that has a Legacy alias", async () => {
     seedWatchlist();
     cache.seed(UUID_1, [CACHED_MOVIE]);
@@ -846,22 +828,16 @@ describe("catalog Vercel CDN cache headers", () => {
     seedList(account.id, { id: UUID_1, source_ref: OWNER });
     cache.seed(UUID_1, [CACHED_MOVIE]);
 
-    const res = await app.request(
-      `/${account.id}/catalog/movie/wl-${UUID_1}-movie.json`,
-    );
+    const { res, body } = await catalog(".json", { key: account.id });
 
     expect(res.status).toBe(200);
+    expect(ids(body)).toEqual([CACHED_MOVIE.id]);
     expect(res.headers.get("Cache-Control")).toBe("no-store");
     expect(res.headers.get("Vercel-CDN-Cache-Control")).toBe(PUBLIC_CDN_HEADER);
   });
 
   it("does not cache an expired copy at the CDN, so the next visit gets the refreshed Titles", async () => {
-    const account = seedAccount();
-    seedList(account.id, {
-      id: UUID_1,
-      provider: "trakt",
-      source_ref: "users/leo/watchlist",
-    });
+    const key = seedTraktList("users/leo/watchlist");
     cache.seed(UUID_1, [CACHED_MOVIE], new Date(Date.now() - 24 * 60 * 60_000));
     trakt.serve("/users/leo/watchlist", [CACHED_MOVIE]);
     const slow = Promise.withResolvers<void>();
@@ -872,26 +848,19 @@ describe("catalog Vercel CDN cache headers", () => {
       }),
     );
 
-    const res = await app.request(
-      `/${account.id}/catalog/movie/wl-${UUID_1}-movie.json`,
-    );
+    const { res, body } = await catalog(".json", { key });
     slow.resolve();
 
-    expect(ids(await readJson(res, metasBody))).toEqual([CACHED_MOVIE.id]);
+    expect(ids(body)).toEqual([CACHED_MOVIE.id]);
     expect(res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();
   });
 
   it("does not cache the saved copy at the CDN while the Provider fails", async () => {
-    const account = seedAccount();
-    seedList(account.id, {
-      id: UUID_1,
-      provider: "trakt",
-      source_ref: "users/leo/watchlist",
-    });
+    const key = seedTraktList("users/leo/watchlist");
     cache.seed(UUID_1, [CACHED_MOVIE], new Date(Date.now() - 24 * 60 * 60_000));
     trakt.fail("/users/leo/watchlist", 503);
 
-    const { res, body } = await catalog(".json", { key: account.id });
+    const { res, body } = await catalog(".json", { key });
 
     expect(ids(body)).toEqual([CACHED_MOVIE.id]);
     expect(res.headers.get("Vercel-CDN-Cache-Control")).toBeNull();

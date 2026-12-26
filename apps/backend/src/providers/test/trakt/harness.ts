@@ -5,21 +5,16 @@ import { TRAKT_API, TRAKT_AUTH } from "../../trakt/api";
 import type { ConnectionAccess } from "../../types";
 import { ConnectionExpiredError } from "../../types";
 import {
-  clearCalls as clearRecordedCalls,
   connection as oauthConnection,
   json as oauthJson,
   restoreStubs,
   serveApi,
   useFreshLimiters,
 } from "../oauth-harness";
+import type { Call as RecordedCall } from "../oauth-harness";
 export { required, unavailableReason } from "../oauth-harness";
 
-export interface Call {
-  method: string;
-  url: URL;
-  headers: Headers;
-  body: unknown;
-}
+export type Call = Omit<RecordedCall, "body"> & { body: unknown };
 
 type Handler = (call: Call) => Response;
 
@@ -36,7 +31,6 @@ const unexpected: string[] = [];
 /** Forget the calls so far, to check only the ones that follow. */
 export function clearCalls() {
   calls.length = 0;
-  clearRecordedCalls();
 }
 
 /** Route on "METHOD /path" (query ignored). Later routes win. */

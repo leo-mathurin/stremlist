@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { ExternalIds, SourceEntry } from "../types";
 import type {
   LibraryItem,
@@ -24,15 +25,28 @@ export function titleType(kind: SimklKind, animeType?: string | null) {
   return kind === "movies" || animeType === "movie" ? "movie" : "series";
 }
 
-/** The Simkl page of a title, for linking back to Simkl. */
-export function simklItemUrl(item: {
-  simkl: number;
-  kind: SimklKind;
-  slug?: string;
-}) {
+function simklItemUrl(item: { simkl: number; kind: SimklKind; slug?: string }) {
   const section = item.kind === "shows" ? "tv" : item.kind;
   return `https://simkl.com/${section}/${item.simkl}/${item.slug ?? ""}`;
 }
+
+/** What `toEntry` makes, as the stored snapshots keep it. */
+export const sourceEntrySchema = z.object({
+  imdbId: z.string().optional(),
+  externalIds: z
+    .object({
+      simkl: z.number().optional(),
+      tmdb: z
+        .object({ id: z.number(), type: z.enum(["movie", "series"]) })
+        .optional(),
+    })
+    .optional(),
+  type: z.enum(["movie", "series"]).optional(),
+  title: z.string().optional(),
+  year: z.number().optional(),
+  sourceUrl: z.string().optional(),
+  addedAt: z.string().optional(),
+});
 
 export function toEntry(item: SimklTitle, addedAt?: string) {
   const type = titleType(item.kind, item.animeType);

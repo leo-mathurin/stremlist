@@ -12,6 +12,7 @@ import {
 } from "./helpers/account.fixture.js";
 import { http, HttpResponse } from "msw";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
+import { postJson } from "./helpers/config-api.js";
 import { db } from "./helpers/mock-supabase.js";
 import { useMswServer } from "./helpers/msw.test-utils.js";
 import {
@@ -57,10 +58,9 @@ describe("settings", () => {
   it("saves the setting with the configuration", async () => {
     seedNewTitlesAccount(false);
 
-    const res = await app.request(`/${accountId}/config`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lists: [LIST], newTitles: { enabled: true } }),
+    const res = await postJson(`/${accountId}/config`, {
+      lists: [LIST],
+      newTitles: { enabled: true },
     });
 
     expect(res.status).toBe(200);
@@ -70,20 +70,15 @@ describe("settings", () => {
   it("keeps the setting when a save does not send it", async () => {
     seedNewTitlesAccount(true);
 
-    await app.request(`/${accountId}/config`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lists: [LIST] }),
-    });
+    await postJson(`/${accountId}/config`, { lists: [LIST] });
 
     expect((await summary()).enabled).toBe(true);
   });
 
   it("turns it on for a new Account", async () => {
-    const res = await app.request("/accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lists: [LIST], newTitles: { enabled: true } }),
+    const res = await postJson("/accounts", {
+      lists: [LIST],
+      newTitles: { enabled: true },
     });
     setAccountId((await readJson(res, accountIdBody)).accountId);
 

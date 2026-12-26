@@ -19,7 +19,6 @@ const REQUEST_CONTEXT = Symbol.for("@vercel/request-context");
  */
 export function useBackgroundTasks() {
   const pending: Promise<unknown>[] = [];
-  const tasks = { scheduled: 0 };
   let previousContext: PropertyDescriptor | undefined;
   let previousVercel: string | undefined;
 
@@ -34,7 +33,6 @@ export function useBackgroundTasks() {
 
   beforeEach(() => {
     pending.length = 0;
-    tasks.scheduled = 0;
     previousContext = Object.getOwnPropertyDescriptor(
       globalThis,
       REQUEST_CONTEXT,
@@ -44,7 +42,6 @@ export function useBackgroundTasks() {
     Reflect.set(globalThis, REQUEST_CONTEXT, {
       get: () => ({
         waitUntil: (task: Promise<unknown>) => {
-          tasks.scheduled += 1;
           pending.push(task);
         },
       }),
@@ -69,7 +66,7 @@ export function useBackgroundTasks() {
 
   return {
     get scheduled() {
-      return tasks.scheduled;
+      return pending.length;
     },
     settle,
   };

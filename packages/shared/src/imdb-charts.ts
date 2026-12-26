@@ -26,8 +26,6 @@ export interface ChartEntry {
   query: ChartKind;
   /** Page size requested from IMDb. */
   first: number;
-  /** Safety stop for paginated charts (chartTitles only). */
-  maxPages: number;
 }
 
 /**
@@ -47,7 +45,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "movie",
     query: { kind: "chartTitles", chartType: "MOST_POPULAR_MOVIES" },
     first: 100,
-    maxPages: 1,
   },
   {
     id: "imdb:most-popular-tv",
@@ -57,7 +54,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "series",
     query: { kind: "chartTitles", chartType: "MOST_POPULAR_TV_SHOWS" },
     first: 100,
-    maxPages: 1,
   },
   {
     id: "imdb:top-rated-movies",
@@ -67,7 +63,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "movie",
     query: { kind: "chartTitles", chartType: "TOP_RATED_MOVIES" },
     first: 250,
-    maxPages: 1,
   },
   {
     id: "imdb:top-rated-tv",
@@ -77,7 +72,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "series",
     query: { kind: "chartTitles", chartType: "TOP_RATED_TV_SHOWS" },
     first: 250,
-    maxPages: 1,
   },
   {
     id: "imdb:top-rated-english-movies",
@@ -87,7 +81,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "movie",
     query: { kind: "chartTitles", chartType: "TOP_RATED_ENGLISH_MOVIES" },
     first: 250,
-    maxPages: 1,
   },
   {
     id: "imdb:top-rated-indian-movies",
@@ -97,7 +90,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "movie",
     query: { kind: "chartTitles", chartType: "TOP_RATED_INDIAN_MOVIES" },
     first: 250,
-    maxPages: 1,
   },
   {
     id: "imdb:top-rated-tamil-movies",
@@ -107,7 +99,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "movie",
     query: { kind: "chartTitles", chartType: "TOP_RATED_TAMIL_MOVIES" },
     first: 250,
-    maxPages: 1,
   },
   {
     id: "imdb:top-rated-telugu-movies",
@@ -117,7 +108,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "movie",
     query: { kind: "chartTitles", chartType: "TOP_RATED_TELUGU_MOVIES" },
     first: 250,
-    maxPages: 1,
   },
   {
     id: "imdb:top-rated-malayalam-movies",
@@ -127,7 +117,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "movie",
     query: { kind: "chartTitles", chartType: "TOP_RATED_MALAYALAM_MOVIES" },
     first: 250,
-    maxPages: 1,
   },
   {
     id: "imdb:lowest-rated-movies",
@@ -137,7 +126,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "movie",
     query: { kind: "chartTitles", chartType: "LOWEST_RATED_MOVIES" },
     first: 100,
-    maxPages: 1,
   },
   {
     id: "imdb:box-office",
@@ -147,7 +135,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "movie",
     query: { kind: "boxOffice" },
     first: 10,
-    maxPages: 1,
   },
   {
     id: "imdb:coming-soon-movies",
@@ -157,7 +144,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "movie",
     query: { kind: "comingSoon", comingSoonType: "MOVIE" },
     first: 100,
-    maxPages: 1,
   },
   {
     id: "imdb:coming-soon-tv",
@@ -167,7 +153,6 @@ export const CHART_REGISTRY: readonly ChartEntry[] = [
     defaultDisplayMode: "series",
     query: { kind: "comingSoon", comingSoonType: "TV" },
     first: 100,
-    maxPages: 1,
   },
 ] as const;
 

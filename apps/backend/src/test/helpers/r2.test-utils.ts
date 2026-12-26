@@ -11,9 +11,6 @@ export const r2Objects = new Map<string, string>();
 
 const binaryKeys = new Set<string>();
 
-/** Last-modified timestamp of each object in the in-memory R2 bucket. */
-export const r2LastModified = new Map<string, Date>();
-
 /** Keys that a delete reports as failed, like a store that keeps them. */
 export const r2Undeletable = new Set<string>();
 
@@ -41,7 +38,6 @@ export const r2Deletes = { count: 0 };
 export function resetR2() {
   r2Objects.clear();
   binaryKeys.clear();
-  r2LastModified.clear();
   r2Undeletable.clear();
   r2Unreadable.clear();
   r2Unwritable.clear();
@@ -67,7 +63,6 @@ export function putR2Bytes(key: string, bytes: Buffer) {
     r2Objects.set(key, bytes.toString("latin1"));
     binaryKeys.add(key);
   }
-  r2LastModified.set(key, new Date());
 }
 
 function etagOf(bytes: Buffer) {
@@ -167,10 +162,7 @@ function listObjects(url: URL) {
   const contents = page
     .map((key) => {
       const bytes = r2Bytes(key) ?? Buffer.alloc(0);
-      const lastModified = (
-        r2LastModified.get(key) ?? new Date()
-      ).toISOString();
-      return `<Contents><Key>${escapeXml(key)}</Key><LastModified>${escapeXml(lastModified)}</LastModified><Size>${bytes.length}</Size></Contents>`;
+      return `<Contents><Key>${escapeXml(key)}</Key><Size>${bytes.length}</Size></Contents>`;
     })
     .join("");
   const next = truncated
@@ -193,7 +185,6 @@ async function deleteObjects(request: Request) {
     }
     r2Objects.delete(key);
     binaryKeys.delete(key);
-    r2LastModified.delete(key);
     return `<Deleted><Key>${escapeXml(key)}</Key></Deleted>`;
   });
   return xml(`<DeleteResult>${results.join("")}</DeleteResult>`);
@@ -220,7 +211,6 @@ function r2HandlersFor(bucket: string) {
       }
       r2Objects.delete(key);
       binaryKeys.delete(key);
-      r2LastModified.delete(key);
       return new HttpResponse(null, { status: 204 });
     }),
   ];

@@ -2,12 +2,14 @@ import { z } from "zod";
 import { sendHeartbeat } from "../../lib/heartbeat";
 import { supabase, supabaseError } from "../../lib/supabase";
 import type { ReadStats } from "./reads";
-import { processReads } from "./reads";
+import { newReadStats, processReads } from "./reads";
 import type { SweepStats } from "./sweep";
 import { processSweep } from "./sweep";
 import type { WriteStats } from "./writes";
 import {
+  errorText,
   isTransientWatchError,
+  newWriteStats,
   processSimklWrites,
   processWrites,
   SIMKL_BACKLOG_ALERT_SECONDS,
@@ -30,28 +32,6 @@ async function watchCronPreflight() {
   return preflightSchema.parse(data);
 }
 
-function emptyReadStats() {
-  return {
-    claimed: 0,
-    read: 0,
-    failed: 0,
-    expiredSessions: 0,
-    detected: 0,
-    maxLagMs: 0,
-  } satisfies ReadStats;
-}
-
-function emptyWriteStats() {
-  return {
-    sent: 0,
-    failed: 0,
-    needsRenewal: 0,
-    gaveUp: 0,
-    resets: 0,
-    rateLimited: false,
-  } satisfies WriteStats;
-}
-
 export interface CronReport {
   ok: boolean;
   ms: number;
@@ -62,19 +42,6 @@ export interface CronReport {
   simklBacklogSeconds?: number;
   errors: string[];
   resets: string[];
-}
-
-function message(error: unknown) {
-  if (error instanceof Error) return error.message;
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "message" in error &&
-    typeof error.message === "string"
-  ) {
-    return error.message;
-  }
-  return String(error);
 }
 
 async function heartbeat(report: CronReport) {
@@ -114,9 +81,9 @@ export async function runWatchCron() {
       return await task();
     } catch (error) {
       (isTransientWatchError(error) ? report.resets : report.errors).push(
-        `${name}: ${message(error)}`,
+        `${name}: ${errorText(error)}`,
       );
-      console.error(`Watch tracking ${name} failed:`, message(error));
+      console.error(`Watch tracking ${name} failed:`, errorText(error));
       return undefined;
     }
   };
@@ -130,10 +97,10 @@ export async function runWatchCron() {
       const [reads, writes] = await Promise.all([
         readsDue
           ? step("reads", () => processReads(started + READ_BUDGET_MS))
-          : emptyReadStats(),
+          : newReadStats(),
         writesDue
           ? step("writes", () => processWrites(started + WRITE_BUDGET_MS))
-          : emptyWriteStats(),
+          : newWriteStats(),
       ]);
       report.reads = reads;
       report.writes = writes;
@@ -168,7 +135,7 @@ export async function runWatchCron() {
               report.simklBacklogSeconds ?? 0,
             ),
           )
-        : emptyWriteStats();
+        : newWriteStats();
     })(),
   ]);
   report.ok = report.errors.length === 0 && report.resets.length === 0;

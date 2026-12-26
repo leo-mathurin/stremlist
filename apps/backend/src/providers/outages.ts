@@ -1,5 +1,5 @@
 import type { ProviderId } from "@stremlist/shared/providers";
-import { PROVIDER_IDS } from "@stremlist/shared/providers";
+import { isProviderId } from "@stremlist/shared/providers";
 import { supabase } from "../lib/supabase";
 import { HttpError, ProviderServerError } from "./http";
 import { SourceBusyError, SourceUnavailableError } from "./types";
@@ -59,10 +59,6 @@ export async function recordProviderProbe(
       error instanceof Error ? error.message : error,
     );
   }
-}
-
-function isProviderId(value: string): value is ProviderId {
-  return PROVIDER_IDS.some((id) => id === value);
 }
 
 /**

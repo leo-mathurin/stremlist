@@ -123,11 +123,6 @@ const findTranslationSchema = z.object({
   tv_results: z.array(findTranslationResultSchema).nullish(),
 });
 
-function cleanText(value: string | null | undefined) {
-  const trimmed = value?.trim();
-  return trimmed && trimmed.length > 0 ? trimmed : null;
-}
-
 /**
  * The TMDB localized title, plot summary and poster path of one Title in
  * `language`, found by its IMDb ID. Fields are null when TMDB has none.
@@ -152,8 +147,8 @@ export async function findTmdbTranslation(
       .map((result) => result.poster_path)
       .find((path): path is string => !!path && isTmdbPosterPath(path)) ?? null;
   return {
-    title: cleanText(match.title ?? match.name),
-    description: cleanText(match.overview),
+    title: (match.title ?? match.name)?.trim() || null,
+    description: match.overview?.trim() || null,
     posterPath,
   };
 }

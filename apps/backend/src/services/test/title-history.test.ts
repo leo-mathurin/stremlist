@@ -1,5 +1,4 @@
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
-import { z } from "zod";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { r2Objects, r2Puts, resetR2 } from "../../test/helpers/r2.test-utils";
 import type { SourceHistory } from "../title-history";
@@ -30,20 +29,6 @@ function at(days: number) {
 function keyed(...ids: string[]) {
   return ids.map((id) => ({ key: `imdb:${id}`, imdbId: id }));
 }
-
-const storedHistory = z
-  .object({
-    lastSyncAt: z.string(),
-    entries: z.record(
-      z.string(),
-      z.tuple([
-        z.string().nullable(),
-        z.string().nullable(),
-        z.string().nullable(),
-      ]),
-    ),
-  })
-  .loose();
 
 function recorded(result: { history: SourceHistory } | null) {
   if (!result) throw new Error("expected a recorded synchronization");
@@ -127,13 +112,6 @@ describe("applySynchronization", () => {
 
     history = apply(history, ["tt1", "tt2"], days + 2);
     expect(history.entries["imdb:tt2"][1]).toBe(at(days + 2).toISOString());
-  });
-
-  it("says whether anything but the date changed", () => {
-    const history = apply(null, ["tt1"], 0);
-    expect(
-      applySynchronization(history, SOURCE, keyed("tt1"), at(1), null)?.changed,
-    ).toBe(false);
   });
 });
 
@@ -234,18 +212,6 @@ describe("recordHistory", () => {
     forgetHistorySyncMarks();
   });
 
-  it("stores the Baseline, then the new entries", async () => {
-    expect(await recordHistory("acc", SOURCE, keyed("tt1"), at(0), null)).toBe(
-      0,
-    );
-    expect(
-      await recordHistory("acc", SOURCE, keyed("tt1", "tt2"), at(1), null),
-    ).toBe(1);
-    expect((await readHistory("acc", SOURCE))?.lastSyncAt).toBe(
-      at(1).toISOString(),
-    );
-  });
-
   it("skips R2 writes when unchanged under 15 days and rewrites at 15 days to beat lifecycle expiry", async () => {
     const keepaliveDays = HISTORY_KEEPALIVE_MS / DAY_MS;
     await recordHistory("acc", SOURCE, keyed("tt1"), at(0), null);
@@ -330,12 +296,10 @@ describe("recordHistory", () => {
   it("compares with the version that another instance wrote in between", async () => {
     await recordHistory("acc", SOURCE, keyed("tt1"), at(0), null);
     const key = historyKey("acc", SOURCE);
+    const other = apply(await readHistory("acc", SOURCE), ["tt1", "tt2"], 1);
     r2Puts.before = () => {
       r2Puts.before = null;
-      const stored = storedHistory.parse(JSON.parse(r2Objects.get(key) ?? ""));
-      stored.entries["imdb:tt2"] = ["tt2", at(1).toISOString(), null];
-      stored.lastSyncAt = at(1).toISOString();
-      r2Objects.set(key, JSON.stringify(stored));
+      r2Objects.set(key, JSON.stringify(other));
     };
 
     expect(

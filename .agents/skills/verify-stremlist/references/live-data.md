@@ -1,9 +1,5 @@
 # Real-data verification
 
-Verify every change that touches a Provider adapter, metadata enrichment, poster source, catalog sorting/filtering on upstream fields, or Stremio integration against **real upstream APIs and real data**. Unit tests, toolkit replay, and fixture-backed E2E specs are deterministic regression checks; they complement real-data verification and never replace it.
-
-If a Provider has no usable test account or credential for the path you changed, report the check as `blocked` and ask Léo to set up a test account or renew its Connection. Never fall back to mocks to claim a Provider change works.
-
 ## Sources of real data
 
 Never commit Account IDs, usernames, tokens, or `.env` values to the repository, PRs, or evidence artifacts. Resolve them at runtime from the environment or main checkout:

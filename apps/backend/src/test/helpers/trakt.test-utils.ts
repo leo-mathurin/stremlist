@@ -1,7 +1,12 @@
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { http, HttpResponse } from "msw";
 import { vi } from "vite-plus/test";
-import { unexpectedRequest } from "./msw.test-utils";
+import type { FakeRequest } from "./msw.test-utils";
+import {
+  readFakeRequest,
+  statusAnswer,
+  unexpectedRequest,
+} from "./msw.test-utils";
 
 export const TRAKT_API = "https://api.trakt.tv";
 
@@ -24,15 +29,6 @@ export function useTraktApp() {
   vi.stubEnv("TRAKT_CLIENT_SECRET", "");
 }
 
-/** One request that the fake Trakt API received. */
-export interface TraktRequest {
-  method: string;
-  path: string;
-  query: URLSearchParams;
-  token: string | null;
-  body: unknown;
-}
-
 type TraktAnswer = unknown[] | { status: number; body?: unknown };
 
 /**
@@ -48,7 +44,7 @@ export class FakeTrakt {
   readonly paths = new Map<string, TraktAnswer>();
   /** The answers of other methods by `${method} ${path}`, for example `POST /sync/watchlist`. */
   readonly writes = new Map<string, { status: number; body?: unknown }>();
-  readonly requests: TraktRequest[] = [];
+  readonly requests: FakeRequest[] = [];
   private othersStatus: number | null = null;
   /**
    * Trakt's visitor depth (25 since 2026-12-10): a request without a token
@@ -119,22 +115,12 @@ export class FakeTrakt {
   }
 
   async answer(request: Request) {
-    const url = new URL(request.url);
-    const raw = request.method === "GET" ? "" : await request.text();
-    const body: unknown = raw ? JSON.parse(raw) : null;
-    const token =
-      request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? null;
-    this.requests.push({
-      method: request.method,
-      path: url.pathname,
-      query: url.searchParams,
-      token,
-      body,
-    });
+    const received = await readFakeRequest(request);
+    this.requests.push(received);
     const answer =
       request.method === "GET"
-        ? this.paths.get(url.pathname)
-        : this.writes.get(`${request.method} ${url.pathname}`);
+        ? this.paths.get(received.path)
+        : this.writes.get(`${request.method} ${received.path}`);
     if (answer === undefined) {
       return this.othersStatus === null || request.method !== "GET"
         ? unexpectedRequest(
@@ -144,17 +130,15 @@ export class FakeTrakt {
         : new HttpResponse(null, { status: this.othersStatus });
     }
     if (!Array.isArray(answer)) {
-      return answer.body === undefined
-        ? new HttpResponse(null, { status: answer.status })
-        : HttpResponse.json(answer.body, { status: answer.status });
+      return statusAnswer(answer);
     }
     if (
       this.visitorDepth !== null &&
-      token === null &&
-      VISITOR_CAPPED_PATH.test(url.pathname)
+      received.token === null &&
+      VISITOR_CAPPED_PATH.test(received.path)
     ) {
       const depth = this.visitorDepth;
-      const page = Number(url.searchParams.get("page") ?? 1);
+      const page = Number(received.query.get("page") ?? 1);
       return HttpResponse.json(page === 1 ? answer.slice(0, depth) : [], {
         headers: {
           "X-Pagination-Page": String(page),
@@ -164,8 +148,8 @@ export class FakeTrakt {
         },
       });
     }
-    const limit = Number(url.searchParams.get("limit") ?? answer.length);
-    const page = Number(url.searchParams.get("page") ?? 1);
+    const limit = Number(received.query.get("limit") ?? answer.length);
+    const page = Number(received.query.get("page") ?? 1);
     const pageCount = Math.max(1, Math.ceil(answer.length / limit));
     return HttpResponse.json(answer.slice((page - 1) * limit, page * limit), {
       headers: {

@@ -13,11 +13,13 @@ export const accountKeyParam = z.object({
   accountKey: z.string().regex(ACCOUNT_KEY_PATTERN),
 });
 
-/** `/:accountId/connections/:provider…`: a private Account ID only. */
-export const connectionParam = z.object({
+/** `/:accountId/…`: a private Account ID only. */
+export const accountParam = z.object({
   accountId: z.string().regex(ACCOUNT_ID_PATTERN),
-  provider: providerParam,
 });
+
+/** `/:accountId/connections/:provider…`: a private Account ID only. */
+export const connectionParam = accountParam.extend({ provider: providerParam });
 
 type PrivateAccess = AccountAccess & { via: "private" };
 

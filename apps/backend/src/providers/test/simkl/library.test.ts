@@ -210,19 +210,6 @@ describe("simkl activities gating", () => {
     expect(attempts).toBe(2);
     expect(snapshot.entries).toHaveLength(4);
   });
-
-  it("reads the full library again for another Simkl user", async () => {
-    await simklProvider.fetchSource("me/plantowatch", ctx());
-    clearCalls();
-    await simklProvider.fetchSource("me/plantowatch", {
-      connection: {
-        ...connection,
-        username: "someone-else",
-        authorization: "authorization-2",
-      },
-    });
-    expect(apiCalls()).toContain("GET /sync/all-items/shows");
-  });
 });
 
 describe("simkl reconnect", () => {

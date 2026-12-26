@@ -45,13 +45,6 @@ const tmdbTvDetailsSchema = z.object({
   external_ids: z.object({ imdb_id: z.string().nullish() }).optional(),
 });
 
-/** What TMDB knows about a candidate, reduced to what the match checks. */
-interface Candidate {
-  imdbId: string | null;
-  people: string[];
-  runtimes: number[];
-}
-
 function normalizeText(value: string) {
   return value
     .normalize("NFD")
@@ -169,7 +162,9 @@ async function loadCandidate(id: number, type: "movie" | "series") {
  */
 export function candidateMatches(
   entry: SourceEntry,
-  candidate: Pick<Candidate, "people" | "runtimes"> & {
+  candidate: {
+    people: string[];
+    runtimes: number[];
     titles: string[];
     /** Candidate year minus entry year. */
     yearGap: number;

@@ -211,11 +211,6 @@ export function cancelImdbBackgroundRefresh(cacheKey: string) {
 /** Clear in-memory validation and background refresh state between tests. */
 export function resetImdbStaleRefreshState() {
   inFlightValidations.clear();
-  for (const entry of scheduled.values()) {
-    entry.runController.abort();
-    entry.queueController.abort();
-  }
-  scheduled.clear();
-  queue.clear();
+  for (const key of scheduled.keys()) cancelImdbBackgroundRefresh(key);
   queue = new PQueue({ concurrency: IMDB_BACKGROUND_REFRESH_CONCURRENCY });
 }

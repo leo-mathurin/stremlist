@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect } from "../integration-expect.js";
+import type { Page } from "../integration-browser.js";
 import { test } from "../integration-browser.js";
 import type { WatchTrackingStatus } from "@stremlist/shared/watch-tracking";
 import {
@@ -37,8 +38,17 @@ let backend: FixtureBackend;
 let dir: string;
 let stremioFile: string;
 
-function writeStremio(state: FakeStremio) {
-  writeFileSync(stremioFile, JSON.stringify(state));
+function writeStremio(state: Partial<FakeStremio> = {}) {
+  writeFileSync(
+    stremioFile,
+    JSON.stringify({
+      authKey: AUTH_KEY,
+      trakt: false,
+      library: [],
+      addons: [],
+      ...state,
+    }),
+  );
 }
 
 function readStremio() {
@@ -126,6 +136,33 @@ async function runCron() {
   return parsed(run.body, isCronReport, "cron report");
 }
 
+async function seedLinked(
+  ...providers: Parameters<typeof seedConnection>[1][]
+) {
+  const accountId = await seedAccount();
+  for (const provider of providers) await seedConnection(accountId, provider);
+  await seedStremioLink(accountId, AUTH_KEY);
+  return accountId;
+}
+
+async function saveTracking(
+  accountId: string,
+  choices: { destinations: string[]; watchlistDestinations?: string[] },
+) {
+  const saved = await call(`/${accountId}/watch-tracking`, {
+    method: "PUT",
+    json: { consent: true, ...choices },
+  });
+  expect(saved.status).toBe(200);
+  return parsed(saved.body, isWatchUpdate, "watch tracking update");
+}
+
+function sharingCard(page: Page) {
+  return page.getByRole("region", {
+    name: "Update your accounts from Stremio",
+  });
+}
+
 function watchedWrites(host: string, path = "/sync/history") {
   return backend
     .requests((url) => url.host === host && url.pathname === path)
@@ -136,7 +173,7 @@ function watchedWrites(host: string, path = "/sync/history") {
 test.beforeAll(async () => {
   dir = mkdtempSync(join(tmpdir(), "stremlist-watch-"));
   stremioFile = join(dir, "stremio.json");
-  writeStremio({ authKey: AUTH_KEY, trakt: false, library: [], addons: [] });
+  writeStremio();
   backend = await startFixtureBackend("./watch.fixture.ts", {
     CRON_SECRET,
     E2E_WATCH_STREMIO: stremioFile,
@@ -164,14 +201,9 @@ test(
   "a title that turns watched in Stremio is marked on Trakt and Simkl",
   { tags: ["local"] },
   async () => {
-    const accountId = await seedAccount();
-    await seedConnection(accountId, "trakt");
-    await seedConnection(accountId, "simkl");
-    await seedStremioLink(accountId, AUTH_KEY);
+    const accountId = await seedLinked("trakt", "simkl");
     const addonUrl = `${backend.url}/${accountId}/manifest.json`;
     writeStremio({
-      authKey: AUTH_KEY,
-      trakt: false,
       library: [movie(SEEN_BEFORE, 1, "2026-11-01T00:00:00.000Z")],
       addons: [
         {
@@ -181,16 +213,9 @@ test(
       ],
     });
 
-    const on = await call(`/${accountId}/watch-tracking`, {
-      method: "PUT",
-      json: { consent: true, destinations: ["trakt", "simkl"] },
+    const { status, stremio } = await saveTracking(accountId, {
+      destinations: ["trakt", "simkl"],
     });
-    expect(on.status).toBe(200);
-    const { status, stremio } = parsed(
-      on.body,
-      isWatchUpdate,
-      "watch tracking update",
-    );
     expect(stremio).toBe("updated");
     expect(status.destinations.map((d) => [d.provider, d.enabled])).toEqual([
       ["trakt", true],
@@ -256,20 +281,11 @@ test(
   "the sweep sends episodes that the trigger missed, and stops when turned off",
   { tags: ["local"] },
   async () => {
-    const accountId = await seedAccount();
-    await seedConnection(accountId, "trakt");
-    await seedStremioLink(accountId, AUTH_KEY);
+    const accountId = await seedLinked("trakt");
     writeStremio({
-      authKey: AUTH_KEY,
-      trakt: false,
       library: [series([1], "2026-11-01T00:00:00.000Z")],
-      addons: [],
     });
-    const on = await call(`/${accountId}/watch-tracking`, {
-      method: "PUT",
-      json: { consent: true, destinations: ["trakt"] },
-    });
-    expect(on.status).toBe(200);
+    await saveTracking(accountId, { destinations: ["trakt"] });
 
     writeStremio({
       ...readStremio(),
@@ -286,29 +302,20 @@ test(
     expect(sent.shows).toHaveLength(1);
     expect(sent.shows[0]).toMatchObject({ ids: { imdb: SHOW } });
     expect(
-      sent.shows[0].seasons[0].episodes
-        .map((e) => e)
-        .sort((a, b) => a.number - b.number),
+      sent.shows[0].seasons[0].episodes.sort((a, b) => a.number - b.number),
     ).toEqual([
       { number: 2, watched_at: LAST_WATCHED },
       { number: 3, watched_at: LAST_WATCHED },
     ]);
 
     writeStremio({ ...readStremio(), trakt: true });
-    const paused = await call(`/${accountId}/watch-tracking`, {
-      method: "PUT",
-      json: { consent: true, destinations: ["trakt"] },
+    const paused = await saveTracking(accountId, { destinations: ["trakt"] });
+    expect(paused.status.destinations[0]).toMatchObject({
+      enabled: true,
+      paused: true,
     });
-    expect(
-      parsed(paused.body, isWatchUpdate, "watch tracking update").status
-        .destinations[0],
-    ).toMatchObject({ enabled: true, paused: true });
 
-    const off = await call(`/${accountId}/watch-tracking`, {
-      method: "PUT",
-      json: { consent: true, destinations: [] },
-    });
-    expect(off.status).toBe(200);
+    await saveTracking(accountId, { destinations: [] });
     expect((await getWatchRows(accountId)).tracking).toBeNull();
   },
 );
@@ -317,20 +324,11 @@ test(
   "an episode that turns watched as the next one starts is sent to MDBList",
   { tags: ["local"] },
   async () => {
-    const accountId = await seedAccount();
-    await seedConnection(accountId, "mdblist");
-    await seedStremioLink(accountId, AUTH_KEY);
+    const accountId = await seedLinked("mdblist");
     writeStremio({
-      authKey: AUTH_KEY,
-      trakt: false,
       library: [series([1], "2026-11-01T00:00:00.000Z")],
-      addons: [],
     });
-    const on = await call(`/${accountId}/watch-tracking`, {
-      method: "PUT",
-      json: { destinations: ["mdblist"], consent: true },
-    });
-    expect(on.status).toBe(200);
+    await saveTracking(accountId, { destinations: ["mdblist"] });
 
     await call(`/${accountId}/stream/series/${SHOW}:1:2.json`);
     await expect
@@ -359,20 +357,11 @@ test(
   "a manual mark in Stremio Web is sent a few seconds later",
   { tags: ["local"] },
   async () => {
-    const accountId = await seedAccount();
-    await seedConnection(accountId, "trakt");
-    await seedStremioLink(accountId, AUTH_KEY);
+    const accountId = await seedLinked("trakt");
     writeStremio({
-      authKey: AUTH_KEY,
-      trakt: false,
       library: [movie(MOVIE, 0, "2026-11-01T00:00:00.000Z")],
-      addons: [],
     });
-    const on = await call(`/${accountId}/watch-tracking`, {
-      method: "PUT",
-      json: { consent: true, destinations: ["trakt"] },
-    });
-    expect(on.status).toBe(200);
+    await saveTracking(accountId, { destinations: ["trakt"] });
 
     writeStremio({
       ...readStremio(),
@@ -426,13 +415,8 @@ test(
   "the configure page turns Watch tracking on and shows the last title",
   { tags: ["local"] },
   async ({ page }) => {
-    const accountId = await seedAccount();
-    await seedConnection(accountId, "trakt");
-    await seedConnection(accountId, "simkl");
-    await seedStremioLink(accountId, AUTH_KEY);
+    const accountId = await seedLinked("trakt", "simkl");
     writeStremio({
-      authKey: AUTH_KEY,
-      trakt: false,
       library: [movie(MOVIE, 0, "2026-11-01T00:00:00.000Z")],
       addons: [
         {
@@ -444,9 +428,7 @@ test(
     await routePageTo(page, backend.url);
     await page.goto(configureUrl(accountId));
 
-    const section = page.getByRole("region", {
-      name: "Update your accounts from Stremio",
-    });
+    const section = sharingCard(page);
     await expect(section).toBeVisible();
     const trakt = section.getByRole("button", {
       name: "Mark as watched on Trakt",
@@ -508,14 +490,11 @@ test(
     await seedConnection(accountId, "trakt");
     await routePageTo(page, backend.url);
     await page.goto(configureUrl(accountId));
-    const section = page.getByRole("region", {
-      name: "Update your accounts from Stremio",
-    });
+    const section = sharingCard(page);
     await expect(section.getByText(/Start with Stremio/)).toBeVisible();
     await expect(
       section.getByRole("button", { name: "Link Stremio" }),
     ).toBeVisible();
-    await expect(section.getByRole("checkbox")).toHaveCount(0);
   },
 );
 
@@ -523,18 +502,14 @@ test(
   "a refused change puts the checkbox back and says why",
   { tags: ["local"] },
   async ({ page }) => {
-    const accountId = await seedAccount();
-    await seedConnection(accountId, "trakt");
-    await seedStremioLink(accountId, AUTH_KEY);
+    const accountId = await seedLinked("trakt");
     await routePageTo(page, backend.url);
     await page.route(`${BACKEND_URL}/*/watch-tracking`, async (route) => {
       if (route.request().method() !== "PUT") return route.fallback();
       await route.fulfill({ status: 502, json: { reason: "unavailable" } });
     });
     await page.goto(configureUrl(accountId));
-    const section = page.getByRole("region", {
-      name: "Update your accounts from Stremio",
-    });
+    const section = sharingCard(page);
     const trakt = section.getByRole("button", {
       name: "Mark as watched on Trakt",
       exact: true,
@@ -559,23 +534,11 @@ test(
   "player events recover a missing cycle once and still wait for native watched status",
   { tags: ["local"] },
   async () => {
-    const accountId = await seedAccount();
-    await seedConnection(accountId, "trakt");
-    await seedStremioLink(accountId, AUTH_KEY);
+    const accountId = await seedLinked("trakt");
     writeStremio({
-      authKey: AUTH_KEY,
-      trakt: false,
       library: [movie(SEEN_BEFORE, 1, LAST_WATCHED)],
-      addons: [],
     });
-    expect(
-      (
-        await call(`/${accountId}/watch-tracking`, {
-          method: "PUT",
-          json: { destinations: ["trakt"], consent: true },
-        })
-      ).status,
-    ).toBe(200);
+    await saveTracking(accountId, { destinations: ["trakt"] });
     const path = `/${accountId}/player/movie/${MOVIE}`;
     const start = await call(
       `${path}/action=start&currentTime=0&duration=0.json`,
@@ -618,11 +581,8 @@ test(
   "consented library additions use independent durable destinations, retry and keep history",
   { tags: ["local"] },
   async ({ page }) => {
-    const accountId = await seedAccount();
-    for (const provider of ["trakt", "simkl", "mdblist"] as const)
-      await seedConnection(accountId, provider);
-    await seedStremioLink(accountId, AUTH_KEY);
-    writeStremio({ authKey: AUTH_KEY, trakt: true, library: [], addons: [] });
+    const accountId = await seedLinked("trakt", "simkl", "mdblist");
+    writeStremio({ trakt: true });
     const event = `/${accountId}/library/movie/${MOVIE}`;
     await call(`${event}/action=libraryAdd.json`);
     expect((await getWatchRows(accountId)).writes).toEqual([]);
@@ -636,14 +596,7 @@ test(
         json: choices,
       }),
     ).toEqual({ status: 409, body: { reason: "consent-required" } });
-    expect(
-      (
-        await call(`/${accountId}/watch-tracking`, {
-          method: "PUT",
-          json: { ...choices, consent: true },
-        })
-      ).status,
-    ).toBe(200);
+    await saveTracking(accountId, choices);
     await Promise.all(
       Array.from({ length: 10 }, () => call(`${event}/action=libraryAdd.json`)),
     );
@@ -657,29 +610,14 @@ test(
       kind: "watchlist",
       attempts: 1,
     });
+    expect(watchedWrites("api.trakt.tv", "/sync/watchlist")).toHaveLength(1);
     expect(
-      backend
-        .requests(
-          (url) =>
-            url.host === "api.trakt.tv" && url.pathname === "/sync/watchlist",
-        )
-        .filter((r) => r.method === "POST"),
-    ).toHaveLength(1);
-    expect(
-      backend
-        .requests(
-          (url) =>
-            url.host === "api.mdblist.com" &&
-            url.pathname === "/watchlist/items/add",
-        )
-        .filter((r) => r.method === "POST"),
+      watchedWrites("api.mdblist.com", "/watchlist/items/add"),
     ).toHaveLength(1);
     expect(watchedWrites("api.trakt.tv")).toEqual([]);
     await routePageTo(page, backend.url);
     await page.goto(configureUrl(accountId));
-    const activity = page.getByRole("region", {
-      name: "Update your accounts from Stremio",
-    });
+    const activity = sharingCard(page);
     await expect(
       activity.getByRole("button", { name: "Details", exact: true }),
     ).toHaveAttribute("aria-expanded", "false");
@@ -696,10 +634,7 @@ test(
     expect((await retried).status()).toBe(200);
     await runCron();
     expect((await getWatchRows(accountId)).writes).toEqual([]);
-    const sent = backend
-      .requests((url) => url.pathname === "/sync/add-to-list")
-      .filter((r) => r.method === "POST");
-    expect(sent.at(-1)?.body).toEqual({
+    expect(watchedWrites("api.simkl.com", "/sync/add-to-list").at(-1)).toEqual({
       movies: [{ ids: { imdb: MOVIE }, to: "plantowatch" }],
     });
     const count = backend.requests().length;
@@ -726,16 +661,11 @@ test(
   "card A saves independent choices after explicit consent and confirms stop sharing",
   { tags: ["local"] },
   async ({ page, app }) => {
-    const accountId = await seedAccount();
-    await seedConnection(accountId, "trakt");
-    await seedConnection(accountId, "simkl");
-    await seedStremioLink(accountId, AUTH_KEY);
-    writeStremio({ authKey: AUTH_KEY, trakt: false, library: [], addons: [] });
+    const accountId = await seedLinked("trakt", "simkl");
+    writeStremio();
     await routePageTo(page, backend.url);
     await page.goto(configureUrl(accountId));
-    const section = page.getByRole("region", {
-      name: "Update your accounts from Stremio",
-    });
+    const section = sharingCard(page);
     const watched = section.getByRole("button", {
       name: "Mark as watched on Trakt",
       exact: true,
@@ -807,30 +737,18 @@ test(
   "sharing can be stopped after the Stremio link is removed",
   { tags: ["local"] },
   async ({ page }) => {
-    const accountId = await seedAccount();
-    await seedConnection(accountId, "trakt");
-    await seedStremioLink(accountId, AUTH_KEY);
-    writeStremio({ authKey: AUTH_KEY, trakt: false, library: [], addons: [] });
-    expect(
-      (
-        await call(`/${accountId}/watch-tracking`, {
-          method: "PUT",
-          json: {
-            destinations: [],
-            watchlistDestinations: ["trakt"],
-            consent: true,
-          },
-        })
-      ).status,
-    ).toBe(200);
+    const accountId = await seedLinked("trakt");
+    writeStremio();
+    await saveTracking(accountId, {
+      destinations: [],
+      watchlistDestinations: ["trakt"],
+    });
     expect(
       (await call(`/${accountId}/stremio`, { method: "DELETE" })).status,
     ).toBe(200);
     await routePageTo(page, backend.url);
     await page.goto(configureUrl(accountId));
-    const section = page.getByRole("region", {
-      name: "Update your accounts from Stremio",
-    });
+    const section = sharingCard(page);
     await expect(
       section.getByRole("button", { name: "Link Stremio", exact: true }),
     ).toBeVisible();
@@ -853,22 +771,12 @@ test(
   "a Simkl title held by another worker waits without using a failure attempt",
   { tags: ["local"] },
   async () => {
-    const accountId = await seedAccount();
-    await seedConnection(accountId, "simkl");
-    await seedStremioLink(accountId, AUTH_KEY);
-    writeStremio({ authKey: AUTH_KEY, trakt: false, library: [], addons: [] });
-    expect(
-      (
-        await call(`/${accountId}/watch-tracking`, {
-          method: "PUT",
-          json: {
-            consent: true,
-            destinations: [],
-            watchlistDestinations: ["simkl"],
-          },
-        })
-      ).status,
-    ).toBe(200);
+    const accountId = await seedLinked("simkl");
+    writeStremio();
+    await saveTracking(accountId, {
+      destinations: [],
+      watchlistDestinations: ["simkl"],
+    });
     await call(`/${accountId}/library/movie/${MOVIE}/action=libraryAdd.json`);
     await withHeldSimklWrite(accountId, MOVIE, async () => {
       expect((await runCron()).simkl).toMatchObject({ sent: 0, failed: 0 });

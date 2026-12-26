@@ -1,6 +1,7 @@
 import {
   isSensCritiqueCollection,
   SENSCRITIQUE_COLLECTIONS,
+  sourceTitle,
 } from "@stremlist/shared/providers";
 import type { SensCritiqueCollection } from "@stremlist/shared/providers";
 import { z } from "zod";
@@ -462,6 +463,23 @@ export const senscritiqueWikidataStrategy = wikidataStrategy(
       : String(entry.externalIds.senscritique),
 );
 
+function validatedList(
+  ref: string,
+  { label, universe }: { label?: string | null; universe?: number | null },
+) {
+  const type = universeType(universe);
+  if (typeof universe === "number" && !type) {
+    return { ok: false, reason: "not_found" } as const;
+  }
+  const title = label?.trim();
+  return {
+    ok: true,
+    ref,
+    suggestedTitle: title === "" ? undefined : title,
+    defaultDisplayMode: type ?? "split",
+  } as const;
+}
+
 /**
  * SensCritique: a user's collections of films and series ("Envies", "Vus",
  * also for one year, "Notés", "Coups de cœur", "En cours", "Il a récemment
@@ -485,17 +503,14 @@ export const senscritiqueProvider: ProviderAdapter = {
       if (!data.user) return { ok: false, reason: "not_found" };
       if (isPrivateProfile(data.user)) return { ok: false, reason: "private" };
       const username = data.user.username;
-      const { noun } = SENSCRITIQUE_COLLECTIONS[collection];
+      const normalized =
+        year === undefined
+          ? `users/${username}/${collection}`
+          : `users/${username}/${collection}/${year}`;
       return {
         ok: true,
-        ref:
-          year === undefined
-            ? `users/${username}/${collection}`
-            : `users/${username}/${collection}/${year}`,
-        suggestedTitle:
-          year === undefined
-            ? `${username}'s ${noun}`
-            : `${username}'s ${noun} in ${year}`,
+        ref: normalized,
+        suggestedTitle: sourceTitle("senscritique", normalized),
         defaultDisplayMode: "split",
       };
     }
@@ -517,17 +532,7 @@ export const senscritiqueProvider: ProviderAdapter = {
         pollInfoDataSchema,
       );
       if (!poll) return { ok: false, reason: "not_found" };
-      const type = universeType(poll.universe);
-      if (typeof poll.universe === "number" && !type) {
-        return { ok: false, reason: "not_found" };
-      }
-      const label = poll.label?.trim();
-      return {
-        ok: true,
-        ref: `polls/${poll.id}`,
-        suggestedTitle: label === "" ? undefined : label,
-        defaultDisplayMode: type ?? "split",
-      };
+      return validatedList(`polls/${poll.id}`, poll);
     }
 
     const list = LIST_REF.exec(ref);
@@ -539,17 +544,7 @@ export const senscritiqueProvider: ProviderAdapter = {
       );
       if (!userList) return { ok: false, reason: "not_found" };
       if (userList.isPrivate) return { ok: false, reason: "private" };
-      const type = universeType(userList.universe);
-      if (typeof userList.universe === "number" && !type) {
-        return { ok: false, reason: "not_found" };
-      }
-      const label = userList.label?.trim();
-      return {
-        ok: true,
-        ref: `lists/${userList.id}`,
-        suggestedTitle: label === "" ? undefined : label,
-        defaultDisplayMode: type ?? "split",
-      };
+      return validatedList(`lists/${userList.id}`, userList);
     }
 
     return { ok: false, reason: "not_found" };

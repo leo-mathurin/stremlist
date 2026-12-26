@@ -143,30 +143,16 @@ describe("Trakt actions", () => {
     intent: Parameters<typeof actions.perform>[1],
     target: Parameters<typeof actions.perform>[2],
   ) {
-    route(`POST /sync/watchlist`, {
-      added: {},
-      not_found: { movies: [], shows: [] },
-    });
-    route(`POST /sync/watchlist/remove`, {
-      deleted: {},
-      not_found: { movies: [], shows: [] },
-    });
-    route(`POST /sync/history`, {
-      added: {},
-      not_found: { movies: [], shows: [], episodes: [] },
-    });
-    route(`POST /sync/history/remove`, {
-      deleted: {},
-      not_found: { movies: [], shows: [] },
-    });
-    route(`POST /sync/ratings`, {
-      added: {},
-      not_found: { movies: [], shows: [] },
-    });
-    route(`POST /sync/ratings/remove`, {
-      deleted: {},
-      not_found: { movies: [], shows: [] },
-    });
+    for (const path of [
+      "/sync/watchlist",
+      "/sync/watchlist/remove",
+      "/sync/history",
+      "/sync/history/remove",
+      "/sync/ratings",
+      "/sync/ratings/remove",
+    ]) {
+      route(`POST ${path}`, { not_found: { movies: [], shows: [] } });
+    }
     clearCalls();
     await actions.perform(connection(), intent, target);
     expect(calls).toHaveLength(1);

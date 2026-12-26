@@ -1,9 +1,9 @@
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
-import { deflateSync } from "node:zlib";
 import { useMswServer } from "../../../test/helpers/msw.test-utils";
+import { watchedField } from "../../../test/helpers/watched-field";
 import type { LibraryItem } from "../../stremio";
-import { diffItems, withItems } from "../detect";
+import { baselineOf, diffItems } from "../detect";
 import type { WatchState } from "../state";
 
 const SERIES_META = "https://v3-cinemeta.strem.io/meta/series/:file";
@@ -16,19 +16,15 @@ const episodes = [1, 2, 3].map((n) => ({
   episode: n,
 }));
 
-function field(watched: number[]) {
-  let bits = 0;
-  for (const n of watched) bits |= 1 << (n - 1);
-  const last = Math.max(...watched);
-  return `${SHOW}:1:${last}:${last}:${deflateSync(Buffer.from([bits])).toString("base64")}`;
-}
-
 function series(watched: number[]) {
   return {
     _id: SHOW,
     type: "series",
     _mtime: "2026-11-12T20:00:00.000Z",
-    state: { watched: field(watched), lastWatched: "2026-11-12T19:59:00.000Z" },
+    state: {
+      watched: watchedField(SHOW, watched),
+      lastWatched: "2026-11-12T19:59:00.000Z",
+    },
   };
 }
 
@@ -79,7 +75,7 @@ describe("new watched titles", () => {
   });
 
   it("sends only the episodes that are new against the state", async () => {
-    const state = changed(withItems(empty, [series([1])]));
+    const state = baselineOf("link", [series([1])], 0);
     expect(await titlesOf(state, series([1, 2, 3]))).toEqual(
       [2, 3].map((episode) => ({
         imdbId: SHOW,
@@ -94,7 +90,7 @@ describe("new watched titles", () => {
   });
 
   it("never sends an episode again, after an older read or a remark", async () => {
-    const baseline = changed(withItems(empty, [series([1])]));
+    const baseline = baselineOf("link", [series([1])], 0);
     const sent = changed((await diffItems(baseline, [series([1, 2])])).next);
     expect(sent.series[SHOW]).toEqual(["1:1", "1:2"]);
     expect(await diffItems(sent, [series([1])])).toEqual({
@@ -157,7 +153,7 @@ describe("new watched titles", () => {
       titles: [],
       next: false,
     });
-    expect(withItems(empty, [kitsu])).toBe(false);
+    expect(baselineOf("link", [kitsu], 0).movies).toEqual([]);
   });
 
   it("keeps the episodes already sent when Cinemeta stops listing a series", async () => {
@@ -180,11 +176,11 @@ describe("new watched titles", () => {
     });
   });
 
-  it("saves the baseline only when something changed", () => {
-    expect(withItems(empty, [movie(0)])).toBe(false);
-    const state = changed(withItems(empty, [movie(1)], 50));
-    expect(state).toMatchObject({ movies: ["tt0063350"], checkedAt: 50 });
-    expect(withItems(state, [movie(3)], 40)).toBe(false);
-    expect(withItems(state, [], 60)).toMatchObject({ checkedAt: 60 });
+  it("keeps only watched movies in the baseline", () => {
+    expect(baselineOf("link", [movie(0)], 50).movies).toEqual([]);
+    expect(baselineOf("link", [movie(1)], 50)).toMatchObject({
+      movies: ["tt0063350"],
+      checkedAt: 50,
+    });
   });
 });

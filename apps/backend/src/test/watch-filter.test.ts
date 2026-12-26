@@ -33,6 +33,7 @@ import {
   seedList,
   useTestEncryptionKey,
 } from "./helpers/account.fixture";
+import { postJson } from "./helpers/config-api";
 import { db, resetRpc } from "./helpers/mock-supabase";
 import { resetR2 } from "./helpers/r2.test-utils";
 import { cache } from "./helpers/list-cache.test-utils";
@@ -54,6 +55,24 @@ const episodes = [1, 2, 3].map((episode) => ({
 const day = (n: number) => Date.parse("2022-01-0" + n);
 const bits =
   show.id + ":1:2:2:" + deflateSync(Buffer.from([3])).toString("base64");
+
+function serveLibrary(items: { _id: string; type: string; state: object }[]) {
+  server.use(
+    http.post("https://api.strem.io/api/datastoreMeta", () =>
+      HttpResponse.json({ result: items.map((item) => [item._id, 1]) }),
+    ),
+    http.post("https://api.strem.io/api/datastoreGet", () =>
+      HttpResponse.json({ result: items }),
+    ),
+  );
+}
+
+function linkStremio(accountId: string, key: string) {
+  db.insert("stremio_connections", {
+    account_id: accountId,
+    auth_key: encryptSecret(key),
+  });
+}
 
 beforeEach(() => {
   useTestEncryptionKey();
@@ -128,30 +147,20 @@ it("fills the first film page from a cold list even when the first 100 movies ar
     sort_option: "added_at-asc",
     catalog_settings: { hideWatched: true },
   });
-  db.insert("stremio_connections", {
-    account_id: id,
-    auth_key: encryptSecret("local-fixture"),
-  });
+  linkStremio(id, "local-fixture");
   const films = Array.from({ length: 450 }, (_, i) =>
     movie(`tt${3100000 + i}`),
   );
   const seen = films.slice(0, 100);
   const imdb = new FakeImdb();
   imdb.watchlists.set(owner, films);
-  server.use(
-    imdb.handler,
-    http.post("https://api.strem.io/api/datastoreMeta", () =>
-      HttpResponse.json({ result: seen.map((item) => [item.id, 1]) }),
-    ),
-    http.post("https://api.strem.io/api/datastoreGet", () =>
-      HttpResponse.json({
-        result: seen.map((item) => ({
-          _id: item.id,
-          type: "movie",
-          state: { timesWatched: 1 },
-        })),
-      }),
-    ),
+  server.use(imdb.handler);
+  serveLibrary(
+    seen.map((item) => ({
+      _id: item.id,
+      type: "movie",
+      state: { timesWatched: 1 },
+    })),
   );
   const response = await app.request(
     `/${id}/catalog/movie/wl-${LIST_IDS[0]}-movie.json`,
@@ -173,10 +182,7 @@ it("filters private results before pagination and search without exposing activi
       presets: ["short", "rated", "shuffle"],
     },
   });
-  db.insert("stremio_connections", {
-    account_id: id,
-    auth_key: encryptSecret("local-fixture"),
-  });
+  linkStremio(id, "local-fixture");
   const data = [
     { ...film, runtime: "70m" },
     ...Array.from({ length: 101 }, (_, index) =>
@@ -230,20 +236,8 @@ it("hides detections on New titles independently of their source and restores th
   seedImdbList();
   cache.seed(LIST_IDS[0], [film]);
   seedHistory("imdb", "ur1", film.id);
-  db.insert("stremio_connections", {
-    account_id: accountId,
-    auth_key: encryptSecret("local-detections"),
-  });
-  server.use(
-    http.post("https://api.strem.io/api/datastoreMeta", () =>
-      HttpResponse.json({ result: [[film.id, 1]] }),
-    ),
-    http.post("https://api.strem.io/api/datastoreGet", () =>
-      HttpResponse.json({
-        result: [{ _id: film.id, type: "movie", state: { timesWatched: 1 } }],
-      }),
-    ),
-  );
+  linkStremio(accountId, "local-detections");
+  serveLibrary([{ _id: film.id, type: "movie", state: { timesWatched: 1 } }]);
   expect(ids(await newTitles())).toEqual([film.id]);
   db.getTable("accounts")[0].new_titles_settings = {
     catalogTitle: "Stremlist New titles",
@@ -267,10 +261,7 @@ it("leaves unknown IDs visible and isolates accounts even when one connection fa
   const first = seedAccount();
   const second = seedAccount();
   for (const account of [first, second]) {
-    db.insert("stremio_connections", {
-      account_id: account.id,
-      auth_key: encryptSecret(account.id),
-    });
+    linkStremio(account.id, account.id);
   }
   const titles = [film, movie("other-provider:123")];
   server.use(
@@ -303,35 +294,19 @@ it("counts movies and shows after hiding watched titles, including beyond the po
   const imdb = new FakeImdb();
   server.use(imdb.handler, cinemetaWithoutTitles);
   const account = seedAccount();
-  db.insert("stremio_connections", {
-    account_id: account.id,
-    auth_key: encryptSecret("watch-preview-fixture"),
-  });
+  linkStremio(account.id, "watch-preview-fixture");
   const shows = Array.from({ length: 14 }, (_, index) =>
     movie("tt" + String(2000000 + index), { type: "series" }),
   );
   imdb.watchlists.set("ur1000002", [film, movie("tt0068646"), ...shows]);
-  server.use(
-    http.post("https://api.strem.io/api/datastoreMeta", () =>
-      HttpResponse.json({ result: [[film.id, 1]] }),
-    ),
-    http.post("https://api.strem.io/api/datastoreGet", () =>
-      HttpResponse.json({
-        result: [{ _id: film.id, type: "movie", state: { timesWatched: 1 } }],
-      }),
-    ),
-  );
-  const res = await app.request("/lists/preview", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      sortOption: "added_at-asc",
-      accountKey: account.id,
-      provider: "imdb",
-      sourceRef: "ur1000002",
-      displayMode: "mixed",
-      catalogSettings: { hideWatched: true, presets: ["rated"] },
-    }),
+  serveLibrary([{ _id: film.id, type: "movie", state: { timesWatched: 1 } }]);
+  const res = await postJson("/lists/preview", {
+    sortOption: "added_at-asc",
+    accountKey: account.id,
+    provider: "imdb",
+    sourceRef: "ur1000002",
+    displayMode: "mixed",
+    catalogSettings: { hideWatched: true, presets: ["rated"] },
   });
   expect(await res.json()).toMatchObject({
     ok: true,
@@ -395,29 +370,14 @@ for (const provider of PROVIDER_IDS) {
       const { id } = seedAccount();
       if (kinds.some((k) => sourceRequiresConnection(provider, storedRef(k))))
         seedConnection(id, provider);
-      db.insert("stremio_connections", {
-        account_id: id,
-        auth_key: encryptSecret("local-fixture"),
-      });
+      linkStremio(id, "local-fixture");
       const unwatchedMovie = movie("tt1200001"),
         unwatchedSeries = movie("tt1200002", { type: "series" });
+      serveLibrary([
+        { _id: film.id, type: "movie", state: { timesWatched: 1 } },
+        { _id: show.id, type: "series", state: { watched: bits } },
+      ]);
       server.use(
-        http.post("https://api.strem.io/api/datastoreMeta", () =>
-          HttpResponse.json({
-            result: [
-              [film.id, 1],
-              [show.id, 1],
-            ],
-          }),
-        ),
-        http.post("https://api.strem.io/api/datastoreGet", () =>
-          HttpResponse.json({
-            result: [
-              { _id: film.id, type: "movie", state: { timesWatched: 1 } },
-              { _id: show.id, type: "series", state: { watched: bits } },
-            ],
-          }),
-        ),
         http.get(
           "https://v3-cinemeta.strem.io/meta/series/" + show.id + ".json",
           () => HttpResponse.json({ meta: { videos: episodes.slice(0, 2) } }),
@@ -515,11 +475,15 @@ it("combines episodes across accounts and keeps filtering if a source is disconn
   vi.stubEnv("TRAKT_CLIENT_ID", "trakt-app");
   const { id } = seedAccount();
   seedConnection(id, "trakt");
-  db.insert("stremio_connections", {
-    account_id: id,
-    auth_key: encryptSecret("history-union"),
-  });
+  linkStremio(id, "history-union");
   const series = movie("tt13668894", { type: "series" });
+  serveLibrary([
+    {
+      _id: series.id,
+      type: "series",
+      state: { watched: bits.replace(show.id, series.id) },
+    },
+  ]);
   const titles = [film, series];
   const videos = episodes.map((e) => ({
     ...e,
@@ -536,20 +500,6 @@ it("combines episodes across accounts and keeps filtering if a source is disconn
           seasons: [{ number: 1, episodes: [{ number: 3 }] }],
         },
       ]),
-    ),
-    http.post("https://api.strem.io/api/datastoreMeta", () =>
-      HttpResponse.json({ result: [[series.id, 3]] }),
-    ),
-    http.post("https://api.strem.io/api/datastoreGet", () =>
-      HttpResponse.json({
-        result: [
-          {
-            _id: series.id,
-            type: "series",
-            state: { watched: bits.replace(show.id, series.id) },
-          },
-        ],
-      }),
     ),
     http.get(
       "https://v3-cinemeta.strem.io/meta/series/" + series.id + ".json",

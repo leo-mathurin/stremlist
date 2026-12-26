@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check } from "lucide-react";
 import { PlusIcon } from "@/components/ui/plus-icon";
 import { sourceKey } from "@stremlist/shared/list-merge";
-import { sourceTitle, staticSource } from "@stremlist/shared/providers";
+import { sourceTitle } from "@stremlist/shared/providers";
 import type { ConnectionSource } from "@stremlist/shared/providers";
 import {
   SIMKL_CHART_PERIODS,
@@ -44,15 +44,11 @@ function chartRef(type: SimklChartType, chart: string) {
 }
 
 function chartSource(ref: string, type: SimklChartType) {
-  const known = staticSource("simkl", ref);
-  if (known) return known;
-  const { defaultDisplayMode, titleType } = SIMKL_CHART_TYPE_INFO[type];
   return {
     ref,
     kind: "chart",
     label: sourceTitle("simkl", ref),
-    defaultDisplayMode,
-    ...(titleType ? { titleType } : {}),
+    defaultDisplayMode: SIMKL_CHART_TYPE_INFO[type].defaultDisplayMode,
   } satisfies ConnectionSource;
 }
 

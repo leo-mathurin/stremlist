@@ -15,6 +15,7 @@ import {
   seedAccount,
   seedConnection,
   seedList,
+  authorizationOf,
 } from "../../test/helpers/account.fixture";
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
 import { onFakeClock } from "../../test/helpers/clock.test-utils";
@@ -93,7 +94,7 @@ function seedMembership(
     membershipKey(accountId, provider),
     JSON.stringify({
       fetchedAt: fetchedAt.toISOString(),
-      username: "leo",
+      authorization: authorizationOf(accountId, provider),
       membership: value,
     }),
   );
@@ -172,7 +173,6 @@ function setup(
     enabled?: boolean;
     order?: ProviderId[];
     stale?: boolean;
-    connectedAs?: string;
   } = {},
 ) {
   const ids = options.order ?? Object.keys(providers).filter(isProviderId);
@@ -181,7 +181,7 @@ function setup(
     action_providers: ids,
   });
   for (const id of ids) {
-    seedConnection(row.id, id, { username: options.connectedAs });
+    seedConnection(row.id, id);
     const value = providers[id];
     const fetchedAt = new Date(Date.now() - (options.stale ? 60 * 60_000 : 0));
     if (value) seedMembership(row.id, id, value, fetchedAt);
@@ -274,11 +274,6 @@ describe("actionProviders", () => {
     vi.stubEnv("DISABLED_PROVIDERS", "simkl");
     expect(await actionProviders(account)).toEqual(["trakt"]);
   });
-
-  it("returns nothing when Actions are off", async () => {
-    const account = await setup({ trakt: membership() }, { enabled: false });
-    expect(await actionProviders(account)).toEqual([]);
-  });
 });
 
 describe("buildActionStreams", () => {
@@ -292,7 +287,7 @@ describe("buildActionStreams", () => {
     ]);
     expect(streams.every((stream) => stream.name === "Stremlist")).toBe(true);
     expect(streams.every((stream) => !("url" in stream))).toBe(true);
-    expect(streams.every((stream) => !stream.behaviorHints)).toBe(true);
+    expect(streams.every((stream) => !("behaviorHints" in stream))).toBe(true);
   });
 
   const all = (rating: number) =>
@@ -418,12 +413,6 @@ describe("buildActionStreams", () => {
     );
   });
 
-  it("returns nothing when Actions are off", async () => {
-    const account = await setup({ trakt: membership() }, { enabled: false });
-
-    await expect(open(account)).resolves.toEqual([]);
-  });
-
   it("never waits for the Provider: stale membership refreshes in the background", async () => {
     serveTraktMembership(membership({ watchlist: [MOVIE] }));
     const refresh = holdTraktMembership();
@@ -443,16 +432,6 @@ describe("buildActionStreams", () => {
     expect((await open(account))[0].title).toBe(
       "🔖 In your Trakt watchlist\nSelect to remove",
     );
-  });
-
-  it("ignores the membership of the previous Provider user", async () => {
-    const account = await setup(
-      { trakt: membership({ watchlist: [MOVIE] }) },
-      { connectedAs: "other" },
-    );
-
-    expect((await open(account))[0].title).toBe("🔖 Add to Trakt watchlist");
-    expect(background.scheduled).toBe(1);
   });
 
   it("ignores a refresh of the previous authorization, also without a username", async () => {

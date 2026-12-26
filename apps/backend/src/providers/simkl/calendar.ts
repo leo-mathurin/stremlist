@@ -67,11 +67,6 @@ function readCalendar(kind: SimklKind) {
   );
 }
 
-/** Test hook: forget the shared reads. */
-export function clearCalendarReads() {
-  reads.clear();
-}
-
 function wantsAirings(item: LibraryItem) {
   return titleType(item.kind, item.animeType) === "movie"
     ? item.status === "plantowatch"

@@ -13,6 +13,7 @@ import {
   sourceErrorFromHttp,
 } from "./http";
 import { OWN_LIST_FRESHNESS_MS, SHARED_LIST_FRESHNESS_MS } from "./freshness";
+import { oldestFirst, optionalListing } from "./listing";
 import { oauthClient, revokeToken } from "./oauth-app";
 import { readPages } from "./paging";
 import type { SyncBody } from "./sync-payload";
@@ -33,6 +34,7 @@ import type {
   SourceValidation,
 } from "./types";
 import {
+  requireConnection,
   SourceUnavailableError,
   targetEpisodes,
   UnknownTitleError,
@@ -56,7 +58,6 @@ const limitersFor = limitersPerUser(
 );
 
 const mdblistIdsSchema = z.object({
-  mdblist: z.unknown().optional(),
   imdb: z.string().nullish(),
   tmdb: z.number().nullish(),
 });
@@ -162,7 +163,6 @@ const recommendedSectionsSchema = z.object({
 
 const mdblistErrorSchema = z
   .object({ error: z.unknown().optional() })
-  .partial()
   .nullable();
 
 function throwSourceError(error: unknown): never {
@@ -349,26 +349,26 @@ function parseRef(ref: string) {
   return null;
 }
 
-type ItemsRef = Exclude<
+type ListRef = Exclude<
   ParsedRef,
   { kind: "ratings" | "history" | "collection" | "up-next" }
 >;
 
-function itemsPath(parsed: ItemsRef) {
+function listPath(parsed: ListRef) {
   switch (parsed.kind) {
     case "official":
-      return `/lists/official/${parsed.slug}/items`;
+      return `/lists/official/${parsed.slug}`;
     case "recommended":
-      return `/lists/recommended/${parsed.section}/items`;
+      return `/lists/recommended/${parsed.section}`;
     case "watchlist":
     case "user-watchlist":
-      return "/watchlist/items";
+      return "/watchlist";
     case "list":
-      return `/lists/${parsed.id}/items`;
+      return `/lists/${parsed.id}`;
     case "list-by-slug":
-      return `/lists/${encodeURIComponent(parsed.user)}/${encodeURIComponent(parsed.slug)}/items`;
+      return `/lists/${encodeURIComponent(parsed.user)}/${encodeURIComponent(parsed.slug)}`;
     case "external":
-      return `/external/lists/${parsed.id}/items`;
+      return `/external/lists/${parsed.id}`;
   }
 }
 
@@ -422,13 +422,13 @@ function toEntry(item: MdblistItem) {
 }
 
 function watchlistOrder(items: MdblistItem[]) {
-  const oldestFirst = [...items].reverse();
+  const ordered = [...items].reverse();
   const time = (item: MdblistItem) =>
     item.watchlist_at ? Date.parse(item.watchlist_at) : Number.NaN;
-  if (oldestFirst.every((item) => Number.isFinite(time(item)))) {
-    oldestFirst.sort((a, b) => time(a) - time(b));
+  if (ordered.every((item) => Number.isFinite(time(item)))) {
+    ordered.sort((a, b) => time(a) - time(b));
   }
-  return oldestFirst;
+  return ordered;
 }
 
 type SyncRowDates = z.infer<z.ZodObject<typeof syncRowFields>>;
@@ -468,33 +468,20 @@ function syncEntries(
     })),
     ...(sync.shows ?? []).map((row) => {
       const entry = syncMediaEntry(row.show, "series");
-      const runtime = row.next_episode?.runtime;
-      const nextRuntime =
-        typeof runtime === "number" && Number.isFinite(runtime) && runtime > 0
-          ? Math.round(runtime)
-          : undefined;
+      const runtime = row.next_episode?.runtime ?? 0;
       return {
         entry:
-          entry && nextRuntime !== undefined
-            ? { ...entry, nextEpisodeRuntimeMinutes: nextRuntime }
+          entry && runtime > 0
+            ? { ...entry, nextEpisodeRuntimeMinutes: Math.round(runtime) }
             : entry,
         at: dateOf(row),
       };
     }),
   ];
-  const time = (at: string | null | undefined) => {
-    const parsed = at ? Date.parse(at) : Number.NaN;
-    return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
-  };
-  return rows
-    .map((row, index) => ({ ...row, index, time: time(row.at) }))
-    .sort((a, b) =>
-      a.time === b.time ? a.index - b.index : a.time < b.time ? -1 : 1,
-    )
-    .flatMap(({ entry, at }) => {
-      if (!entry) return [];
-      return [at && dated ? { ...entry, addedAt: at } : entry];
-    });
+  return oldestFirst(rows, (row) => row.at).flatMap(({ entry, at }) => {
+    if (!entry) return [];
+    return [at && dated ? { ...entry, addedAt: at } : entry];
+  });
 }
 
 async function readSyncSource(
@@ -819,10 +806,7 @@ async function validateSource(ref: string, ctx: ProviderContext) {
         defaultDisplayMode: "series",
       } satisfies SourceValidation;
     case "recommended": {
-      const { data } = await mdblistRequest(
-        connection,
-        `/lists/recommended/${parsed.section}`,
-      );
+      const { data } = await mdblistRequest(connection, listPath(parsed));
       const section = recommendedSectionSchema.parse(data);
       return {
         ok: true,
@@ -831,54 +815,19 @@ async function validateSource(ref: string, ctx: ProviderContext) {
         defaultDisplayMode: "split",
       } satisfies SourceValidation;
     }
-    case "official": {
-      const { data } = await mdblistRequest(
-        connection,
-        `/lists/official/${parsed.slug}`,
-      );
-      const info = firstInfo(listInfoResponseSchema.parse(data));
-      if (!info)
-        return { ok: false, reason: "not_found" } satisfies SourceValidation;
-      return {
-        ok: true,
-        ref,
-        suggestedTitle: info.name,
-        defaultDisplayMode: displayModeFor(info.mediatype),
-      } satisfies SourceValidation;
-    }
-    case "external": {
-      const { data } = await mdblistRequest(
-        connection,
-        `/external/lists/${parsed.id}`,
-      );
-      const info = firstInfo(listInfoResponseSchema.parse(data));
-      if (!info)
-        return { ok: false, reason: "not_found" } satisfies SourceValidation;
-      return {
-        ok: true,
-        ref: `me/external/${parsed.id}`,
-        suggestedTitle: info.name,
-        defaultDisplayMode: displayModeFor(info.mediatype),
-      } satisfies SourceValidation;
-    }
+    case "official":
+    case "external":
     case "list":
     case "list-by-slug": {
-      const path =
-        parsed.kind === "list"
-          ? `/lists/${parsed.id}`
-          : `/lists/${encodeURIComponent(parsed.user)}/${encodeURIComponent(parsed.slug)}`;
-      const { data } = await mdblistRequest(connection, path);
+      const { data } = await mdblistRequest(connection, listPath(parsed));
       const info = firstInfo(listInfoResponseSchema.parse(data));
-      if (!info || typeof info.id !== "number") {
+      const isList = parsed.kind === "list" || parsed.kind === "list-by-slug";
+      if (!info || (isList && typeof info.id !== "number")) {
         return { ok: false, reason: "not_found" } satisfies SourceValidation;
       }
-      const normalized =
-        parsed.kind === "list" && ref.startsWith("me/")
-          ? ref
-          : `lists/${info.id}`;
       return {
         ok: true,
-        ref: normalized,
+        ref: isList && !ref.startsWith("me/") ? `lists/${info.id}` : ref,
         suggestedTitle: info.name,
         defaultDisplayMode: displayModeFor(info.mediatype),
       } satisfies SourceValidation;
@@ -891,13 +840,7 @@ async function fetchSource(ref: string, ctx: ProviderContext) {
   if (!parsed) {
     throw new SourceUnavailableError("not_found", `Unknown MDBList ref ${ref}`);
   }
-  const connection = ctx.connection;
-  if (!connection) {
-    throw new SourceUnavailableError(
-      "needs_connection",
-      "MDBList lists need a Connection",
-    );
-  }
+  const connection = requireConnection(ctx, "MDBList lists need a Connection");
   if (
     parsed.kind === "user-watchlist" &&
     !isSameUser(connection.username, parsed.user)
@@ -912,7 +855,7 @@ async function fetchSource(ref: string, ctx: ProviderContext) {
   }
   if (parsed.kind === "collection") return readCollection(connection);
   if (parsed.kind === "up-next") return readUpNext(connection);
-  const path = itemsPath(parsed);
+  const path = `${listPath(parsed)}/items`;
 
   const { items, complete } = await readAllItems(connection, path);
   const ordered = path === "/watchlist/items" ? watchlistOrder(items) : items;
@@ -979,16 +922,6 @@ async function readRecommendedSections(connection: ConnectionAccess) {
   );
 }
 
-function orNone<T>(what: string, read: Promise<T[]>) {
-  return read.catch((error: unknown) => {
-    console.error(
-      `Listing MDBList ${what} failed:`,
-      error instanceof Error ? error.message : error,
-    );
-    return [];
-  });
-}
-
 /**
  * The connected user's own lists, external lists, liked lists and
  * recommendation sections, as Source lists the configure page can offer
@@ -999,8 +932,11 @@ export async function listMdblistUserSources(connection: ConnectionAccess) {
   const [lists, external, liked, recommended] = await Promise.all([
     mdblistRequest(connection, "/lists/user"),
     mdblistRequest(connection, "/external/lists/user"),
-    orNone("liked lists", readLikedLists(connection)),
-    orNone("recommendation sections", readRecommendedSections(connection)),
+    optionalListing("MDBList liked lists", readLikedLists(connection)),
+    optionalListing(
+      "MDBList recommendation sections",
+      readRecommendedSections(connection),
+    ),
   ]);
   const own = asSummaries(lists.data);
   const ownIds = new Set(own.map((list) => list.id));

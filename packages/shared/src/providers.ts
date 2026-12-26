@@ -309,7 +309,7 @@ function parseImdbLink(input: string) {
   return null;
 }
 
-const TRAKT_CHARTS = [
+export const TRAKT_CHARTS = [
   "trending",
   "popular",
   "anticipated",
@@ -320,7 +320,7 @@ const TRAKT_CHARTS = [
   "favorited",
   "recommended",
 ] as const;
-const TRAKT_WEEKLY_CHARTS = new Set<string>([
+export const TRAKT_WEEKLY_CHARTS = new Set<string>([
   "watched",
   "played",
   "collected",
@@ -520,14 +520,6 @@ function sensCritiqueYearTitle(username: string, year: string) {
 
 const SENSCRITIQUE_FILM_SERIES_UNIVERSES = new Set(["1", "4"]);
 
-const SENSCRITIQUE_CHART_PAGES = new Map([
-  ["films/top111", "top111-movies"],
-  ["series/top111", "top111-series"],
-  ["films/top100-des-top10", "top100-movies"],
-  ["series/top100-des-top10", "top100-series"],
-  ["series/top111anime", "top111-anime"],
-]);
-
 function parseSensCritiqueLink(input: string) {
   const url = toUrl(input);
   if (!url || !hostIs(url, "senscritique.com")) return null;
@@ -568,9 +560,11 @@ function parseSensCritiqueLink(input: string) {
     parts[1]?.toLowerCase() === "tops" &&
     parts.length === 3
   ) {
-    const chart = SENSCRITIQUE_CHART_PAGES.get(
-      `${first}/${parts[2].toLowerCase()}`,
-    );
+    const chart = PUBLIC_SOURCES.senscritique?.find(
+      (source) =>
+        source.url ===
+        `https://www.senscritique.com/${first}/tops/${parts[2].toLowerCase()}`,
+    )?.ref;
     return chart
       ? ({
           provider: "senscritique",

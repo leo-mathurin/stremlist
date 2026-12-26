@@ -617,7 +617,6 @@ async function readAndCacheList(
             read.backgroundWrite === "create") &&
           cacheKey === read.listId &&
           !adapter.queuedReads &&
-          read.backgroundWrite !== "replace" &&
           fetchedAt &&
           !connection
           ? { accountId: read.accountId, fetchedAt }
@@ -709,7 +708,6 @@ async function readAndCacheList(
     !!read.earlyPage &&
     !!read.onPublishing &&
     !!read.missingManifest &&
-    !read.backgroundWrite &&
     !read.revalidateSource &&
     read.priority === "interactive" &&
     !connection &&
@@ -892,11 +890,7 @@ function schedulePublicImdbBackgroundRefresh(
       await refreshList(
         {
           ...read,
-          authorizations: undefined,
           onPublishing: undefined,
-          earlyPage: undefined,
-          overlapPublish: undefined,
-          prefetched: undefined,
           priority: "background",
           backgroundWrite: current ? "replace" : "create",
         },
@@ -999,7 +993,6 @@ function continueInBackground(read: SourceRead, refresh: InFlightRefresh) {
     try {
       const { cachedAt } = await refreshList({
         ...read,
-        authorizations: undefined,
         policy: "prewarm",
         priority: "interactive",
         queue: { maxWaitMs: CONTINUATION_WAIT_MS, ticket: stopped.ticket },
@@ -1045,18 +1038,6 @@ function finishInBackground(read: SourceRead, refresh: InFlightRefresh) {
 
 function contentGeneration(listId: string, data: SourceCatalogData) {
   return `${listId}:${data.metas.map((meta) => `${meta.type}:${meta.id}`).join(",")}`;
-}
-
-function present(
-  data: SourceCatalogData,
-  sort: CatalogSort,
-  generation: string,
-  keepSourceDates = false,
-) {
-  const sorted = sortCatalog(data.metas, sort, generation);
-  return {
-    metas: keepSourceDates ? sorted : sorted.map(toFilterableMeta),
-  };
 }
 
 /**
@@ -1321,7 +1302,6 @@ async function loadSourceCatalog(
         hooks?.onServable?.();
         const refresh = refreshList({
           ...read,
-          authorizations: undefined,
           onPublishing: undefined,
           priority: "background",
         });
@@ -1404,7 +1384,6 @@ async function loadSourceCatalog(
       isPublicReadInFlight(source.provider, source.sourceRef);
     const refresh = refreshList({
       ...read,
-      authorizations: undefined,
       priority: "interactive",
       revalidateSource,
       missingManifest,
@@ -1580,13 +1559,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
           onNewTitles: read.onNewTitles,
           onSourceRead: read.onSourceRead,
           earlyPage: singleCatalog ? read.earlyPage : undefined,
-          overlapPublish:
-            singleCatalog &&
-            read.overlapPublish &&
-            read.sort.by !== "random" &&
-            read.sort.tieBreak?.by !== "random"
-              ? true
-              : undefined,
+          overlapPublish: read.overlapPublish,
           onPublishing:
             singleCatalog &&
             read.sort.by !== "random" &&
@@ -1657,13 +1630,13 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
     LARGE_CATALOG_SIZE,
     mergedMetas.length,
   );
+  const sorted = sortCatalog(
+    mergedMetas,
+    read.sort,
+    catalogs.map((catalog) => catalog.generation).join("|"),
+  );
   return {
-    ...present(
-      { metas: mergedMetas },
-      read.sort,
-      catalogs.map((catalog) => catalog.generation).join("|"),
-      read.keepSourceDates,
-    ),
+    metas: read.keepSourceDates ? sorted : sorted.map(toFilterableMeta),
     ...(catalogs.some((catalog) => catalog.stale) ? { stale: true } : {}),
   };
 }

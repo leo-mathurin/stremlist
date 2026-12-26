@@ -82,3 +82,19 @@ export async function addImdbChart(page: Page, name: string | RegExp) {
   await openQuickAdd(page, "imdb");
   await page.getByRole("button", { name }).click();
 }
+
+/** Pick `option` in the select `label`. */
+export async function choose(page: Page, label: string, option: string) {
+  await page.getByRole("combobox", { name: label, exact: true }).click();
+  await page.getByRole("option", { name: option, exact: true }).click();
+}
+
+/** Toggle `genre` in the genre menu `label`. */
+export async function chooseGenre(page: Page, label: string, genre: string) {
+  await page.getByRole("button", { name: label, exact: true }).click();
+  const menu = page.getByRole("menu", { name: label, exact: true });
+  await menu
+    .getByRole("menuitemcheckbox", { name: genre, exact: true })
+    .click();
+  await page.keyboard.press("Escape");
+}

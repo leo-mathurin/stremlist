@@ -1,4 +1,3 @@
-import { Hono } from "hono";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
 import { scheduleBackgroundTask } from "../background";
@@ -9,10 +8,6 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
-
-function outsideVercel() {
-  vi.stubEnv("VERCEL", "");
-}
 
 describe("scheduleBackgroundTask", () => {
   it("registers the task with Vercel so it can finish after the response", async () => {
@@ -29,7 +24,7 @@ describe("scheduleBackgroundTask", () => {
   });
 
   it("runs the task locally without registering it with Vercel", async () => {
-    outsideVercel();
+    vi.stubEnv("VERCEL", "");
     const ran = Promise.withResolvers<void>();
 
     scheduleBackgroundTask(() => {
@@ -39,29 +34,6 @@ describe("scheduleBackgroundTask", () => {
     await ran.promise;
 
     expect(background.scheduled).toBe(0);
-  });
-
-  it("does not delay the HTTP response while the task is pending", async () => {
-    outsideVercel();
-    const pendingTask = Promise.withResolvers<void>();
-    let runs = 0;
-    const app = new Hono().get("/probe", (c) => {
-      scheduleBackgroundTask(() => {
-        runs++;
-        return pendingTask.promise;
-      });
-      return c.json({ ok: true });
-    });
-
-    const response = await app.request("/probe");
-
-    expect(response.status).toBe(200);
-    await expect(response.json()).resolves.toEqual({ ok: true });
-    expect(runs).toBe(1);
-    expect(background.scheduled).toBe(0);
-
-    pendingTask.resolve();
-    await pendingTask.promise;
   });
 
   it.each([

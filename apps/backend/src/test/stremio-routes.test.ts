@@ -36,13 +36,6 @@ const SESSION = "stremio-session-key";
 const EMAIL = "member@example.com";
 const ORIGIN = "http://localhost";
 
-interface Addon {
-  transportUrl: string;
-  transportName?: string;
-  manifest: { id: string; name?: string; catalogs?: { name: string }[] };
-  flags?: object;
-}
-
 const addon = z
   .object({
     transportUrl: z.string(),
@@ -56,7 +49,8 @@ const addon = z
       .loose(),
     flags: z.record(z.string(), z.unknown()).optional(),
   })
-  .loose() satisfies z.ZodType<Addon>;
+  .loose();
+type Addon = z.infer<typeof addon>;
 
 const apiRequest = z
   .object({
@@ -261,8 +255,12 @@ describe("linking a Stremio account", () => {
 
   it("replaces the previous link", async () => {
     await seedStremioLink();
+    const [previous] = db.getTable("stremio_connections");
+    const { auth_key: previousKey } = previous;
     await seedStremioLink();
-    expect(db.getTable("stremio_connections")).toHaveLength(1);
+    const rows = db.getTable("stremio_connections");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].auth_key).not.toBe(previousKey);
   });
 });
 
@@ -313,10 +311,8 @@ describe("updating the installed Stremlist", () => {
 
   it("runs one update at a time, so the last save reaches Stremio", async () => {
     const stremio = fakeStremio([cinemeta, await installed()]);
-    let release = () => {};
-    stremio.hold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise, resolve: release } = Promise.withResolvers<void>();
+    stremio.hold = promise;
     const rename = (catalogTitle: string) =>
       postConfig(accountId, {
         lists: [
@@ -354,10 +350,8 @@ describe("updating the installed Stremlist", () => {
 
   it("builds the manifest from the settings saved while it waited", async () => {
     const stremio = fakeStremio([cinemeta, await installed()]);
-    let release = () => {};
-    stremio.hold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise, resolve: release } = Promise.withResolvers<void>();
+    stremio.hold = promise;
     const first = update();
     let second: ReturnType<typeof update>;
     try {
@@ -381,10 +375,8 @@ describe("updating the installed Stremlist", () => {
 
   it("disconnecting waits for a running update", async () => {
     const stremio = fakeStremio([cinemeta, await installed()]);
-    let release = () => {};
-    stremio.hold = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise, resolve: release } = Promise.withResolvers<void>();
+    stremio.hold = promise;
     const running = update();
     let disconnect: ReturnType<typeof app.request>;
     try {

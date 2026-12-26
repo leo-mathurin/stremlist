@@ -1,5 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-member-access */
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { PROVIDER_IDS } from "@stremlist/shared/providers";
 import { http, HttpResponse } from "msw";
 import {
@@ -13,7 +11,6 @@ import {
 import { z } from "zod";
 
 import app from "../index.js";
-import * as scraper from "../services/imdb-scraper";
 import {
   legacyAccountId,
   OWNER,
@@ -32,7 +29,7 @@ import {
   haltLetterboxdGate,
   letterboxdGate,
 } from "./helpers/supabase/letterboxd-gate-rpcs.js";
-import { readJson } from "./helpers/json.js";
+import { queuedBody, readJson } from "./helpers/json.js";
 import { FakeMdblist } from "./helpers/mdblist.test-utils.js";
 import { useMswServer } from "./helpers/msw.test-utils.js";
 import { FakeTrakt, useTraktApp } from "./helpers/trakt.test-utils.js";
@@ -49,25 +46,12 @@ const providersBody = z.object({
   ),
 });
 
-function haltLetterboxd() {
-  haltLetterboxdGate();
-}
-
 const imdb = new FakeImdb();
 const trakt = new FakeTrakt();
 const letterboxd = new FakeLetterboxd();
 const server = useMswServer();
 useBackgroundTasks();
 const mdblist = new FakeMdblist();
-
-const queuedBody = z.object({
-  ok: z.literal(false),
-  reason: z.literal("queued"),
-  provider: z.literal("letterboxd"),
-  waitMs: z.number(),
-  retryMs: z.number(),
-  ticket: z.string(),
-});
 
 let now = Date.parse("2026-11-01T12:00:00Z");
 
@@ -152,7 +136,7 @@ describe("POST /links/resolve", () => {
       "https://letterboxd.com/leo/watchlist/",
       letterboxdPage([1]),
     );
-    haltLetterboxd();
+    haltLetterboxdGate();
     const gate = letterboxdGate();
     if (gate) gate.nextProbeAt = Date.now() - 1;
     const res = await resolve("https://letterboxd.com/leo/watchlist/");
@@ -199,7 +183,7 @@ describe("POST /links/resolve", () => {
 
   it("says when Letterboxd is unavailable after it refused Stremlist", async () => {
     letterboxd.serveAll(letterboxdPage([1]));
-    haltLetterboxd();
+    haltLetterboxdGate();
     try {
       const res = await resolve("https://letterboxd.com/leo/watchlist/");
       expect(await res.json()).toEqual({
@@ -293,7 +277,6 @@ describe("POST /links/resolve", () => {
       ),
     );
     imdb.watchlists.set(OWNER, []);
-    const validate = vi.spyOn(scraper, "validateImdbWatchlist");
 
     const res = await resolve("https://www.imdb.com/user/p.leo123/watchlist");
 
@@ -306,7 +289,6 @@ describe("POST /links/resolve", () => {
       suggestedTitle: null,
       defaultDisplayMode: null,
     });
-    expect(validate).toHaveBeenCalledWith("p.leo123");
   });
 
   it("reports a private IMDb watchlist", async () => {
@@ -370,7 +352,7 @@ describe("GET /providers", () => {
   });
 
   it("reports a halted Letterboxd as unavailable, like the kill switch", async () => {
-    haltLetterboxd();
+    haltLetterboxdGate();
     try {
       const res = await app.request("/providers");
       const { providers } = await readJson(res, providersBody);

@@ -78,11 +78,6 @@ BEGIN
   WHERE item_id = 'tt0000001';
   ASSERT (SELECT public.watch_read_soon('sl_watchtrackingtest000000', 'tt0000001'));
 
-  -- An Account that stopped tracking gets no new read.
-  PERFORM public.watch_restart('sl_watchtrackingother00000', 'tt0000003', 'movie',
-    'tt0000003', now(), 'warmup', '{}', NULL, NULL, NULL);
-  ASSERT EXISTS (SELECT 1 FROM public.watch_reads WHERE item_id = 'tt0000003');
-
   -- Writes: queued once per Destination, never for a Destination that is off.
   n := public.queue_watch_writes(jsonb_build_array(
     jsonb_build_object('account_id', 'sl_watchtrackingtest000000', 'provider', 'trakt',
@@ -220,6 +215,9 @@ BEGIN
   WHERE account_id = 'sl_watchtrackingtest000000';
   ASSERT NOT EXISTS (SELECT 1 FROM public.watch_tracking
     WHERE account_id = 'sl_watchtrackingtest000000');
+  -- An Account that stopped tracking gets no new read.
+  PERFORM public.watch_restart('sl_watchtrackingtest000000', 'tt0000003', 'movie',
+    'tt0000003', now(), 'warmup', '{}', NULL, NULL, NULL);
   ASSERT NOT EXISTS (SELECT 1 FROM public.watch_reads
     WHERE account_id = 'sl_watchtrackingtest000000');
 END;

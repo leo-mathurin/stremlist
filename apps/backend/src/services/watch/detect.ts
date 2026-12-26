@@ -5,9 +5,10 @@ import type { LibraryItem } from "../stremio";
 import type { WatchedTitle } from "./library";
 import {
   episodeTitles,
+  movieWatched,
   mtimeOf,
-  newMovie,
   UNLISTED,
+  watchedAt,
   watchedEpisodes,
 } from "./library";
 import type { WatchState } from "./state";
@@ -18,41 +19,27 @@ type Version = Awaited<ReturnType<typeof readState>>;
 const SAVE_TRIES = 5;
 const QUEUE_PAGE = 1000;
 
-/**
- * `state` with what `items` show as watched, as the Watched baseline keeps
- * it (series as Stremio's field). False when nothing changed.
- */
-export function withItems(
-  state: WatchState,
+/** The Watched baseline: what `items` show as watched (series as Stremio's field). */
+export function baselineOf(
+  link: string,
   items: LibraryItem[],
-  checkedAt?: number,
+  checkedAt: number,
 ) {
-  const next: WatchState = {
-    ...state,
-    movies: [...state.movies],
-    series: { ...state.series },
-  };
-  let changed = checkedAt !== undefined && checkedAt > state.checkedAt;
-  if (checkedAt !== undefined) {
-    next.checkedAt = Math.max(checkedAt, state.checkedAt);
-  }
+  const movies = new Set<string>();
+  const series: WatchState["series"] = {};
   for (const item of items) {
     if (!isTitle(item)) continue;
-    if (item.type === "movie" && (item.state?.timesWatched ?? 0) > 0) {
-      if (!next.movies.includes(item._id)) {
-        next.movies.push(item._id);
-        changed = true;
-      }
-    } else if (item.type === "series" && item.state?.watched) {
-      if (next.series[item._id] !== item.state.watched) {
-        next.series[item._id] = item.state.watched;
-        changed = true;
-      }
-    }
+    if (item.type === "movie" && movieWatched(item)) movies.add(item._id);
+    else if (item.type === "series" && item.state?.watched)
+      series[item._id] = item.state.watched;
   }
-  if (!changed) return false;
-  next.savedAt = Date.now();
-  return next;
+  return {
+    link,
+    checkedAt,
+    savedAt: Date.now(),
+    movies: [...movies],
+    series,
+  } satisfies WatchState;
 }
 
 async function knownEpisodes(
@@ -91,10 +78,13 @@ export async function diffItems(
   for (const item of items) {
     if (!isTitle(item)) continue;
     if (item.type === "movie") {
-      const movie = newMovie(item, next.movies.includes(item._id));
-      if (movie.length > 0) {
+      if (movieWatched(item) && !next.movies.includes(item._id)) {
         next.movies.push(item._id);
-        titles.push(...movie);
+        titles.push({
+          imdbId: item._id,
+          type: "movie",
+          watchedAt: watchedAt(item),
+        });
         changed = true;
       }
       continue;

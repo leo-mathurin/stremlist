@@ -454,10 +454,6 @@ function entryUrl(entry: SourceEntry) {
   return null;
 }
 
-export function previewPoster(poster: string | null) {
-  return imdbThumbnail(poster, 240);
-}
-
 export function toUnresolvedEntry(entry: SourceEntry) {
   return {
     title: entry.title ?? entry.originalTitle ?? null,
@@ -504,7 +500,7 @@ function toPreviewTitle(meta: StremioMeta) {
     id: meta.id,
     type: meta.type,
     name: meta.name,
-    poster: previewPoster(meta.poster),
+    poster: imdbThumbnail(meta.poster, 240),
     releaseInfo: meta.releaseInfo ?? null,
   };
   return title;
