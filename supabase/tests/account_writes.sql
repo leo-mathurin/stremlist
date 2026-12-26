@@ -5,17 +5,6 @@ INSERT INTO public.accounts (id, legacy_imdb_user_id, rpdb_api_key, new_titles_c
 VALUES
   ('sl_writeslegacy00000000000', 'ur7000001', 'legacy-key', true),
   ('sl_writesprivate0000000000', NULL, NULL, false);
-INSERT INTO public.lists (
-  id, account_id, provider, source_ref, catalog_title, sort_option,
-  display_mode, position, catalog_settings, merged_sources, source_label
-) VALUES
-  ('71111111-1111-4111-8111-111111111111', 'sl_writeslegacy00000000000',
-    'imdb', 'ur7000001', 'Second', 'title-asc', 'movie', 5, '{"minRating":7}',
-    '[{"provider":"trakt","source_ref":"users/leo/watchlist","label":"Leo"}]',
-    'Mine'),
-  ('72222222-2222-4222-8222-222222222222', 'sl_writeslegacy00000000000',
-    'imdb', 'ls100000001', 'First', 'added_at-desc', 'split', 2, '{}', '[]',
-    NULL);
 
 -- A new Account gets its first configuration in the same transaction.
 DO $$
