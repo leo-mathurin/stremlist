@@ -94,6 +94,11 @@ import {
   sourceAccess,
 } from "./public-source-reads";
 import { listReadQueueMark } from "./read-queue";
+import {
+  isSharedChart,
+  readSharedChart,
+  writeSharedChart,
+} from "./shared-charts";
 import type { RefreshOutcome } from "./sync-status";
 import { recordRefreshOutcome, trackCatalogPublication } from "./sync-status";
 import { deleteState } from "./watch/state";
@@ -321,12 +326,18 @@ function toSourceMeta(
   return linked;
 }
 
-async function previousMetas(config: SourceId & { cacheKey?: string }) {
+async function previousMetas(
+  config: SourceId & { cacheKey?: string },
+  shared: SourceMeta[] = [],
+) {
   const previous = new Map<string, SourceMeta>();
   const cached = config.cacheKey
     ? await getCachedList(config.cacheKey, config)
     : null;
   for (const meta of cached?.data.metas ?? []) previous.set(meta.id, meta);
+  for (const meta of shared) {
+    previous.set(meta.id, { ...previous.get(meta.id), ...meta });
+  }
   return previous;
 }
 
@@ -351,19 +362,53 @@ export interface BuiltCatalog {
   imdbIds: ReadonlyMap<SourceEntry, string>;
 }
 
+interface BuildConfig extends SourceId {
+  /** Where the Source list keeps its cached Catalog. */
+  cacheKey?: string;
+  /** Time the ID resolver may spend on entries without an IMDb ID. */
+  resolveBudgetMs?: number;
+}
+
 /**
- * Turn a Provider snapshot into a canonical Catalog (provider order). Without
- * a `cacheKey` (a preview), no cached metadata is reused.
+ * The canonical Catalog of a Source list, in provider order. Without a
+ * `cacheKey` (a preview), no cached metadata of the Account is reused. A
+ * public chart is the same for everybody, so the first Account that needs it
+ * builds it and the others take that copy while it is fresh. A forced refresh
+ * always asks the Provider.
  */
 export async function buildCatalog(
   adapter: ProviderAdapter,
-  config: SourceId & {
-    /** Where the Source list keeps its cached Catalog. */
-    cacheKey?: string;
-    /** Time the ID resolver may spend on entries without an IMDb ID. */
-    resolveBudgetMs?: number;
-  },
+  config: BuildConfig,
   ctx: ProviderContext,
+) {
+  if (ctx.connection || !isSharedChart(config)) {
+    return buildFromProvider(adapter, config, ctx);
+  }
+  const shared = await readSharedChart(config);
+  const oldest = Math.max(
+    Date.now() - freshnessOf(adapter, config.sourceRef),
+    ctx.minFetchedAt ?? 0,
+  );
+  if (shared && !ctx.forceRefresh && shared.fetchedAt > oldest) {
+    return shared.built;
+  }
+  const readAt = Date.now();
+  let imdbFailed = false;
+  const built = await buildFromProvider(adapter, config, ctx, {
+    previous: shared?.built.data.metas,
+    onImdbFailure: () => (imdbFailed = true),
+  });
+  if (config.cacheKey && !imdbFailed) {
+    scheduleBackgroundTask(() => writeSharedChart(config, built, readAt));
+  }
+  return built;
+}
+
+async function buildFromProvider(
+  adapter: ProviderAdapter,
+  config: BuildConfig,
+  ctx: ProviderContext,
+  shared?: { previous?: SourceMeta[]; onImdbFailure: () => void },
 ) {
   const snapshot = config.cacheKey
     ? await readCatalogSource(adapter, config.sourceRef, ctx)
@@ -375,7 +420,10 @@ export async function buildCatalog(
     return {
       data: {
         metas: metas.some((meta) => isRecentMovie(meta))
-          ? await addDigitalReleases(metas, await previousMetas(config))
+          ? await addDigitalReleases(
+              metas,
+              await previousMetas(config, shared?.previous),
+            )
           : metas,
       },
       deferred: 0,
@@ -396,14 +444,19 @@ export async function buildCatalog(
     { budgetMs: config.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS },
   );
 
-  const previous = await previousMetas(config);
+  const previous = await previousMetas(config, shared?.previous);
   let imdbFailed = false;
   const enriched = await enrichTitles(
     resolved
       .filter(({ entry }) => !entry.meta)
       .map(({ imdbId, entry }) => ({ imdbId, type: entry.type })),
     previous,
-    { onImdbFailure: () => (imdbFailed = true) },
+    {
+      onImdbFailure: () => {
+        imdbFailed = true;
+        shared?.onImdbFailure();
+      },
+    },
   );
 
   const seen = new Set<string>();

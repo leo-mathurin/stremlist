@@ -50,6 +50,12 @@ are isolated by Account and a hash of the access token. Changing the token,
 including during a routine refresh, changes that scope. Preview shuffle can
 differ from the saved Catalog.
 
+Public charts are the same for everybody, so one copy per chart lives in R2
+(`charts/`), written when an Account's Catalog of it is built. Previews and other
+Accounts use it while it is fresh by the chart's own rule; a manual refresh
+skips and replaces it. User lists, even public ones, are never shared this way,
+because their owner can make them private.
+
 ## ADR 0005: Sync status is per Source list
 
 `list_sync_status` records success/failure and the start of each failure run in
