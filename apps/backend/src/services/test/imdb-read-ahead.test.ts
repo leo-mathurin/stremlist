@@ -162,6 +162,10 @@ describe("IMDb pages read ahead", () => {
       (page) => ({ ...page, edges: page.edges.slice(1) }),
     ],
     [
+      "says that the list changed",
+      (page) => ({ ...page, total: page.total + 1 }),
+    ],
+    [
       "refuses the position",
       () =>
         HttpResponse.json({
