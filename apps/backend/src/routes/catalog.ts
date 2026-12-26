@@ -31,6 +31,7 @@ import {
   CATALOG_PAGE_SIZE,
   LARGE_CATALOG_SIZE,
 } from "../services/catalog-pages";
+import { refreshImdbListsEarly } from "../services/imdb-early-refresh";
 import { warmNewTitles } from "../services/list-prewarm";
 import { getListCatalog, ListUnavailableError } from "../services/lists";
 import { prefetchManifest } from "../services/list-cache";
@@ -279,6 +280,11 @@ async function serveCatalog(c: Context) {
       onNewTitles: warmNewTitles(list, access.account, viewer),
       authorizations: context.authorizations,
     });
+    if (
+      listData.stale &&
+      sourceCaches(list).some(({ source }) => source.provider === "imdb")
+    )
+      refreshImdbListsEarly(context, list);
 
     const filteredMetas = filterCatalog(
       requestedType === "mixed"
