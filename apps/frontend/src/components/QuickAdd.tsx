@@ -84,6 +84,10 @@ export default function QuickAdd({
     usedKeys.includes(sourceKey({ provider, sourceRef }));
 
   const [picked, setPicked] = useState<ProviderId | null>();
+  const addSource = (provider: ProviderId, source: ConnectionSource) => {
+    setPicked(provider);
+    onAdd(provider, source);
+  };
   const entries: ProviderEntry[] = [];
   for (const provider of PROVIDER_IDS) {
     if (provider === "imdb" || !providerStatus[provider].enabled) continue;
@@ -101,10 +105,7 @@ export default function QuickAdd({
         key: source.ref,
         label: source.label,
         added: isAdded(provider, source.ref),
-        onAdd: () => {
-          setPicked(provider);
-          onAdd(provider, source);
-        },
+        onAdd: () => addSource(provider, source),
         url:
           source.url ??
           sourcePageUrl(provider, source.ref, connection?.username),
@@ -248,7 +249,7 @@ export default function QuickAdd({
                         <SimklChartPicker
                           usedKeys={usedKeys}
                           disabled={full}
-                          onAdd={(source) => onAdd("simkl", source)}
+                          onAdd={(source) => addSource("simkl", source)}
                         />
                       )}
                     </div>
