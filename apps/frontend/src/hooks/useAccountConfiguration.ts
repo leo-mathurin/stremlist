@@ -219,6 +219,7 @@ export function useAccountConfiguration(
   const [newTitlesSummary, setNewTitlesSummary] =
     useState<NewTitlesSummary | null>(null);
   const [newTitlesRevision, setNewTitlesRevision] = useState(0);
+  const [refreshRevision, setRefreshRevision] = useState(0);
   const [status, setStatus] = useState<
     "loading" | "ready" | "notFound" | "error"
   >(accountKey ? "loading" : "ready");
@@ -558,6 +559,7 @@ export function useAccountConfiguration(
         setNewTitlesRevision((revision) => revision + 1);
       }
       if ("lists" in body) {
+        setRefreshRevision((revision) => revision + 1);
         const refreshed = body.lists;
         setLists((current) =>
           current.map((row) => {
@@ -709,6 +711,7 @@ export function useAccountConfiguration(
       }),
     newTitlesSummary,
     newTitlesRevision,
+    refreshRevision,
     status,
     saving,
     refreshing,
