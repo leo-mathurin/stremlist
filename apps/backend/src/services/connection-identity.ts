@@ -2,6 +2,7 @@ import type { ProviderId } from "@stremlist/shared/providers";
 import { PROVIDER_IDS } from "@stremlist/shared/providers";
 import { z } from "zod";
 import { supabase } from "../lib/supabase";
+import type { HistoryConnection } from "./title-history";
 
 export const connectionIdentitySchema = z.object({
   accountId: z.string(),
@@ -18,6 +19,26 @@ export interface KnownAuthorizations {
   byProvider: ReadonlyMap<ProviderId, { authorization: string }>;
 }
 
+/**
+ * The Provider user and creation time of the Connection, read in the same
+ * request that checks its authorization. Null when the Connection is gone or
+ * has another authorization. Throws on a database outage.
+ */
+export async function readCurrentConnection(identity: ConnectionIdentity) {
+  const { data, error } = await supabase
+    .from("connections")
+    .select("authorization_version, provider_username, created_at")
+    .eq("account_id", identity.accountId)
+    .eq("provider", identity.provider)
+    .maybeSingle();
+  if (error) throw error;
+  if (data?.authorization_version !== identity.authorization) return null;
+  return {
+    user: data.provider_username,
+    connectedAt: data.created_at,
+  } satisfies HistoryConnection;
+}
+
 /** Fail closed, including on a database outage; never trust local cleanup. */
 export async function isCurrentConnection(
   identity: ConnectionIdentity,
@@ -30,12 +51,5 @@ export async function isCurrentConnection(
       identity.authorization
     );
   }
-  const { data, error } = await supabase
-    .from("connections")
-    .select("authorization_version")
-    .eq("account_id", identity.accountId)
-    .eq("provider", identity.provider)
-    .maybeSingle();
-  if (error) throw error;
-  return data?.authorization_version === identity.authorization;
+  return (await readCurrentConnection(identity)) !== null;
 }

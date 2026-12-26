@@ -29,6 +29,7 @@ import type {
 import { readQueue, withReadPriority } from "../providers/read-priority";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type {
+  ConnectionAccess,
   ProviderAdapter,
   ProviderContext,
   SourceEntry,
@@ -59,7 +60,7 @@ import { CATALOG_PAGE_SIZE, LARGE_CATALOG_SIZE } from "./catalog-pages";
 import type { CatalogSort } from "./catalog-sort";
 import { sortCatalog } from "./catalog-sort";
 import type { KnownAuthorizations } from "./connection-identity";
-import { isCurrentConnection } from "./connection-identity";
+import { readCurrentConnection } from "./connection-identity";
 import { deleteConnection, getConnectionAccess } from "./connections";
 import type { OwnedConnectionAccess } from "./connections";
 import { recordSynchronization } from "./detections";
@@ -348,12 +349,30 @@ function toSourceMeta(
 /**
  * The metadata of the Titles in the Catalog cached at `cacheKey`. It gives
  * only the details of a Title: which Titles a Source list has always comes
- * from its Provider.
+ * from its Provider. A private Catalog is checked against `connection` when
+ * the caller has just read it, and against the database otherwise.
  */
-export async function previousMetas(config: SourceId & { cacheKey?: string }) {
+export async function previousMetas(
+  config: SourceId & { cacheKey?: string },
+  connection: ConnectionAccess | null = null,
+) {
   const previous = new Map<string, SourceMeta>();
   const cached = config.cacheKey
-    ? await getCachedList(config.cacheKey, config)
+    ? await getCachedList(
+        config.cacheKey,
+        config,
+        connection
+          ? {
+              accountId: connection.accountId,
+              byProvider: new Map([
+                [
+                  connection.provider,
+                  { authorization: connection.authorization },
+                ],
+              ]),
+            }
+          : undefined,
+      )
     : null;
   for (const meta of cached?.data.metas ?? []) previous.set(meta.id, meta);
   return previous;
@@ -404,8 +423,14 @@ interface BuildConfig extends SourceId {
   firstTitles?: FirstTitlesFinder;
 }
 
-async function reusableMetas(config: BuildConfig, shared: SourceMeta[] = []) {
-  const previous = new Map(await (config.savedMetas ?? previousMetas(config)));
+async function reusableMetas(
+  config: BuildConfig,
+  connection: ConnectionAccess | null,
+  shared: SourceMeta[] = [],
+) {
+  const previous = new Map(
+    await (config.savedMetas ?? previousMetas(config, connection)),
+  );
   for (const meta of shared) {
     previous.set(meta.id, { ...previous.get(meta.id), ...meta });
   }
@@ -439,7 +464,7 @@ export async function buildCatalog(
           data: {
             metas: await addDigitalReleases(
               shared.built.data.metas,
-              await reusableMetas(config, shared.built.data.metas),
+              await reusableMetas(config, null, shared.built.data.metas),
             ),
           },
         }
@@ -490,7 +515,7 @@ async function buildFromProvider(
           config.digitalReleases && metas.some((meta) => isRecentMovie(meta))
             ? await addDigitalReleases(
                 metas,
-                await reusableMetas(config, sharedMetas),
+                await reusableMetas(config, ctx.connection, sharedMetas),
               )
             : metas,
       },
@@ -512,7 +537,7 @@ async function buildFromProvider(
     { budgetMs: config.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS },
   );
 
-  const previous = await reusableMetas(config, sharedMetas);
+  const previous = await reusableMetas(config, ctx.connection, sharedMetas);
   let imdbFailed = false;
   const enriched = await enrichTitles(
     resolved
@@ -677,7 +702,10 @@ async function readAndCacheList(
     throw error;
   }
 
-  if (connection && !(await isCurrentConnection(connection.identity))) {
+  const checkedConnection = connection
+    ? await readCurrentConnection(connection.identity)
+    : null;
+  if (connection && !checkedConnection) {
     read.onSourceRead?.({
       kind: "failed",
       source,
@@ -731,7 +759,7 @@ async function readAndCacheList(
           built.imdbIds,
           {
             startedAt,
-            connectionUser: connection?.username ?? null,
+            connection: checkedConnection,
             onAdded: read.onNewTitles
               ? (ids) => {
                   if (!signal.aborted) {

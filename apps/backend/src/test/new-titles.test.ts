@@ -9,6 +9,7 @@ import {
 import { http, HttpResponse } from "msw";
 import app from "../index.js";
 import { getProvider } from "./helpers/config-api.js";
+import { encryptSecret } from "../lib/crypto";
 import { entryKey } from "../services/detections";
 import {
   LIST_IDS,
@@ -17,8 +18,9 @@ import {
   seedList,
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
-import { db } from "./helpers/mock-supabase.js";
+import { callRpc, db } from "./helpers/mock-supabase.js";
 import { useMswServer } from "./helpers/msw.test-utils.js";
+import { r2Puts } from "./helpers/r2.test-utils.js";
 import {
   accountId,
   DAY_MS,
@@ -326,6 +328,16 @@ describe("Unresolved entries", () => {
 });
 
 describe("overlapping reads and Connections", () => {
+  function connectAs(username: string) {
+    return callRpc("save_connection", {
+      p_account_id: accountId,
+      p_provider: "trakt",
+      p_provider_username: username,
+      p_access_token: encryptSecret("new-token"),
+      p_redirect_uri: "https://api.stremlist.test/oauth/trakt/callback",
+    });
+  }
+
   it("dates a synchronization by the start of its read", async () => {
     seedImdbList();
     sourceList("imdb", [movie("tt0000001")]);
@@ -361,6 +373,65 @@ describe("overlapping reads and Connections", () => {
     expect(syncRows()).toEqual([]);
     expect(detectionRows()).toEqual([]);
   });
+
+  it("records nothing when another Provider user connects before the read ends", async () => {
+    seedNewTitlesAccount();
+    seedConnection(accountId, "trakt", { username: "leo" });
+    seedList(accountId, {
+      id: LIST_IDS[0],
+      provider: "trakt",
+      source_ref: "me/history",
+    });
+    sourceList("trakt", [movie("tt0000001")], "me/history");
+    duringNextRead(() => void connectAs("sam"));
+
+    await sync(LIST_IDS[0]);
+
+    expect(syncRows()).toEqual([]);
+  });
+
+  it.each(["disconnect", "user switch"] as const)(
+    "never serves the history of the old Connection after a %s between the last check and the history write",
+    async (change) => {
+      seedNewTitlesAccount();
+      seedConnection(accountId, "trakt", { username: "leo" });
+      seedList(accountId, {
+        id: LIST_IDS[0],
+        provider: "trakt",
+        source_ref: "me/history",
+      });
+      const source = sourceList("trakt", [movie("tt0000001")], "me/history");
+      await sync(LIST_IDS[0]);
+      source.metas = [movie("tt0000001"), movie("tt0000002")];
+      let changed = false;
+      r2Puts.before = async (key) => {
+        if (changed || !key.startsWith("watchlists/")) return;
+        changed = true;
+        if (change === "disconnect") db.tables.connections = [];
+        else await connectAs("sam");
+      };
+      await sync(LIST_IDS[0]);
+      expect(changed).toBe(true);
+      expect(await newTitles()).toEqual([]);
+
+      if (change === "disconnect") {
+        seedConnection(accountId, "trakt", { username: "leo" });
+        expect(await newTitles()).toEqual([]);
+      }
+      source.metas = [...source.metas, movie("tt0000003")];
+      await sync(LIST_IDS[0]);
+
+      expect(await newTitles()).toEqual([]);
+      expect(syncRows()).toMatchObject([
+        { connection_user: change === "disconnect" ? "leo" : "sam" },
+      ]);
+      expect(detectionRows().map((row) => row.detected_at)).toEqual([
+        null,
+        null,
+        null,
+      ]);
+    },
+  );
 
   it("starts a new Baseline when the Connection is another Provider user", async () => {
     seedNewTitlesAccount();
