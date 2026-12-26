@@ -121,6 +121,19 @@ describe("early refresh of expired IMDb lists", () => {
     expect(await list.titles()).toEqual([OLD.id]);
   });
 
+  it("finds an expired list after more than 6 fresh ones", async () => {
+    const account = seedAccount();
+    for (let index = 0; index < 7; index++)
+      await seedCached(account.id, `ls960002${index}`, 0);
+    const last = await seedCached(account.id, "ls9600030", HOUR);
+    forgetMemoryCache();
+
+    await app.request(`/${account.id}/manifest.json`);
+    await background.settle();
+    expect(await last.titles()).toEqual([OLD.id, NEW.id]);
+    expect(imdb.requestsOf("ListPage")).toHaveLength(1);
+  });
+
   it("refreshes at most 6 lists for one request", async () => {
     const account = seedAccount();
     for (let index = 0; index < 8; index++)

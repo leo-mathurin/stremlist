@@ -4,7 +4,7 @@ import type { AccountContext } from "./account-context";
 import { visibleLists } from "./accounts";
 import { isPublicImdbStaleRefreshSource } from "./imdb-stale-refresh";
 import { warmNewTitles } from "./list-prewarm";
-import { refreshExpiredImdbCatalog } from "./lists";
+import { refreshExpiredImdbCatalogs } from "./lists";
 import { sourceCaches } from "./merged-lists";
 
 const EARLY_REFRESH_LIMIT = 6;
@@ -28,22 +28,20 @@ export function refreshImdbListsEarly(
       sourceCaches(list)
         .filter(({ source }) => isPublicImdbStaleRefreshSource(source))
         .map((cache) => ({ list, ...cache })),
-    )
-    .slice(0, EARLY_REFRESH_LIMIT);
+    );
   if (targets.length === 0) return;
   scheduleBackgroundTask(() =>
-    Promise.all(
-      targets.map(({ list, source, cacheKey }) =>
-        refreshExpiredImdbCatalog({
-          accountId: account.id,
-          allowConnection: access.via === "private",
-          policy: "catalog",
-          listId: list.id,
-          source: { provider: source.provider, sourceRef: source.sourceRef },
-          cacheKey,
-          onNewTitles: warmNewTitles(list, account, viewer),
-        }),
-      ),
+    refreshExpiredImdbCatalogs(
+      targets.map(({ list, source, cacheKey }) => ({
+        accountId: account.id,
+        allowConnection: access.via === "private",
+        policy: "catalog",
+        listId: list.id,
+        source: { provider: source.provider, sourceRef: source.sourceRef },
+        cacheKey,
+        onNewTitles: warmNewTitles(list, account, viewer),
+      })),
+      EARLY_REFRESH_LIMIT,
     ),
   );
 }
