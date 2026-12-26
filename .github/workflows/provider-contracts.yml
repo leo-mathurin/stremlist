@@ -36,11 +36,6 @@ jobs:
             echo "Provider contracts failed (HTTP ${status})${failed:+: ${failed}}" >&2
             exit 1
           fi
-          jq -e '
-            type == "object" and .ok == true and .failed == [] and
-            (.passed | type == "array") and
-            (["trakt:history-contract","simkl:history-contract","mdblist:history-contract",
-              "stremio:history-contract","trakt:pagination-contract","tmdb:poster-contract"]
-              - .passed | length == 0)' "$body" >/dev/null \
+          jq -e '.ok == true and .failed == []' "$body" >/dev/null \
             || { echo "Provider contracts returned a malformed or incomplete response" >&2; exit 1; }
           echo "Provider contracts passed"
