@@ -165,6 +165,7 @@ test(
     await page.goto(configureUrl(accountId));
     await expect(page.getByText("No lists yet")).toBeVisible();
     await addImdbChart(page, /^Box Office \(Weekend\)/);
+    await expect(page.getByText("IMDb · Chart")).toBeVisible();
     await saveConfigure(page, { message: SAVED_REINSTALL });
     await expect(
       page.getByRole("heading", {
@@ -172,48 +173,13 @@ test(
       }),
     ).toBeVisible();
     expect((await getConfig(accountId)).body.lists).toMatchObject([
-      { provider: "imdb", sourceRef: "imdb:box-office" },
+      {
+        provider: "imdb",
+        sourceRef: "imdb:box-office",
+        catalogTitle: "Box Office (Weekend)",
+        displayMode: "movie",
+      },
     ]);
-  },
-);
-
-test("adds a built-in chart List", { tags: ["local"] }, async ({ page }) => {
-  const { accountId } = await seedWatchlist();
-  await openConfigure(page, accountId, TITLE);
-
-  await addImdbChart(page, /^Top 250 Movies/);
-  await expect(page.getByText("IMDb · Chart")).toBeVisible();
-
-  await saveConfigure(page);
-  const { body } = await getConfig(accountId);
-  expect(body.lists[0]).toMatchObject({
-    provider: "imdb",
-    sourceRef: "imdb:top-rated-movies",
-    catalogTitle: "Top 250 Movies",
-    displayMode: "movie",
-  });
-});
-
-test(
-  "changes sort order and content filter",
-  { tags: ["local"] },
-  async ({ page }) => {
-    const { accountId } = await seedWatchlist();
-    await openConfigure(page, accountId, TITLE);
-
-    await page.getByRole("combobox", { name: "Sort order" }).click();
-    await page
-      .getByRole("option", { name: "IMDb Rating (Highest First)" })
-      .click();
-    await page
-      .getByRole("button", { name: "Settings for My watchlist" })
-      .click();
-    await page.getByRole("radio", { name: "Movies only" }).check();
-    await saveConfigure(page);
-
-    const { body } = await getConfig(accountId);
-    expect(body.lists[0].sortOption).toBe("rating-desc");
-    expect(body.lists[0].displayMode).toBe("movie");
   },
 );
 
@@ -361,6 +327,7 @@ test(
       .click();
     await page.getByLabel("Catalog title").fill("Renamed watchlist");
     await expect(beforeSave).toBeVisible();
+    await page.getByRole("radio", { name: "Movies only" }).check();
     await saveConfigure(page, { message: SAVED_REINSTALL });
     await expect(beforeSave).toHaveCount(0);
     await expect(reminder).toBeVisible();
@@ -401,6 +368,7 @@ test(
     expect(body.lists[0]).toMatchObject({
       catalogTitle: "Renamed watchlist",
       sortOption: "rating-desc",
+      displayMode: "movie",
     });
   },
 );
