@@ -174,4 +174,25 @@ describe("a busy Letterboxd", () => {
       waitMs: 60_000,
     });
   });
+
+  it("previews a List with the queue state after a 429", async () => {
+    letterboxd.serveAll(
+      () =>
+        new HttpResponse("slow down", {
+          status: 429,
+          headers: { "Retry-After": "90" },
+        }),
+    );
+    const preview = await postJson("/lists/preview", {
+      provider: "letterboxd",
+      sourceRef: "users/leo/watchlist",
+      sortOption: "added_at-asc",
+    });
+    expect(await preview.json()).toMatchObject({
+      ok: false,
+      reason: "queued",
+      provider: "letterboxd",
+      waitMs: 90_000,
+    });
+  });
 });
