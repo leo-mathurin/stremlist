@@ -408,6 +408,55 @@ describe("the read after a new authorization", () => {
     expect(cache.get(watchlistId)?.data.metas).toHaveLength(1);
   });
 
+  it("reads several Lists at once, at most 10, and one failure stops no other", async () => {
+    const listIds = Array.from(
+      { length: 12 },
+      (_, index) =>
+        seedList(accountId, {
+          provider: "trakt",
+          source_ref: `users/leo/lists/list-${index}`,
+          position: index + 1,
+        }).id,
+    );
+    const release = Promise.withResolvers<void>();
+    let started = 0;
+    const held = async () => {
+      started += 1;
+      await release.promise;
+    };
+    server.use(
+      http.get(HORROR_ITEMS, async () => {
+        await held();
+        return traktList("tt0000001");
+      }),
+      http.get(`${TRAKT_API}/users/leo/lists/:slug/items`, async (info) => {
+        if (!String(info.params.slug).startsWith("list-")) return;
+        await held();
+        return info.params.slug === "list-3"
+          ? traktStatus(500)
+          : traktList("tt0000001");
+      }),
+      http.get("https://probe.test/", () => new HttpResponse(null)),
+    );
+
+    const reread = rereadConnectionLists(accountId, "trakt");
+    try {
+      await vi.waitFor(() => expect(started).toBeGreaterThanOrEqual(10));
+      await fetch("https://probe.test/");
+      expect(started).toBe(10);
+    } finally {
+      release.resolve();
+    }
+    await reread;
+
+    expect(started).toBe(13);
+    const statuses = await Promise.all(listIds.map((id) => statusOf(id)));
+    expect(statuses.filter((status) => status?.problem === null)).toHaveLength(
+      11,
+    );
+    expect(statuses[3]).toMatchObject({ problem: "unavailable" });
+  });
+
   it("does not record a late failure of the older read", async () => {
     const started = Promise.withResolvers<void>();
     const first = Promise.withResolvers<void>();

@@ -50,6 +50,7 @@ function CollapsibleTrigger({
  */
 function CollapsibleContent({
   motion = "default",
+  lazy = false,
   className,
   children,
   ...props
@@ -59,8 +60,15 @@ function CollapsibleContent({
 > & {
   /** Compact disclosures keep their duration while Radix measures the panel. */
   motion?: "default" | "compact" | "instant";
+  /**
+   * Leaves the content out of the page until it opens for the first time,
+   * for panels that a page repeats many times.
+   */
+  lazy?: boolean;
 }) {
   const open = useContext(OpenContext);
+  const [opened, setOpened] = useState(open);
+  if (open && !opened) setOpened(true);
   return (
     <CollapsiblePrimitive.CollapsibleContent
       forceMount
@@ -79,7 +87,9 @@ function CollapsibleContent({
       {...props}
       inert={!open}
     >
-      <div className="-mx-1 min-h-0 overflow-hidden px-1">{children}</div>
+      <div className="-mx-1 min-h-0 overflow-hidden px-1">
+        {(!lazy || opened) && children}
+      </div>
     </CollapsiblePrimitive.CollapsibleContent>
   );
 }

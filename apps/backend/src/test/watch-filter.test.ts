@@ -680,3 +680,50 @@ it("keeps Trakt history private and ignores a disabled source even after a succe
   );
   expect(reads).toBe(1);
 });
+
+it("checks 60 watched shows of two catalogs with 20 reads at once in all", async () => {
+  const shows = Array.from({ length: 60 }, (_, index) =>
+    movie(`tt99${String(index).padStart(5, "0")}`, { type: "series" }),
+  );
+  let reading = 0;
+  let mostAtOnce = 0;
+  server.use(
+    http.get(
+      "https://v3-cinemeta.strem.io/meta/series/:id",
+      async ({ params }) => {
+        reading += 1;
+        mostAtOnce = Math.max(mostAtOnce, reading);
+        await new Promise((resolve) => setTimeout(resolve, 10));
+        reading -= 1;
+        const id = String(params.id).replace(".json", "");
+        return HttpResponse.json({
+          meta: {
+            videos: [
+              {
+                id: `${id}:1:1`,
+                season: 1,
+                episode: 1,
+                released: "2022-01-01",
+              },
+            ],
+          },
+        });
+      },
+    ),
+  );
+  const startedAt = performance.now();
+  const results = await Promise.all(
+    [shows.slice(0, 30), shows.slice(30)].map((titles) =>
+      fromLibrary(titles, [], undefined, day(2), AbortSignal.timeout(5000), {
+        watched: new Set(titles.map(({ id }) => id)),
+        episodes: new Set(titles.map(({ id }) => `${id}:1:1`)),
+      }),
+    ),
+  );
+  for (const result of results) {
+    expect(result.status).toBe("ok");
+    expect(result.hidden.size).toBe(30);
+  }
+  expect(mostAtOnce).toBeLessThanOrEqual(20);
+  expect(performance.now() - startedAt).toBeLessThan(1500);
+});
