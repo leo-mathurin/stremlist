@@ -1,5 +1,9 @@
 import { timeCatalogCall } from "../lib/catalog-timing";
-import { currentReadQueue } from "../providers/read-priority";
+import { limitConcurrency } from "../lib/concurrency";
+import {
+  currentReadPriority,
+  currentReadQueue,
+} from "../providers/read-priority";
 import {
   FACEBOOK_EXTERNAL_HIT_USER_AGENT,
   IMDB_RATINGS_REF_PATTERN,
@@ -20,6 +24,8 @@ const REVERSE_LIST_ORDER = { by: "LIST_ORDER", order: "DESC" };
 const IMDB_CURSOR_WINDOW_SIZE = 10_000;
 const MAX_ITEMS = 15_000;
 const MAX_RATINGS = IMDB_CURSOR_WINDOW_SIZE;
+const PAGES_AHEAD = 5;
+const MIN_PAGE_AHEAD_SIZE = 250;
 
 function pagesFor(maxItems: number) {
   return (
@@ -56,11 +62,11 @@ const TITLE_FRAGMENT = `
 `;
 
 const WATCHLIST_QUERY = `
-  query WatchListPage($urConst: ID!, $first: Int!, $after: String, $sort: TitleListSearchSort) {
+  query WatchListPage($urConst: ID!, $first: Int!, $after: String, $position: Int, $sort: TitleListSearchSort) {
     predefinedList(classType: WATCH_LIST, userId: $urConst) {
       id
       visibility { id }
-      titleListItemSearch(first: $first, after: $after, sort: $sort) {
+      titleListItemSearch(first: $first, after: $after, jumpToPosition: $position, sort: $sort) {
         total
         pageInfo { hasNextPage endCursor }
         edges {
@@ -73,13 +79,13 @@ const WATCHLIST_QUERY = `
 `;
 
 const LIST_QUERY = `
-  query ListPage($listId: ID!, $first: Int!, $after: String, $sort: TitleListSearchSort) {
+  query ListPage($listId: ID!, $first: Int!, $after: String, $position: Int, $sort: TitleListSearchSort) {
     list(id: $listId) {
       id
       name { originalText }
       visibility { id }
       listType { id }
-      titleListItemSearch(first: $first, after: $after, sort: $sort) {
+      titleListItemSearch(first: $first, after: $after, jumpToPosition: $position, sort: $sort) {
         total
         pageInfo { hasNextPage endCursor }
         edges {
@@ -92,10 +98,11 @@ const LIST_QUERY = `
 `;
 
 const RATINGS_QUERY = `
-  query UserRatings($userId: ID!, $first: Int!, $after: String) {
+  query UserRatings($userId: ID!, $first: Int!, $after: String, $position: Int) {
     advancedTitleSearch(
       first: $first
       after: $after
+      jumpToPosition: $position
       constraints: {
         singleUserRatingConstraint: { filterType: INCLUDE, userId: $userId }
       }
@@ -669,13 +676,92 @@ export async function validateImdbWatchlist(input: string) {
     : result;
 }
 
+interface ListPage {
+  json: GraphQLResponse;
+  list: ImdbList;
+}
+
+type ReadPage = (
+  first: number,
+  after: string | null,
+  position?: number,
+) => Promise<ListPage>;
+
+function readPagesAhead(readPage: ReadPage, offset: number, target: number) {
+  const run = limitConcurrency(PAGES_AHEAD);
+  const pages = new Map<number, { first: number; read: Promise<ListPage> }>();
+  const end = Math.min(target, IMDB_CURSOR_WINDOW_SIZE);
+  const size = Math.min(
+    PAGE_SIZE,
+    Math.max(MIN_PAGE_AHEAD_SIZE, Math.ceil((end - offset) / PAGES_AHEAD)),
+  );
+  let failure: { error: unknown } | null = null;
+  const stop = (error: unknown) => {
+    failure ??= { error };
+  };
+
+  for (let start = offset; start < end; start += size) {
+    const first = Math.min(size, end - start);
+    const read = run(async () => {
+      if (failure) throw failure.error;
+      try {
+        return await readPage(first, null, start + 1);
+      } catch (error) {
+        stop(error);
+        throw error;
+      }
+    });
+    read.catch(() => undefined);
+    pages.set(start, { first, read });
+  }
+
+  return {
+    readByCursor(first: number, after: string | null) {
+      stop(new Error("The IMDb read goes on with its cursor."));
+      return run(() => readPage(first, after));
+    },
+    async take(start: number, firstTitleId: string) {
+      const page = pages.get(start);
+      if (!page) return null;
+      const result = await page.read;
+      const edges = result.list?.titleListItemSearch?.edges;
+      const valid =
+        !result.json.errors?.length &&
+        edges?.length === page.first &&
+        edges[0].listItem.id !== firstTitleId;
+      return valid ? result : null;
+    },
+  };
+}
+
+function pageReader(readPage: ReadPage, readsAhead: boolean) {
+  let ahead: ReturnType<typeof readPagesAhead> | null = null;
+  let byPosition = readsAhead;
+  return {
+    startAhead(offset: number, target: number) {
+      if (!byPosition || ahead) return;
+      if (offset === PAGE_SIZE) {
+        ahead = readPagesAhead(readPage, offset, target);
+      } else {
+        byPosition = false;
+      }
+    },
+    async read(first: number, after: string | null, edges: ImdbEdge[]) {
+      if (!ahead) return readPage(first, after);
+      if (byPosition && edges.length > 0) {
+        const page = await ahead.take(edges.length, edges[0].listItem.id);
+        if (page) return page;
+        byPosition = false;
+      }
+      return ahead.readByCursor(first, after);
+    },
+  };
+}
+
 async function readListPages(
   label: string,
   errors: { private: string; notFound: string },
-  readPage: (
-    first: number,
-    after: string | null,
-  ) => Promise<{ json: GraphQLResponse; list: ImdbList }>,
+  readPage: ReadPage,
   maxItems = MAX_ITEMS,
   requirePublicVisibility = true,
   firstPage?: { reverse: boolean },
@@ -692,6 +778,11 @@ async function readListPages(
     );
   };
 
+  const pages = pageReader(
+    readPage,
+    !firstPage && currentReadPriority() === "interactive",
+  );
+
   const maxPages = firstPage ? 1 : pagesFor(maxItems);
   for (let page = 0; page < maxPages; page++) {
     const first = firstPage
@@ -699,7 +790,7 @@ async function readListPages(
       : getPageSize(edges.length, targetItems);
     if (first <= 0) break;
 
-    const { json, list } = await readPage(first, after);
+    const { json, list } = await pages.read(first, after, edges);
     let resolvedList: NonNullable<ImdbList>;
     if (requirePublicVisibility) {
       const inspected = inspectPublicListPayload(json, list);
@@ -792,6 +883,7 @@ async function readListPages(
     }
     if (!pageInfo?.hasNextPage || !pageInfo.endCursor) break;
     after = pageInfo.endCursor;
+    pages.startAhead(edges.length, targetItems);
 
     if (page === maxPages - 1) truncate();
   }
@@ -808,11 +900,12 @@ export async function getImdbWatchlist(
   return readListPages(
     `Watchlist for ${userId}`,
     { private: ERROR_PRIVATE, notFound: ERROR_NOT_FOUND },
-    async (first, after) => {
+    async (first, after, position) => {
       const json = await queryImdbGraphQL("WatchListPage", WATCHLIST_QUERY, {
         urConst: userId,
         first,
         after,
+        position,
         ...(firstPage?.reverse ? { sort: REVERSE_LIST_ORDER } : {}),
       });
       return { json, list: json.data?.predefinedList };
@@ -1116,11 +1209,12 @@ export function getImdbList(listId: string, firstPage?: { reverse: boolean }) {
   return readListPages(
     `List ${listId}`,
     { private: ERROR_LIST_PRIVATE, notFound: ERROR_LIST_NOT_FOUND },
-    async (first, after) => {
+    async (first, after, position) => {
       const json = await queryImdbGraphQL("ListPage", LIST_QUERY, {
         listId,
         first,
         after,
+        position,
         ...(firstPage?.reverse ? { sort: REVERSE_LIST_ORDER } : {}),
       });
       return { json, list: json.data?.list };
@@ -1207,11 +1301,12 @@ export async function getImdbRatings(input: string) {
   return readListPages(
     `Ratings of ${userId}`,
     { private: ERROR_RATINGS_PRIVATE, notFound: ERROR_RATINGS_NOT_FOUND },
-    async (first, after) => {
+    async (first, after, position) => {
       const json = await queryImdbGraphQL("UserRatings", RATINGS_QUERY, {
         userId,
         first,
         after,
+        position,
       });
       const search = json.data?.advancedTitleSearch;
       return {
