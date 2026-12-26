@@ -70,7 +70,7 @@ export default defineConfig(({ mode, command }) => {
       reactCompilerGuard(),
       react({ compiler: { logDiagnostics: true } }),
       tailwindcss(),
-      aiPages(backendTarget ?? publicBackendUrl),
+      aiPages(backendTarget ?? publicBackendUrl, publicBackendUrl),
     ]),
     server: {
       host: true,

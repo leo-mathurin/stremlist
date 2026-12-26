@@ -1,5 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type { Plugin, ViteDevServer } from "vite";
+import { earlyConfigScript } from "../src/lib/early-config";
 import { SITE } from "../src/content/site";
 import { headTags } from "../src/lib/seo";
 import {
@@ -42,6 +43,13 @@ export function pageHtml(html: string, path: string) {
     .replace("<!-- page-head -->", `${tags}\n    <!-- page-head -->`);
 }
 
+function configureHtml(html: string, backendUrl: string) {
+  return pageHtml(html, "/configure").replace(
+    "<head>",
+    () => `<head>\n    <script>${earlyConfigScript(backendUrl)}</script>`,
+  );
+}
+
 async function sendAiResponse(
   request: Request,
   backendUrl: string,
@@ -53,7 +61,7 @@ async function sendAiResponse(
   res.end(Buffer.from(await response.arrayBuffer()));
 }
 
-export function aiPages(backendUrl: string) {
+export function aiPages(backendUrl: string, backendUrlInBrowser = backendUrl) {
   const configure = (
     server: Pick<ViteDevServer, "middlewares">,
     built = false,
@@ -92,10 +100,13 @@ export function aiPages(backendUrl: string) {
       configure(server, true);
     },
     transformIndexHtml(html, context) {
-      return pageHtml(
-        html,
-        new URL(context.originalUrl ?? "/", "http://localhost").pathname,
+      const { pathname } = new URL(
+        context.originalUrl ?? "/",
+        "http://localhost",
       );
+      return pathname === "/configure" && context.server
+        ? configureHtml(html, backendUrlInBrowser)
+        : pageHtml(html, pathname);
     },
     generateBundle: {
       order: "post",
@@ -122,7 +133,7 @@ export function aiPages(backendUrl: string) {
         this.emitFile({
           type: "asset",
           fileName: "configure/index.html",
-          source: pageHtml(template, "/configure"),
+          source: configureHtml(template, backendUrlInBrowser),
         });
       },
     },
