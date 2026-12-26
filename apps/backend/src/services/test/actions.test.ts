@@ -18,6 +18,7 @@ import {
   authorizationOf,
 } from "../../test/helpers/account.fixture";
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
+import { useBingersApp } from "../../test/helpers/bingers.test-utils";
 import { onFakeClock } from "../../test/helpers/clock.test-utils";
 import { cache } from "../../test/helpers/list-cache.test-utils";
 import { db, resetRpc } from "../../test/helpers/mock-supabase";
@@ -65,8 +66,6 @@ const TRAKT_SYNC_WRITES = [
   "/sync/ratings",
   "/sync/ratings/remove",
 ];
-
-type Supports = (provider: ProviderId, kind: ActionKind) => boolean;
 
 const link = (kind: ActionKind, op: string) => `${kind}/${op}`;
 
@@ -193,22 +192,15 @@ function staleAccount(stored: Membership | null = membership()) {
   return setup({ trakt: stored }, { stale: true });
 }
 
-const open = (
-  account: Account,
-  target: ActionTarget = MOVIE_TARGET,
-  supports?: Supports,
-) => buildActionStreams(account, target, link, supports);
+const open = (account: Account, target: ActionTarget = MOVIE_TARGET) =>
+  buildActionStreams(account, target, link);
 
 const act = (
   account: Account,
   intent: ActionIntent,
   target: ActionTarget = MOVIE_TARGET,
   providers: ProviderId[] = ["trakt"],
-  supports?: Supports,
-) =>
-  onFakeClock(() =>
-    performAction(account, providers, intent, target, supports),
-  );
+) => onFakeClock(() => performAction(account, providers, intent, target));
 
 function titles(streams: { title?: string; externalUrl?: string }[]) {
   return streams.map((stream) => [stream.title, stream.externalUrl]);
@@ -404,13 +396,13 @@ describe("buildActionStreams", () => {
   });
 
   it("only shows the kinds of Action each Provider supports", async () => {
-    const account = await setup({ trakt: membership() });
-    const watchlistOnTrakt: Supports = (provider, kind) =>
-      provider !== "trakt" || kind === "watchlist";
+    useBingersApp();
+    const account = await setup({ bingers: membership() });
 
-    expect(titles(await open(account, MOVIE_TARGET, watchlistOnTrakt))).toEqual(
-      [["🔖 Add to Trakt watchlist", "watchlist/add"]],
-    );
+    expect(titles(await open(account))).toEqual([
+      ["🔖 Add to Bingers watchlist", "watchlist/add"],
+      ["✅ Mark as watched on Bingers", "watched/add"],
+    ]);
   });
 
   it("never waits for the Provider: stale membership refreshes in the background", async () => {
@@ -680,20 +672,21 @@ describe("performAction", () => {
     expect(simkl.apiRequestsOf("/sync/add-to-list")).toHaveLength(1);
   });
 
-  it.each<[string, Supports | undefined, boolean, ActionIntent]>([
+  it.each<[string, ProviderId, boolean, ActionIntent]>([
     [
       "an Action kind the Provider does not support",
-      (provider, kind) => provider !== "trakt" || kind === "watchlist",
+      "bingers",
       true,
       { kind: "rating", rating: 5 },
     ],
-    ["everything when Actions are off", undefined, false, ADD_TO_WATCHLIST],
-  ])("refuses %s", async (_, supports, enabled, intent) => {
-    const account = await setup({ trakt: membership() }, { enabled });
+    ["everything when Actions are off", "trakt", false, ADD_TO_WATCHLIST],
+  ])("refuses %s", async (_, provider, enabled, intent) => {
+    useBingersApp();
+    const account = await setup({ [provider]: membership() }, { enabled });
 
-    expect(
-      await act(account, intent, MOVIE_TARGET, ["trakt"], supports),
-    ).toEqual([{ provider: "trakt", ok: false, error: "not_available" }]);
+    expect(await act(account, intent, MOVIE_TARGET, [provider])).toEqual([
+      { provider, ok: false, error: "not_available" },
+    ]);
     expect(traktWrites()).toEqual([]);
   });
 });

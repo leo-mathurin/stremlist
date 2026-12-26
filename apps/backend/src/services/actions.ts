@@ -181,7 +181,6 @@ export async function buildActionStreams(
   account: Account,
   target: ActionTarget,
   link: ActionLinkBuilder,
-  supports: typeof supportsAction = supportsAction,
   knownConnections?: ReadonlyMap<ProviderId, ConnectionAuthorization>,
 ) {
   const connections = await actionConnections(account, knownConnections);
@@ -201,7 +200,7 @@ export async function buildActionStreams(
   );
 
   const supporting = (kind: ActionKind) =>
-    memberships.filter(({ provider }) => supports(provider, kind));
+    memberships.filter(({ provider }) => supportsAction(provider, kind));
 
   const streams: StremioStream[] = [];
   const { imdbId, episode } = target;
@@ -399,14 +398,13 @@ export async function performAction(
   providers: ProviderId[],
   intent: ActionIntent,
   target: ActionTarget,
-  supports: typeof supportsAction = supportsAction,
 ) {
   const allowed = new Set(await actionProviders(account));
   const lists = await getAccountLists(account.id);
 
   return Promise.all(
     providers.map(async (provider) => {
-      if (!allowed.has(provider) || !supports(provider, intent.kind)) {
+      if (!allowed.has(provider) || !supportsAction(provider, intent.kind)) {
         return { provider, ok: false, error: "not_available" };
       }
       const connection = await getConnectionAccess(account.id, provider);
