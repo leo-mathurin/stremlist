@@ -1,4 +1,11 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { closeSync, openSync } from "node:fs";
+import { setTimeout } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
+
+const cleanupScript = fileURLToPath(
+  new URL("./dev-local-cleanup.mjs", import.meta.url),
+);
 
 export const excludedServices =
   "gotrue,realtime,storage-api,imgproxy,studio,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta";
@@ -64,4 +71,51 @@ export function runSupabase(args, { cwd, projectId, capture = true }) {
   if (stderr) process.stderr.write(`${stderr}\n`);
   if (!capture && result.stdout) process.stdout.write(result.stdout);
   return result.stdout;
+}
+
+function cleanupIsRunning(workdir) {
+  const { error, status, stdout } = spawnSync("ps", ["-axww", "-o", "args="], {
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (error) throw error;
+  if (status !== 0) throw new Error("ps failed");
+  return stdout
+    .split("\n")
+    .some((line) => line.includes(`${cleanupScript} ${workdir} `));
+}
+
+/**
+ * Stop the stack when this process ends, for any reason. The cleanup runs in
+ * its own process group and waits for its stdin to close, so Ctrl-C, a closed
+ * terminal and SIGKILL all reach it. Data volumes are kept.
+ *
+ * @param {{ workdir: string, container: string, waitMs?: number }} options
+ */
+export async function stopStackOnExit({ workdir, container, waitMs = 60_000 }) {
+  const deadline = Date.now() + waitMs;
+  if (cleanupIsRunning(workdir)) {
+    console.log("Waiting for the previous dev:local to stop its services…");
+    do {
+      if (Date.now() >= deadline) {
+        throw new Error(
+          "Another dev:local still uses this worktree's services. Stop it first.",
+        );
+      }
+      await setTimeout(500);
+    } while (cleanupIsRunning(workdir));
+  }
+  const log = openSync(`${workdir}/cleanup.log`, "w");
+  const cleanup = spawn(process.execPath, [cleanupScript, workdir, container], {
+    detached: true,
+    stdio: ["pipe", log, log],
+  });
+  closeSync(log);
+  await new Promise((resolve, reject) => {
+    cleanup.once("spawn", resolve);
+    cleanup.once("error", reject);
+  });
+  cleanup.unref();
+  cleanup.stdin.unref?.();
+  return cleanup;
 }
