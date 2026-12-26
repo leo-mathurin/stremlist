@@ -4,6 +4,7 @@ import type {
   CatalogPreviewResponse,
   CatalogPreviewRow,
   CatalogTitlesResponse,
+  FirstTitlesPreview,
   PreviewSourceProblem,
   PreviewTitle,
   PreviewUnresolvedEntry,
@@ -28,6 +29,7 @@ import {
 import { createHash } from "node:crypto";
 import { LruCache } from "../lib/lru";
 import { supabase } from "../lib/supabase";
+import { offerFirstEntries } from "../providers/imdb";
 import type { ReadQueue } from "../providers/read-priority";
 import { readQueue, withReadPriority } from "../providers/read-priority";
 import { getProvider, isProviderEnabled } from "../providers/registry";
@@ -45,6 +47,8 @@ import { findPosters } from "../titles/title-posters";
 import type { AccountAccess } from "./accounts";
 import { filterCatalog, resolveCatalogSelection } from "./catalog-filters";
 import { sortCatalog } from "./catalog-sort";
+import { canShowFirstTitles, firstTitlesFinder } from "./first-titles";
+import type { FirstTitlesFinder } from "./first-titles";
 import { getDetectedMetas, selectNewTitlesCatalog } from "./detections";
 import type { BuiltCatalog, SourceReadEvent } from "./lists";
 import {
@@ -111,6 +115,7 @@ interface Reading {
   startedAt: number;
   fetchedAt: number;
   expiresAt: number;
+  running?: boolean;
 }
 
 const readings = new LruCache<string, Reading>({
@@ -282,6 +287,7 @@ async function readSource(
     getAttemptAt: () => Promise<number | null>;
   },
   queue: ReadQueue,
+  firstTitles?: FirstTitlesFinder,
 ) {
   if (PROVIDERS[request.provider].availability !== "available") {
     throw new SourceUnavailableError(
@@ -306,6 +312,7 @@ async function readSource(
       connection,
       request.minFetchedAt,
       request.getAttemptAt,
+      firstTitles,
     );
   } catch (error) {
     throw connectionError ?? error;
@@ -335,6 +342,7 @@ async function sharedPreview(
   connection: ConnectionAccess | null,
   minFetchedAt: number | null = null,
   getAttemptAt: () => Promise<number | null> = () => Promise.resolve(null),
+  firstTitles?: FirstTitlesFinder,
 ) {
   const { provider, sourceRef, connectionAccountId } = request;
   const sharedKey = await previewReadingKey(request, connection);
@@ -350,6 +358,18 @@ async function sharedPreview(
       : shared;
   };
 
+  const adapter = getProvider(provider);
+  const join = (reading: Reading) => {
+    if (reading.running && firstTitles && provider === "imdb") {
+      void offerFirstEntries(sourceRef, {
+        onFirstEntries: (entries, end) =>
+          firstTitles.offer(adapter, entries, end),
+        firstEnd: firstTitles.end,
+      });
+    }
+    return reading.built;
+  };
+
   let cached = latest();
   let cutoff = minFetchedAt;
   if (cached && (cutoff === null || cached.fetchedAt >= cutoff)) {
@@ -361,16 +381,15 @@ async function sharedPreview(
   }
   const isStale = (reading: Reading) =>
     cutoff !== null && reading.fetchedAt < cutoff;
-  if (cached && !isStale(cached)) return cached.built;
+  if (cached && !isStale(cached)) return join(cached);
   const cacheKey =
     connectionAccountId && provider !== "imdb"
       ? await savedSourceKey(connectionAccountId, { provider, sourceRef })
       : undefined;
   cached = latest();
-  if (cached && !isStale(cached)) return cached.built;
+  if (cached && !isStale(cached)) return join(cached);
   const stale = cached !== undefined;
   const key = cacheKey && savedKey ? savedKey : sharedKey;
-  const adapter = getProvider(request.provider);
 
   const built = withReadPriority(
     "interactive",
@@ -380,6 +399,7 @@ async function sharedPreview(
         {
           provider,
           sourceRef,
+          firstTitles,
           savedMetas: cacheKey
             ? previousMetas({ provider, sourceRef, cacheKey })
             : undefined,
@@ -398,10 +418,12 @@ async function sharedPreview(
     startedAt: now,
     fetchedAt: Math.max(now, cutoff ?? 0),
     expiresAt: now + READING_TTL_MS,
+    running: true,
   };
   readings.set(key, reading, { ttlMs: READING_TTL_MS });
   built.then(
     (result) => {
+      reading.running = false;
       if (readings.get(key) !== reading) return;
       if (result.deferred > 0) {
         reading.expiresAt = Math.min(
@@ -612,7 +634,10 @@ type SourceReads =
   | { ok: true; read: BuiltCatalog[]; problems: PreviewSourceProblem[] }
   | { ok: false; answer: Exclude<CatalogPreviewResponse, CatalogPreview> };
 
-async function readPreviewSources(request: PreviewRequest) {
+async function readPreviewSources(
+  request: PreviewRequest,
+  firstTitles?: FirstTitlesFinder,
+) {
   const sources = listSources(request);
   const queue = readQueue({
     maxWaitMs: PREVIEW_WAIT_MS,
@@ -636,6 +661,7 @@ async function readPreviewSources(request: PreviewRequest) {
           getAttemptAt: () => attemptAtOf(source),
         },
         queue,
+        firstTitles,
       ),
     ),
   );
@@ -693,10 +719,28 @@ async function readPreviewSources(request: PreviewRequest) {
 /**
  * Preview a List before it is saved: read its Source lists like a catalog
  * request would, but write no Catalog cache (see `readPreviewSources` for
- * the answers that are not a preview).
+ * the answers that are not a preview). `onFirstTitles` gets the first Titles
+ * of a List in its own order as soon as they are known, often long before
+ * the whole list is.
  */
-export async function previewList(request: PreviewRequest) {
-  const reads = await readPreviewSources(request);
+export async function previewList(
+  request: PreviewRequest,
+  onFirstTitles?: (first: FirstTitlesPreview) => void,
+) {
+  const reads = await readPreviewSources(
+    request,
+    onFirstTitles && canShowFirstTitles(request)
+      ? firstTitlesFinder(request, TITLES_PER_CATALOG, (rows) => {
+          onFirstTitles({
+            partial: true,
+            catalogs: rows.map((row) => ({
+              ...row,
+              titles: row.titles.map(toPreviewTitle),
+            })),
+          });
+        })
+      : undefined,
+  );
   if (!reads.ok) return reads.answer;
   const metas = await previewMetas(request, reads.read);
   return presentPreview(

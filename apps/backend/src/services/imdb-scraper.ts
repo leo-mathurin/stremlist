@@ -20,6 +20,14 @@ const GRAPHQL_CLIENT_NAME = "imdb-next-desktop";
 
 const PAGE_SIZE = 750;
 export const FIRST_CATALOG_PAGE_SIZE = 400;
+
+/** Read only one page of a list, from its start or from its end. */
+export interface ImdbFirstPage {
+  reverse: boolean;
+  /** `FIRST_CATALOG_PAGE_SIZE` when absent. */
+  size?: number;
+}
+
 const REVERSE_LIST_ORDER = { by: "LIST_ORDER", order: "DESC" };
 const IMDB_CURSOR_WINDOW_SIZE = 10_000;
 const MAX_ITEMS = 15_000;
@@ -775,7 +783,7 @@ async function readListPages(
   readPage: ReadPage,
   maxItems = MAX_ITEMS,
   requirePublicVisibility = true,
-  firstPage?: { reverse: boolean },
+  firstPage?: ImdbFirstPage,
 ) {
   const edges: ImdbEdge[] = [];
   let after: string | null = null;
@@ -797,7 +805,7 @@ async function readListPages(
   const maxPages = firstPage ? 1 : pagesFor(maxItems);
   for (let page = 0; page < maxPages; page++) {
     const first = firstPage
-      ? FIRST_CATALOG_PAGE_SIZE
+      ? (firstPage.size ?? FIRST_CATALOG_PAGE_SIZE)
       : getPageSize(edges.length, targetItems);
     if (first <= 0) break;
 
@@ -905,7 +913,7 @@ async function readListPages(
 
 export async function getImdbWatchlist(
   input: string,
-  firstPage?: { reverse: boolean },
+  firstPage?: ImdbFirstPage,
 ) {
   const userId = await normalizeImdbUserId(input);
   return readListPages(
@@ -1088,7 +1096,7 @@ function toMetas(edges: ImdbEdge[], read: string) {
 
 export async function fetchWatchlist(
   imdbUserId: string,
-  firstPage?: { reverse: boolean },
+  firstPage?: ImdbFirstPage,
 ) {
   console.log(`Fetching IMDb watchlist for user ${imdbUserId}...`);
   const { items, complete, hasMore } = await getImdbWatchlist(
@@ -1216,7 +1224,7 @@ export async function validateImdbList(listId: string) {
   return validationResult(`List ${listId}`, json, json.data?.list);
 }
 
-export function getImdbList(listId: string, firstPage?: { reverse: boolean }) {
+export function getImdbList(listId: string, firstPage?: ImdbFirstPage) {
   return readListPages(
     `List ${listId}`,
     { private: ERROR_LIST_PRIVATE, notFound: ERROR_LIST_NOT_FOUND },
@@ -1236,10 +1244,7 @@ export function getImdbList(listId: string, firstPage?: { reverse: boolean }) {
   );
 }
 
-export async function fetchList(
-  listId: string,
-  firstPage?: { reverse: boolean },
-) {
+export async function fetchList(listId: string, firstPage?: ImdbFirstPage) {
   console.log(`Fetching IMDb list ${listId}...`);
   const { items, complete, hasMore } = await getImdbList(listId, firstPage);
   const metas = toMetas(items, `list data received from IMDb for ${listId}`);

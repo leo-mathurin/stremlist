@@ -74,6 +74,17 @@ export interface CatalogPreview {
   sourceProblems?: PreviewSourceProblem[];
 }
 
+/**
+ * The first Titles of a List, sent before the whole preview when the request
+ * has `firstTitles`. The answer is then one JSON value per line, and the last
+ * line is the `CatalogPreviewResponse`. A Catalog without Titles here may
+ * still have some later in the list.
+ */
+export interface FirstTitlesPreview {
+  partial: true;
+  catalogs: (ListCatalog & Pick<CatalogPreviewRow, "titles">)[];
+}
+
 /** A Source list of a merged List that the preview could not read. */
 export interface PreviewSourceProblem extends SourceId {
   reason: SourceProblemReason;

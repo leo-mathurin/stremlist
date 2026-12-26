@@ -29,8 +29,12 @@ const imdbBatches = shareBatchSlots({
     ),
 });
 
-export type EnrichedMeta = StremioMeta & { enrichedAt: string };
-type PreviousMeta = StremioMeta & { enrichedAt?: string };
+interface DetailsOrigin {
+  /** Set when the details come from Cinemeta because IMDb failed. */
+  fallbackDetails?: true;
+}
+export type EnrichedMeta = StremioMeta & DetailsOrigin & { enrichedAt: string };
+type PreviousMeta = StremioMeta & DetailsOrigin & { enrichedAt?: string };
 
 const memory = new LruCache<string, EnrichedMeta>({
   maxEntries: MEMORY_MAX_ENTRIES,
@@ -51,8 +55,12 @@ function estimateMetaWeight(meta: StremioMeta) {
   return weight;
 }
 
-function remember(meta: StremioMeta) {
-  const dated: EnrichedMeta = { ...meta, enrichedAt: new Date().toISOString() };
+function remember(meta: StremioMeta, origin: DetailsOrigin = {}) {
+  const dated: EnrichedMeta = {
+    ...meta,
+    ...origin,
+    enrichedAt: new Date().toISOString(),
+  };
   memory.set(meta.id, dated, { weight: estimateMetaWeight(meta) });
   return dated;
 }
@@ -173,6 +181,7 @@ export async function enrichTitles(
 
   if (missing.length === 0) return result;
 
+  let imdbFailed = false;
   if (isProviderEnabled("imdb")) {
     try {
       await imdbBatches.run(
@@ -189,6 +198,7 @@ export async function enrichTitles(
         },
       );
     } catch (error) {
+      imdbFailed = true;
       options?.onImdbFailure?.();
       console.error(
         "IMDb title lookup failed, falling back to Cinemeta:",
@@ -205,7 +215,10 @@ export async function enrichTitles(
     try {
       const meta = await fetchCinemeta(title.imdbId, title.type);
       if (meta) {
-        result.set(meta.id, remember(meta));
+        result.set(
+          meta.id,
+          remember(meta, imdbFailed ? { fallbackDetails: true } : {}),
+        );
       }
     } catch (error) {
       console.error(

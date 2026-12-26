@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import type {
@@ -35,6 +36,7 @@ const PASTE = "Paste a link to a watchlist or list";
 const NEEDS_REINSTALL = "These changes need a reinstall.";
 const LIST_LINK = "https://www.imdb.com/list/ls99887766/";
 const IMDB_REQUEST = {
+  firstTitles: true,
   posterLookup: null,
   provider: "imdb",
   sortOption: "added_at-asc",
@@ -345,6 +347,75 @@ function catalogsOf(
     })),
   );
 }
+
+test("the first titles show while the rest of the List is still being read", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await captureConfig(browser);
+  let finish = () => {};
+  const server = createServer((request, response) => {
+    let body = "";
+    request.on("data", (part: Buffer) => (body += part.toString()));
+    request.on("end", () => {
+      const parsed: unknown = JSON.parse(body);
+      if (!isPreviewRequest(parsed)) throw new Error("not a preview request");
+      const catalogs = catalogsOf(parsed, {
+        "movie:main": { total: 30, titles: MOVIES },
+      });
+      response.writeHead(200, {
+        "Content-Type": "application/x-ndjson",
+        "Access-Control-Allow-Origin": "*",
+      });
+      const first = catalogs.map(({ type, preset, titles }) => ({
+        type,
+        preset,
+        titles,
+      }));
+      response.write(`${JSON.stringify({ partial: true, catalogs: first })}\n`);
+      finish = () => {
+        const whole = previewOf(parsed, {
+          titleCount: 30,
+          typeCounts: { movie: 30, series: 0 },
+          catalogs,
+        });
+        response.end(`${JSON.stringify(whole)}\n`);
+      };
+    });
+  });
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  );
+  try {
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("no port");
+    await browser.route(`${backend}/lists/preview`, (route) =>
+      route.continue({ url: `http://127.0.0.1:${address.port}/` }),
+    );
+    await app.open(`/configure?account=${accountId}`);
+    await screen.getByRole("button", "Preview Test catalog").tap();
+
+    await expect(screen.getByText("The Godfather")).toBeVisible();
+    await expect(screen.getByText("Loading the rest")).toBeVisible();
+    await expect(screen.getByRole("heading", /^Movies$/)).toBeVisible();
+    await expect(
+      screen.getByText("This list has no TV shows", { exact: false }),
+    ).not.toBeVisible();
+
+    finish();
+    await expect(
+      screen.getByRole("heading", /^Movies\s*30 titles$/),
+    ).toBeVisible();
+    await expect(screen.getByText("Loading the rest")).not.toBeVisible();
+    await expect(
+      screen.getByText("This list has no TV shows", { exact: false }),
+    ).toBeVisible();
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
 
 test("the preview shows a loading state, then every Catalog with its empty hints", async ({
   app,

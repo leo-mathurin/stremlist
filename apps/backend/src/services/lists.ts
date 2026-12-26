@@ -63,6 +63,7 @@ import { isCurrentConnection } from "./connection-identity";
 import { deleteConnection, getConnectionAccess } from "./connections";
 import type { OwnedConnectionAccess } from "./connections";
 import { recordSynchronization } from "./detections";
+import type { FirstTitlesFinder } from "./first-titles";
 import { FIRST_CATALOG_PAGE_SIZE } from "./imdb-scraper";
 import type { PublicImdbValidation } from "./imdb-stale-refresh";
 import {
@@ -103,6 +104,11 @@ import {
   sourceAccess,
 } from "./public-source-reads";
 import { listReadQueueMark } from "./read-queue";
+import {
+  isSharedChart,
+  readSharedChart,
+  writeSharedChart,
+} from "./shared-charts";
 import type { RefreshOutcome } from "./sync-status";
 import { recordRefreshOutcome, trackCatalogPublication } from "./sync-status";
 import { deleteState } from "./watch/state";
@@ -319,6 +325,7 @@ function toSourceMeta(
   const linked: SourceMeta = {
     ...toStremioMeta(withLinkBack(meta, provider, entry.sourceUrl)),
     ...(meta.enrichedAt ? { enrichedAt: meta.enrichedAt } : {}),
+    ...(meta.fallbackDetails ? { fallbackDetails: true } : {}),
   };
   const time = entry.addedAt ? Date.parse(entry.addedAt) : Number.NaN;
   if (Number.isFinite(time)) linked.addedAt = new Date(time).toISOString();
@@ -384,28 +391,95 @@ export async function savedSourceKey(accountId: string, source: SourceId) {
   }
 }
 
+interface BuildConfig extends SourceId {
+  /** Where the Source list keeps its cached Catalog. */
+  cacheKey?: string;
+  /** Time the ID resolver may spend on entries without an IMDb ID. */
+  resolveBudgetMs?: number;
+  /** Metadata to reuse in place of the Catalog cached at `cacheKey`. */
+  savedMetas?: Promise<ReadonlyMap<string, SourceMeta>>;
+  /** Wait for the digital release dates: only Lists that hide by them do. */
+  digitalReleases?: boolean;
+  /** Finds the first Titles before the rest (a preview). */
+  firstTitles?: FirstTitlesFinder;
+}
+
+async function reusableMetas(config: BuildConfig, shared: SourceMeta[] = []) {
+  const previous = new Map(await (config.savedMetas ?? previousMetas(config)));
+  for (const meta of shared) {
+    previous.set(meta.id, { ...previous.get(meta.id), ...meta });
+  }
+  return previous;
+}
+
 /**
- * Turn a Provider snapshot into a canonical Catalog (provider order). A
- * preview has no `cacheKey`, so it reuses only the metadata that `savedMetas`
- * gives.
+ * The canonical Catalog of a Source list, in provider order. A preview has no
+ * `cacheKey`, so it reuses only the metadata that `savedMetas` gives. A
+ * public chart is the same for everybody, so the first Account that needs it
+ * builds it and the others take that copy while it is fresh. A forced refresh
+ * always asks the Provider.
  */
 export async function buildCatalog(
   adapter: ProviderAdapter,
-  config: SourceId & {
-    /** Where the Source list keeps its cached Catalog. */
-    cacheKey?: string;
-    /** Time the ID resolver may spend on entries without an IMDb ID. */
-    resolveBudgetMs?: number;
-    /** Metadata to reuse in place of the Catalog cached at `cacheKey`. */
-    savedMetas?: Promise<ReadonlyMap<string, SourceMeta>>;
-    /** Wait for the digital release dates: only Lists that hide by them do. */
-    digitalReleases?: boolean;
-  },
+  config: BuildConfig,
   ctx: ProviderContext,
 ) {
+  if (ctx.connection || !isSharedChart(config)) {
+    return buildFromProvider(adapter, config, ctx);
+  }
+  const shared = await readSharedChart(config);
+  const oldest = Math.max(
+    Date.now() - freshnessOf(adapter, config.sourceRef),
+    ctx.minFetchedAt ?? 0,
+  );
+  if (shared && !ctx.forceRefresh && shared.fetchedAt > oldest) {
+    return config.digitalReleases
+      ? {
+          ...shared.built,
+          data: {
+            metas: await addDigitalReleases(
+              shared.built.data.metas,
+              await reusableMetas(config, shared.built.data.metas),
+            ),
+          },
+        }
+      : shared.built;
+  }
+  const readAt = Date.now();
+  const built = await buildFromProvider(
+    adapter,
+    config,
+    ctx,
+    shared?.built.data.metas,
+  );
+  if (config.cacheKey) {
+    scheduleBackgroundTask(() => writeSharedChart(config, built, readAt));
+  }
+  return built;
+}
+
+async function buildFromProvider(
+  adapter: ProviderAdapter,
+  config: BuildConfig,
+  ctx: ProviderContext,
+  sharedMetas?: SourceMeta[],
+) {
+  const { firstTitles, savedMetas } = config;
   const snapshot = config.cacheKey
     ? await readCatalogSource(adapter, config.sourceRef, ctx)
-    : await adapter.fetchSource(config.sourceRef, ctx);
+    : await adapter.fetchSource(
+        config.sourceRef,
+        firstTitles
+          ? {
+              ...ctx,
+              onFirstEntries: (entries, end) =>
+                firstTitles.offer(adapter, entries, end, savedMetas),
+              firstEnd: firstTitles.end,
+            }
+          : ctx,
+      );
+  firstTitles?.offer(adapter, snapshot.entries, "all", savedMetas);
+  await firstTitles?.resolved();
   if (snapshot.entries.every((entry) => entry.meta)) {
     const metas = snapshot.entries.flatMap((entry) =>
       entry.meta ? [toSourceMeta(entry.meta, entry, config.provider)] : [],
@@ -414,7 +488,10 @@ export async function buildCatalog(
       data: {
         metas:
           config.digitalReleases && metas.some((meta) => isRecentMovie(meta))
-            ? await addDigitalReleases(metas, await previousMetas(config))
+            ? await addDigitalReleases(
+                metas,
+                await reusableMetas(config, sharedMetas),
+              )
             : metas,
       },
       deferred: 0,
@@ -435,7 +512,7 @@ export async function buildCatalog(
     { budgetMs: config.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS },
   );
 
-  const previous = await (config.savedMetas ?? previousMetas(config));
+  const previous = await reusableMetas(config, sharedMetas);
   let imdbFailed = false;
   const enriched = await enrichTitles(
     resolved

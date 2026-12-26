@@ -145,7 +145,7 @@ function parseJsonText(text: string) {
   return parsed;
 }
 
-interface PaginateOptions extends TraktReadOptions {
+interface PaginateOptions<T> extends TraktReadOptions {
   maxItems: number;
   /**
    * For endpoints whose pagination headers are placeholders: ignore the page
@@ -153,6 +153,8 @@ interface PaginateOptions extends TraktReadOptions {
    * https://developer.trakt.tv/docs/pagination#placeholder-counts
    */
   placeholderCounts?: boolean;
+  /** Called with the first page when more pages follow, all within `maxItems`. */
+  onFirstPage?: (items: T[]) => void;
 }
 
 function cutAtVisitorDepth(response: Response, pageItems: number) {
@@ -179,7 +181,7 @@ export async function traktGetAll<T>(
   path: string,
   schema: z.ZodType<T>,
   connection: ConnectionAccess | null,
-  options: PaginateOptions,
+  options: PaginateOptions<T>,
 ) {
   const readPage = async (page: number) => {
     const response = await traktGet(path, connection, {
@@ -219,6 +221,8 @@ export async function traktGetAll<T>(
       };
     }
     if (lastPage) break;
+    if (page === 1 && pageCount * TRAKT_PAGE_SIZE <= options.maxItems)
+      options.onFirstPage?.(items);
     if (options.placeholderCounts && page >= MAX_UNCOUNTED_PAGES) {
       return { items, complete: false, visitorCapped: false };
     }

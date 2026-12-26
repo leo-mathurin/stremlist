@@ -633,6 +633,7 @@ test("a merged List previews all its Source lists and names the one it cannot re
   await expect(screen.getByText("The Godfather")).toBeVisible();
   expect(requests).toEqual([
     {
+      firstTitles: true,
       accountKey: accountId,
       posterLookup: null,
       provider: "imdb",

@@ -14,7 +14,7 @@ import { SourceBusyError } from "../providers/types";
 const UNRESOLVED_RETRY_MS = 24 * 60 * 60_000;
 const MAX_STRATEGY_ENTRIES_PER_REFRESH = 300;
 const CACHE_QUERY_CHUNK = 200;
-const STRATEGY_CHUNK = 50;
+export const STRATEGY_CHUNK = 50;
 const cacheBatches = shareBatchSlots({ perRead: 6, extraSlots: 10 });
 
 const resolvedIds = new LruCache<string, string>({
@@ -37,6 +37,12 @@ interface ResolvedEntry {
 interface ResolveOptions {
   /** Stop starting new chunks after this long; the rest waits for a refresh. */
   budgetMs: number;
+  /**
+   * Only this many first entries must be resolved. The others share their
+   * requests to the ID services, never cause one, and stay open for a later
+   * read otherwise.
+   */
+  needed?: number;
 }
 
 interface ResolutionResult {
@@ -187,6 +193,7 @@ export async function resolveEntries(
     }
   }
 
+  const needed = options.needed ?? entries.length;
   const startedAt = Date.now();
   const capped =
     options.budgetMs <= 0
@@ -214,14 +221,15 @@ export async function resolveEntries(
           : 1;
       let waiting = remaining;
       while (waiting.length > 0) {
-        if (Date.now() - startedAt > options.budgetMs) {
+        const outOfTime = Date.now() - startedAt > options.budgetMs;
+        if (outOfTime || waiting[0].index >= needed) {
           for (const { index } of waiting) retry.add(index);
           break;
         }
         const chunks = Array.from({ length: parallel }, (_, position) =>
           waiting.slice(position * chunkSize, (position + 1) * chunkSize),
-        ).filter((chunk) => chunk.length > 0);
-        waiting = waiting.slice(parallel * chunkSize);
+        ).filter((chunk) => chunk.length > 0 && chunk[0].index < needed);
+        waiting = waiting.slice(chunks.length * chunkSize);
         const reads = await Promise.allSettled(
           chunks.map((chunk, position) => {
             const read = async () =>
