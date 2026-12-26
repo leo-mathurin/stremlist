@@ -13,12 +13,13 @@ import {
   isSortAllowed,
   listSources,
 } from "@stremlist/shared/list-merge";
+import { listTitle } from "@stremlist/shared/manifest-catalogs";
 import type { PosterSource } from "@stremlist/shared/poster";
 import { PROVIDERS } from "@stremlist/shared/providers";
 import type { ProviderId } from "@stremlist/shared/providers";
 import { ExternalLink, GripVertical } from "lucide-react";
 import { useSortable } from "@dnd-kit/react/sortable";
-import { MAX_CATALOG_TITLE_LENGTH, rowTitle } from "../lib/list-form";
+import { MAX_CATALOG_TITLE_LENGTH } from "../lib/list-form";
 import type { ListFormRow } from "../lib/list-form";
 import { ConnectionsContext } from "../hooks/useCatalogPreview";
 import { describeSource } from "../lib/list-sources";
@@ -126,7 +127,7 @@ export default function SortableListRow({
   const sources = listSources(list);
   const chartEntry = merged ? undefined : imdbChartOf(list);
   const isChart = !!chartEntry;
-  const title = rowTitle(list);
+  const title = listTitle(list);
   const displayModes = allowedDisplayModes(list);
   const providers = [...new Set(sources.map((item) => item.provider))];
   const providerLabels = providers

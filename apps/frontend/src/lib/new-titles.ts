@@ -107,11 +107,6 @@ type CatalogRow =
   | { kind: "list"; id: string; list: ListFormRow; listIndex: number }
   | { kind: "new-titles"; id: typeof NEW_TITLES_ROW_ID };
 
-function clampPosition(position: number, count: number) {
-  if (!Number.isFinite(position)) return 0;
-  return Math.min(Math.max(0, Math.trunc(position)), count);
-}
-
 /** The rows of "Your lists": the Lists, with "New titles" when it is on. */
 export function catalogRows(lists: ListFormRow[], newTitles: NewTitlesForm) {
   const rows: CatalogRow[] = lists.map((list, listIndex) => ({
@@ -121,7 +116,7 @@ export function catalogRows(lists: ListFormRow[], newTitles: NewTitlesForm) {
     listIndex,
   }));
   if (newTitles.enabled) {
-    rows.splice(clampPosition(newTitles.settings.position, lists.length), 0, {
+    rows.splice(newTitles.settings.position, 0, {
       kind: "new-titles",
       id: NEW_TITLES_ROW_ID,
     });
@@ -140,9 +135,7 @@ export function followListChange(
   before: ListFormRow[],
   after: ListFormRow[],
 ) {
-  const at = clampPosition(position, before.length);
-  if (at === 0) return 0;
-  const above = new Set(before.slice(0, at).map((list) => list.localId));
+  const above = new Set(before.slice(0, position).map((list) => list.localId));
   let last = -1;
   after.forEach((list, index) => {
     if (above.has(list.localId)) last = index;

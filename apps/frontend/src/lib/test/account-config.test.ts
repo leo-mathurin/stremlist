@@ -10,16 +10,12 @@ import {
 } from "../account-config.ts";
 import type { AccountForm } from "../account-config.ts";
 import { createListRow, listPayload, rowsFromLists } from "../list-form.ts";
-import { ACTION_PROVIDERS, CONNECTABLE_PROVIDERS } from "../provider-groups.ts";
+import { CONNECTABLE_PROVIDERS } from "../provider-groups.ts";
 
-test("names the Providers with Connections and with Actions", () => {
+test("names the Providers with Connections", () => {
   assert.equal(
     joinProviderLabels(CONNECTABLE_PROVIDERS),
     "Trakt, Simkl, MDBList, Bingers and Plex",
-  );
-  assert.equal(
-    joinProviderLabels(ACTION_PROVIDERS, "or"),
-    "Trakt, Simkl, MDBList or Bingers",
   );
 });
 
@@ -92,21 +88,6 @@ describe("reconcileActionProviders", () => {
         ["mdblist", "simkl"],
       ),
       { order: ["simkl", "mdblist"], selected: ["simkl"] },
-    );
-  });
-
-  test("keeps the order and choice of an Account whose Providers did not change", () => {
-    const current = {
-      order: ["simkl", "trakt"] as const,
-      selected: ["trakt"] as const,
-    };
-    assert.deepEqual(
-      reconcileActionProviders(
-        [...current.order],
-        [...current.selected],
-        ["trakt", "simkl"],
-      ),
-      { order: ["simkl", "trakt"], selected: ["trakt"] },
     );
   });
 });

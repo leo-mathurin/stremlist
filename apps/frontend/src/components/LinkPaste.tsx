@@ -273,12 +273,7 @@ export default function LinkPaste({
       );
       return;
     }
-    const resolvedProblem = onResolved({
-      provider: body.provider,
-      sourceRef: body.sourceRef,
-      suggestedTitle: body.suggestedTitle,
-      defaultDisplayMode: body.defaultDisplayMode,
-    });
+    const resolvedProblem = onResolved(body);
     if (resolvedProblem) setProblem(resolvedProblem);
     else setValue("");
   };
