@@ -17,7 +17,7 @@ import {
 } from "../services/imdb-scraper";
 import { OWN_LIST_FRESHNESS_MS, SHARED_LIST_FRESHNESS_MS } from "./freshness";
 import type { ProviderAdapter } from "./types";
-import { ReversePageUnsupportedError, SourceUnavailableError } from "./types";
+import { SourceUnavailableError } from "./types";
 
 function readSource(ref: string, firstPage?: { reverse: boolean }) {
   if (isChartId(ref)) return fetchChart(ref);
@@ -87,18 +87,9 @@ export const imdbProvider: ProviderAdapter = {
         ...(data.hasMore ? { hasMore: true } : {}),
       };
     } catch (error) {
-      if (
-        error instanceof SourceUnavailableError ||
-        error instanceof ReversePageUnsupportedError
-      ) {
-        throw error;
-      }
       const reason = classifyImdbError(error);
-      if (reason) {
-        throw new SourceUnavailableError(
-          reason,
-          error instanceof Error ? error.message : String(error),
-        );
+      if (reason && error instanceof Error) {
+        throw new SourceUnavailableError(reason, error.message);
       }
       throw error;
     }

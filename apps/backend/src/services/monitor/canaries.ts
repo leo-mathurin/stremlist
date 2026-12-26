@@ -8,9 +8,9 @@ import {
   PROVIDER_IDS,
   sourceRequiresConnection,
 } from "@stremlist/shared/providers";
-import { CHART_BY_ID } from "@stremlist/shared/imdb-charts";
 import { z } from "zod";
 import { failureMessage } from "../../lib/connection-reset";
+import { envValue } from "../../lib/env-value";
 import { monitorBlocker } from "../../providers/availability";
 import { isOutageFailure } from "../../providers/outages";
 import { getProvider } from "../../providers/registry";
@@ -334,11 +334,6 @@ export const canaryResultSchema = z.discriminatedUnion("status", [
 ]);
 export type CanaryResult = z.infer<typeof canaryResultSchema>;
 
-function env(name: string) {
-  const value = process.env[name]?.trim();
-  return value === "" ? undefined : value;
-}
-
 function providerOf(type: string) {
   const provider = type.slice(0, type.indexOf(":"));
   if (!isProviderId(provider)) throw new Error(`Unknown list type ${type}`);
@@ -348,11 +343,7 @@ function providerOf(type: string) {
 function fixedRef(type: string) {
   const ref = type.slice(type.indexOf(":") + 1);
   if (ref.includes("{")) return undefined;
-  if (ref.startsWith("chart/")) {
-    const id = `imdb:${ref.slice("chart/".length)}`;
-    return CHART_BY_ID.has(id) ? id : undefined;
-  }
-  return ref;
+  return ref.startsWith("chart/") ? `imdb:${ref.slice("chart/".length)}` : ref;
 }
 
 /**
@@ -360,7 +351,7 @@ function fixedRef(type: string) {
  * `provider:ref` or `provider:ref=min`, separated by spaces or commas, such
  * as `trakt:users/alice/watchlist=40`.
  */
-export function canaryRefsFromEnv(value = env("MONITOR_CANARY_REFS")) {
+export function canaryRefsFromEnv(value = envValue("MONITOR_CANARY_REFS")) {
   const refs = new Map<string, { ref: string; min?: number }>();
   for (const entry of value?.split(/[\s,]+/) ?? []) {
     const match = /^([a-z]+):(.+?)(?:=(\d+))?$/.exec(entry);
@@ -368,9 +359,8 @@ export function canaryRefsFromEnv(value = env("MONITOR_CANARY_REFS")) {
       if (entry) console.error(`Ignoring MONITOR_CANARY_REFS entry ${entry}`);
       continue;
     }
-    const [, provider, ref, min] = match;
-    if (!isProviderId(provider)) continue;
-    refs.set(listTypeOf(provider, ref), {
+    const [, , ref, min] = match;
+    refs.set(listTypeOf(match[1], ref), {
       ref,
       min: min === undefined ? undefined : Number(min),
     });
@@ -415,7 +405,7 @@ async function providerBlocker(provider: ProviderId) {
 }
 
 async function monitorConnection(provider: ProviderId) {
-  const accountId = env("MONITOR_ACCOUNT_ID");
+  const accountId = envValue("MONITOR_ACCOUNT_ID");
   if (!accountId) return "MONITOR_ACCOUNT_ID is not set";
   try {
     return (
@@ -479,24 +469,14 @@ async function readCanary(
           : `${entries} entries, expected at least ${min}`;
       if (error)
         return {
-          type,
-          provider,
-          ref,
+          ...canary,
           status: "failed",
           entries,
-          min,
           error,
           ...(calendar ? { transient: true } : {}),
         } satisfies CanaryResult;
     }
-    return {
-      type,
-      provider,
-      ref,
-      status: "ok",
-      entries,
-      min,
-    } satisfies CanaryResult;
+    return { ...canary, status: "ok", entries } satisfies CanaryResult;
   } catch (error) {
     if (error instanceof SourceBusyError)
       return {
@@ -507,11 +487,8 @@ async function readCanary(
         reason: error.message,
       } satisfies CanaryResult;
     return {
-      type,
-      provider,
-      ref,
+      ...canary,
       status: "failed",
-      min,
       error: failureMessage(error),
       ...(isOutageFailure(error) ? { transient: true } : {}),
     } satisfies CanaryResult;
@@ -571,6 +548,6 @@ export async function runCanaries(
     providers.map((provider) => runProviderCanaries(provider, planned)),
   );
   const contracts =
-    env("MONITOR_CONTRACTS") === "1" ? await runContracts(providers) : [];
+    envValue("MONITOR_CONTRACTS") === "1" ? await runContracts(providers) : [];
   return [...results.flat(), ...contracts];
 }

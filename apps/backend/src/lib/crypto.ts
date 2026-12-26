@@ -104,6 +104,17 @@ export function hasValidSignature(
   return expected.length === given.length && timingSafeEqual(expected, given);
 }
 
+/** Whether an Authorization header is `Bearer {secret}`; never without a secret. */
+export function hasBearerToken(
+  header: string | undefined,
+  secret: string | undefined,
+) {
+  if (!secret || !header) return false;
+  const given = Buffer.from(header);
+  const expected = Buffer.from(`Bearer ${secret}`);
+  return given.length === expected.length && timingSafeEqual(given, expected);
+}
+
 /** URL-safe random string, for OAuth `state` and PKCE verifiers. */
 export function randomToken(bytes = 32) {
   return randomBytes(bytes).toString("base64url");

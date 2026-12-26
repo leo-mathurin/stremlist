@@ -24,12 +24,7 @@ export function titleType(kind: SimklKind, animeType?: string | null) {
   return kind === "movies" || animeType === "movie" ? "movie" : "series";
 }
 
-/** The Simkl page of a title, for linking back to Simkl. */
-export function simklItemUrl(item: {
-  simkl: number;
-  kind: SimklKind;
-  slug?: string;
-}) {
+function simklItemUrl(item: { simkl: number; kind: SimklKind; slug?: string }) {
   const section = item.kind === "shows" ? "tv" : item.kind;
   return `https://simkl.com/${section}/${item.simkl}/${item.slug ?? ""}`;
 }

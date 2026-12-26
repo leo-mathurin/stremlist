@@ -1,52 +1,26 @@
 import { zValidator } from "@hono/zod-validator";
-import { ACCOUNT_ID_PATTERN } from "@stremlist/shared/constants";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { z } from "zod";
-import { backendOrigin } from "../../lib/urls";
-import {
-  StremioSessionError,
-  StremioUnavailableError,
-} from "../../services/stremio";
+import { addonUrl } from "../../lib/urls";
 import {
   StremioLinkTokenError,
-  StremioNotLinkedError,
   disconnectStremio,
   installInStremio,
   linkWithToken,
   startStremioLink,
   updateStremio,
 } from "../../services/stremio-link";
-import { requireAccess } from "./access";
+import { accountParam, requireAccess } from "./access";
+import { stremioFailureReason } from "./stremio-failure";
 
-const accountParam = z.object({
-  accountId: z.string().regex(ACCOUNT_ID_PATTERN),
-});
 const linkBody = z.object({
   token: z.string().regex(/^[A-Za-z0-9]{1,32}\.\d{1,16}\.[A-Za-z0-9_-]{43}$/),
 });
 
-type StremioFailure = "signed-out" | "unavailable";
-
-function failureBody(reason: StremioFailure) {
-  return { reason };
-}
-
 function failure(c: Context, error: unknown) {
-  if (
-    error instanceof StremioSessionError ||
-    error instanceof StremioNotLinkedError
-  ) {
-    return c.json(failureBody("signed-out"), 409);
-  }
-  if (!(error instanceof StremioUnavailableError)) {
-    console.error("Stremio update failed:", error);
-  }
-  return c.json(failureBody("unavailable"), 502);
-}
-
-function addonUrl(c: Context, accountId: string) {
-  return `${backendOrigin(c)}/${accountId}/manifest.json`;
+  const reason = stremioFailureReason(error, "Stremio update failed:");
+  return c.json({ reason }, reason === "signed-out" ? 409 : 502);
 }
 
 /**

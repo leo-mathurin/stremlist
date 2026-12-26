@@ -1,6 +1,5 @@
 import type { ProviderId } from "@stremlist/shared/providers";
 import { Hono } from "hono";
-import { timingSafeEqual } from "node:crypto";
 import { monitorBlocker } from "../../providers/availability";
 import { HttpError, providerFetch } from "../../providers/http";
 import { isOutageFailure, recordProviderProbe } from "../../providers/outages";
@@ -14,6 +13,8 @@ import { SIMKL_API } from "../../providers/simkl/api";
 import { revokePendingPlexGrants } from "../../services/plex-grants";
 import { scheduleBackgroundTask } from "../../lib/background";
 import { failureMessage } from "../../lib/connection-reset";
+import { hasBearerToken } from "../../lib/crypto";
+import { envValue } from "../../lib/env-value";
 import { isHeartbeatUrl } from "../../lib/heartbeat";
 import type { CanaryResult } from "../../services/monitor/canaries";
 import { runContracts } from "../../services/monitor/contracts";
@@ -23,11 +24,6 @@ import {
   providerHeartbeatUrl,
   runListChecks,
 } from "../../services/monitor/list-checks";
-
-function env(name: string) {
-  const value = process.env[name]?.trim();
-  return value === "" ? undefined : value;
-}
 
 function clientId(provider: ProviderId) {
   return getProvider(provider).oauth?.clientId();
@@ -43,6 +39,11 @@ function sourceRead(provider: ProviderId, ref: string) {
     });
     return snapshot.entries.length;
   };
+}
+
+function configuredRead(provider: ProviderId, name: string) {
+  const ref = envValue(name);
+  return ref ? sourceRead(provider, ref) : undefined;
 }
 
 function serviceRead(url: string) {
@@ -68,39 +69,30 @@ const PROBES: {
 }[] = [
   {
     provider: "imdb",
-    read: () => {
-      const ref = env("MONITOR_IMDB_USER_ID");
-      return ref ? sourceRead("imdb", ref) : undefined;
-    },
+    read: () => configuredRead("imdb", "MONITOR_IMDB_USER_ID"),
   },
   {
     provider: "letterboxd",
     read: () =>
       sourceRead(
         "letterboxd",
-        env("MONITOR_LETTERBOXD_REF") ??
+        envValue("MONITOR_LETTERBOXD_REF") ??
           "users/official/lists/letterboxds-top-500-films",
       ),
   },
   {
     provider: "justwatch",
-    read: () => {
-      const ref = env("MONITOR_JUSTWATCH_REF");
-      return ref ? sourceRead("justwatch", ref) : undefined;
-    },
+    read: () => configuredRead("justwatch", "MONITOR_JUSTWATCH_REF"),
   },
   {
     provider: "senscritique",
-    read: () => {
-      const ref = env("MONITOR_SENSCRITIQUE_REF");
-      return ref ? sourceRead("senscritique", ref) : undefined;
-    },
+    read: () => configuredRead("senscritique", "MONITOR_SENSCRITIQUE_REF"),
   },
   {
     provider: "trakt",
     read: () =>
       clientId("trakt")
-        ? sourceRead("trakt", env("MONITOR_TRAKT_REF") ?? "trending")
+        ? sourceRead("trakt", envValue("MONITOR_TRAKT_REF") ?? "trending")
         : undefined,
   },
   {
@@ -188,14 +180,6 @@ export const REQUIRED_CONTRACT_CHECKS = [
   "tmdb:poster-contract",
 ] as const;
 
-function isContractsAuthorized(header: string | undefined) {
-  const key = env("PROVIDER_CONTRACTS_KEY");
-  if (!key || !header) return false;
-  const given = Buffer.from(header);
-  const expected = Buffer.from(`Bearer ${key}`);
-  return given.length === expected.length && timingSafeEqual(given, expected);
-}
-
 export function createContractsMonitor(
   executeContracts: () => Promise<
     readonly Pick<CanaryResult, "type" | "status">[]
@@ -203,7 +187,12 @@ export function createContractsMonitor(
 ) {
   return new Hono().get("/monitor/contracts", async (c) => {
     c.header("Cache-Control", "no-store");
-    if (!isContractsAuthorized(c.req.header("Authorization"))) {
+    if (
+      !hasBearerToken(
+        c.req.header("Authorization"),
+        envValue("PROVIDER_CONTRACTS_KEY"),
+      )
+    ) {
       return c.json({ error: "Unauthorized" }, 401);
     }
     const results = await Promise.resolve()
