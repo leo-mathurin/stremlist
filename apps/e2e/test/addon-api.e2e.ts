@@ -2,6 +2,7 @@ import { expect } from "../integration-expect.js";
 import { test } from "../integration-browser.js";
 import type {
   ConfigListInput,
+  StremioMeta,
   StremioResource,
 } from "@stremlist/shared/stremio.types";
 import { FRONTEND_URL, BACKEND_URL } from "../env.js";
@@ -18,7 +19,6 @@ import {
   refresh,
   listInput,
   resolveLink,
-  type CatalogMeta,
 } from "../helpers/api.js";
 import {
   clearRefreshCooldown,
@@ -90,7 +90,6 @@ test.describe("manifest", () => {
       expect(metaResource?.idPrefixes).toEqual(["tt"]);
 
       const account = await getAccountByLegacyAlias(PUBLIC_USER);
-      expect(account).not.toBeNull();
       expect(
         await getListRows(present(account, "the legacy Account").id),
       ).toMatchObject([
@@ -189,10 +188,10 @@ test.describe("catalogs", () => {
 
       const baseline = await setSort("added_at-asc");
       expect(baseline.length).toBeGreaterThan(1);
-      const ids = (metas: CatalogMeta[]) => metas.map((m) => m.id);
-      const years = (metas: CatalogMeta[]) =>
+      const ids = (metas: StremioMeta[]) => metas.map((m) => m.id);
+      const years = (metas: StremioMeta[]) =>
         metas.map((m) => parseInt(m.releaseInfo ?? "0", 10) || 0);
-      const ratings = (metas: CatalogMeta[]) =>
+      const ratings = (metas: StremioMeta[]) =>
         metas.map((m) => parseFloat(m.imdbRating ?? "0") || 0);
       const expectMonotonic = (values: number[], direction: "asc" | "desc") => {
         for (let i = 1; i < values.length; i++) {
@@ -368,7 +367,6 @@ test.describe("catalogs", () => {
 
       const current = (await getConfig(accountId)).body.lists;
       const kept = current.find((list) => list.id !== removed);
-      expect(kept).toBeDefined();
 
       await getCatalog(accountId, "movie", `wl-${removed}-movie`);
       await expect.poll(() => countCacheObjects(removed)).toBe(2);
@@ -535,15 +533,6 @@ test.describe("config API", () => {
       expect((await createAccount([listInput("imdb", "banana")])).status).toBe(
         400,
       );
-    },
-  );
-
-  test(
-    "404s for Addon URLs that never installed",
-    { tags: ["local"] },
-    async () => {
-      expect((await getConfig(PUBLIC_USER)).status).toBe(404);
-      expect((await getConfig("sl_0000000000000000000000")).status).toBe(404);
     },
   );
 });

@@ -1,4 +1,4 @@
-import { expect as valueExpect } from "e2e";
+import { expect as valueExpect, type ValueExpectation } from "e2e";
 import type { Locator, Page } from "./integration-browser.js";
 
 type Text = string | RegExp;
@@ -152,17 +152,10 @@ function isPage(value: unknown): value is Page {
   );
 }
 
-function valueMatchers<T>(actual: T, message?: string) {
-  return valueExpect(actual, message);
-}
-
 type LocatorMatchers = ReturnType<typeof locatorMatchers>;
 function assert(actual: Locator): LocatorMatchers & { not: LocatorMatchers };
 function assert(actual: Page): ReturnType<typeof pageMatchers>;
-function assert<T>(
-  actual: T,
-  message?: string,
-): ReturnType<typeof valueMatchers<T>>;
+function assert<T>(actual: T, message?: string): ValueExpectation<T>;
 function assert(actual: unknown, message?: string) {
   if (isLocator(actual))
     return {
@@ -170,7 +163,7 @@ function assert(actual: unknown, message?: string) {
       not: locatorMatchers(actual, true),
     };
   if (isPage(actual)) return pageMatchers(actual);
-  return valueMatchers(actual, message);
+  return valueExpect(actual, message);
 }
 
 export const expect = Object.assign(assert, valueExpect);

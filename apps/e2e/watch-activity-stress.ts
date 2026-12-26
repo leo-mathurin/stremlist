@@ -1,4 +1,4 @@
-import { createCipheriv, createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import {
   mkdirSync,
   mkdtempSync,
@@ -20,13 +20,13 @@ import {
 import type { Database } from "@stremlist/shared/database";
 import { z } from "zod";
 import {
-  CONNECTION_ENCRYPTION_KEY,
   R2_ACCESS_KEY_ID,
   R2_SECRET_ACCESS_KEY,
   R2_ENDPOINT,
   SUPABASE_URL,
   SUPABASE_SERVICE_ROLE_KEY,
 } from "./env.js";
+import { encryptToken } from "./helpers/db.js";
 import {
   startFixtureBackend,
   type FixtureBackend,
@@ -96,19 +96,6 @@ let delivery: {
 function check(ok: boolean, message: string): asserts ok {
   if (!ok) throw new Error(message);
 }
-function seal(value: string) {
-  const iv = randomBytes(12);
-  const cipher = createCipheriv(
-    "aes-256-gcm",
-    Buffer.from(CONNECTION_ENCRYPTION_KEY, "base64"),
-    iv,
-  );
-  const encrypted = Buffer.concat([
-    cipher.update(value, "utf8"),
-    cipher.final(),
-  ]);
-  return `v1:${Buffer.concat([iv, cipher.getAuthTag(), encrypted]).toString("base64")}`;
-}
 async function parallel<T>(
   items: T[],
   fn: (item: T) => Promise<void>,
@@ -140,20 +127,10 @@ async function count(
     | "watch_writes"
     | "watch_library_receipts"
     | "watch_tracking",
-  kind?: string,
 ) {
-  let query = db
+  const result = await db
     .from(table)
     .select("account_id", { count: "exact", head: true });
-  if (kind) {
-    const result = await db
-      .from("watch_writes")
-      .select("account_id", { count: "exact", head: true })
-      .eq("kind", kind);
-    if (result.error) throw result.error;
-    return result.count ?? 0;
-  }
-  const result = await query;
   if (result.error) throw result.error;
   return result.count ?? 0;
 }
@@ -253,7 +230,7 @@ try {
   );
   const links = accounts.map((a) => ({
     account_id: a.id,
-    auth_key: seal(`stress-${a.index}`),
+    auth_key: encryptToken(`stress-${a.index}`),
     email: `fake-${a.index}@example.test`,
   }));
   await chunks(links, (rows) => db.from("stremio_connections").insert(rows));
@@ -264,7 +241,7 @@ try {
         provider: a.provider,
         provider_username: `fake-${a.index}`,
         redirect_uri: "http://127.0.0.1/callback",
-        access_token: seal(`stress-${a.index}`),
+        access_token: encryptToken(`stress-${a.index}`),
         expires_at: new Date(Date.now() + 86400000).toISOString(),
       })),
     ),
@@ -339,10 +316,12 @@ try {
     burst.reads === users && burst.writes === users && burst.receipts === users,
     "Duplicate events changed durable counts",
   );
-  check(
-    (await count("watch_writes", "watched")) === 0,
-    "Progress created a watched mark",
-  );
+  const watched = await db
+    .from("watch_writes")
+    .select("account_id", { count: "exact", head: true })
+    .eq("kind", "watched");
+  if (watched.error) throw watched.error;
+  check((watched.count ?? 0) === 0, "Progress created a watched mark");
   writeFileSync(stateFile, JSON.stringify({ watched: true, outage: null }));
 
   for (let round = 0; round < 12; round++) {
