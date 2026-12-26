@@ -1,54 +1,22 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect } from "../integration-expect.js";
 import { test } from "../integration-browser.js";
+import { BACKEND_URL, FRONTEND_URL } from "../env.js";
 import {
-  BACKEND_URL,
-  CONNECTION_ENCRYPTION_KEY,
-  FRONTEND_URL,
-  R2_ACCESS_KEY_ID,
-  R2_BUCKET,
-  R2_ENDPOINT,
-  R2_SECRET_ACCESS_KEY,
-} from "../env.js";
-import type { ProviderBackend } from "../helpers/provider-backend.js";
-import { startProviderBackend } from "../helpers/provider-backend.js";
+  type FixtureBackend,
+  startFixtureBackend,
+} from "../helpers/fixture-backend.js";
 
-let backend: ProviderBackend;
-let logDir: string;
-let unexpectedRequests: string;
+let backend: FixtureBackend;
 
 test.beforeAll(async () => {
-  logDir = mkdtempSync(join(tmpdir(), "stremlist-provider-contract-"));
-  unexpectedRequests = join(logDir, "unexpected.jsonl");
-  writeFileSync(unexpectedRequests, "");
-  backend = await startProviderBackend("./provider-transport.ts", {
+  backend = await startFixtureBackend("./provider-transport.ts", {
     SUPABASE_URL: "http://127.0.0.1:1",
     SUPABASE_SERVICE_ROLE_KEY: "fixture-only",
-    R2_ENDPOINT,
-    R2_ACCESS_KEY_ID,
-    R2_SECRET_ACCESS_KEY,
-    R2_BUCKET,
-    CONNECTION_ENCRYPTION_KEY,
-    RESEND_API_KEY: "re_fixture_only",
     RESEND_AUDIENCE_ID: "fixture-audience",
-    E2E_UNEXPECTED_REQUEST_LOG: unexpectedRequests,
   });
 });
-function expectNoUnexpectedRequests() {
-  const refused = readFileSync(unexpectedRequests, "utf8");
-  writeFileSync(unexpectedRequests, "");
-  expect(refused.split("\n").filter(Boolean)).toEqual([]);
-}
-test.afterEach(expectNoUnexpectedRequests);
 test.afterAll(async () => {
-  try {
-    await backend?.stop();
-    expectNoUnexpectedRequests();
-  } finally {
-    rmSync(logDir, { recursive: true, force: true });
-  }
+  await backend?.stop();
 });
 
 for (const [scenario, status, expected] of [

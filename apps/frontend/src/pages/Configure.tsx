@@ -387,9 +387,7 @@ export default function Configure() {
               connectLocked={policy.editLock}
               affectedLists={affectedLists}
               onConnect={(provider) =>
-                policy.upgradeToConnect
-                  ? scrollToUpgrade()
-                  : connectFor(provider)
+                access === "legacy" ? scrollToUpgrade() : connectFor(provider)
               }
               onDisconnect={(provider) => void config.disconnect(provider)}
             />

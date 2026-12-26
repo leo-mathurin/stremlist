@@ -12,7 +12,6 @@ import { createListRow } from "../lib/list-form";
 import type { ListFormRow } from "../lib/list-form";
 import { mergeRows, removeRowSource, splitRowSource } from "../lib/merged-rows";
 import {
-  addedNewTitles,
   followListChange,
   moveCatalogRow,
   NEW_TITLES_OFF,
@@ -102,7 +101,7 @@ export function useListEditor() {
     }));
 
   const addNewTitles = () => {
-    const added = addedNewTitles();
+    const added = { ...NEW_TITLES_OFF, enabled: true };
     setRows((current) => ({ ...current, newTitles: added }));
     setLastAdded({
       localId: NEW_TITLES_ROW_ID,

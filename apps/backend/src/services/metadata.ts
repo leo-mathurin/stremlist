@@ -1,8 +1,5 @@
 import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
-import type {
-  MetadataLanguage,
-  LocalizedMetadataLanguage,
-} from "@stremlist/shared/metadata-language";
+import type { MetadataLanguage } from "@stremlist/shared/metadata-language";
 import { isLocalizedLanguage } from "@stremlist/shared/metadata-language";
 import type {
   StremioCatalogMeta,
@@ -70,43 +67,27 @@ export async function localizedTitlesForAccount(
 }
 
 /**
- * Apply the Account's metadata language choice to the Titles Stremio receives:
+ * Apply the Account's posters and metadata language to the Titles Stremio
+ * receives:
  * - `en-US`: keep the cached English metadata untouched.
  * - `stremio`: omit `description` on IMDb Titles so catalog previews omit the
  *   plot and the title detail page uses an available metadata addon.
  * - Any other supported locale: apply TMDB localized titles and plot summaries,
  *   falling back to English when a Title has no translation yet.
- */
-export async function withAccountMetadata<T extends StremioMeta>(
-  metas: T[],
-  settings: MetadataSettings,
-) {
-  if (settings.metadataLanguage === "en-US") {
-    return metas as StremioCatalogMeta[];
-  }
-  if (settings.metadataLanguage === "stremio") {
-    return metas.map((meta) =>
-      IMDB_TITLE_ID_PATTERN.test(meta.id) ? omitDescription(meta) : meta,
-    );
-  }
-  if (!isLocalizedLanguage(settings.metadataLanguage)) return metas;
-
-  return translatedPage(metas, settings.metadataLanguage);
-}
-
-/**
- * Apply posters and metadata language together. When an Account uses TMDB
- * posters with a localized language, one TMDB `/find?language` lookup per
- * Title serves both the localized text and the localized poster.
+ *
+ * When an Account uses TMDB posters with a localized language, one TMDB
+ * `/find?language` lookup per Title serves both the localized text and the
+ * localized poster.
  */
 export async function withAccountDisplay<T extends StremioMeta>(
   metas: T[],
   settings: MetadataSettings & PosterSettings,
   view: "catalog" | "detail" = "catalog",
 ) {
-  const source = lookupSourceOf(settings);
-  if (source === "tmdb" && isLocalizedLanguage(settings.metadataLanguage)) {
-    const found = await findTranslations(settings.metadataLanguage, metas, {
+  const { metadataLanguage } = settings;
+  const localized = isLocalizedLanguage(metadataLanguage);
+  if (localized && lookupSourceOf(settings) === "tmdb") {
+    const found = await findTranslations(metadataLanguage, metas, {
       budgetMs: STREMIO_METADATA_BUDGET_MS,
     });
     const size = view === "catalog" ? "preview" : "stremio";
@@ -131,10 +112,20 @@ export async function withAccountDisplay<T extends StremioMeta>(
   }
 
   const posters = withAccountPosters(metas, settings, view);
-  if (!source || !isLocalizedLanguage(settings.metadataLanguage)) {
-    return withAccountMetadata(await posters, settings);
+  if (localized) {
+    const [page, found] = await Promise.all([
+      posters,
+      findTranslations(metadataLanguage, metas, {
+        budgetMs: STREMIO_METADATA_BUDGET_MS,
+      }),
+    ]);
+    return applyTranslations(page, found);
   }
-  return translatedPage(metas, settings.metadataLanguage, posters);
+  const page = await posters;
+  if (metadataLanguage !== "stremio") return page;
+  return page.map((meta) =>
+    IMDB_TITLE_ID_PATTERN.test(meta.id) ? omitDescription(meta) : meta,
+  );
 }
 
 function applyTranslations<T extends StremioMeta>(
@@ -152,18 +143,4 @@ function applyTranslations<T extends StremioMeta>(
         : meta.description,
     };
   });
-}
-
-async function translatedPage<T extends StremioMeta>(
-  metas: T[],
-  language: LocalizedMetadataLanguage,
-  posters?: Promise<T[]>,
-) {
-  const [page, found] = await Promise.all([
-    posters ?? metas,
-    findTranslations(language, metas, {
-      budgetMs: STREMIO_METADATA_BUDGET_MS,
-    }),
-  ]);
-  return applyTranslations(page, found);
 }

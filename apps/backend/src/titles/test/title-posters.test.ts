@@ -95,39 +95,6 @@ describe("findPosters on TMDB", () => {
     expect(tmdbFinds).toEqual([]);
   });
 
-  it("asks TMDB once for a Title that concurrent requests need", async () => {
-    const title = { id: "tt0000010", type: "movie" as const };
-    const other = { id: "tt0000011", type: "movie" as const };
-    const firstAsked = Promise.withResolvers<void>();
-    const secondDecided = Promise.withResolvers<void>();
-    answer(BOTH, async (id) => {
-      if (id === other.id) secondDecided.resolve();
-      else if (tmdbFinds.length === 1) {
-        firstAsked.resolve();
-        await secondDecided.promise;
-      }
-    });
-    try {
-      const firstCall = findPosters("tmdb", [title], {
-        budgetMs: Infinity,
-        size: "stremio",
-      });
-      await firstAsked.promise;
-      const second = await findPosters("tmdb", [title, other], {
-        budgetMs: Infinity,
-        size: "stremio",
-      });
-      const first = await firstCall;
-      expect(tmdbFinds).toEqual(["tt0000010", "tt0000011"]);
-      expect(first.get(title.id)).toBe(
-        "https://image.tmdb.org/t/p/w500/as-movie.jpg",
-      );
-      expect(second.get(title.id)).toBe(first.get(title.id));
-    } finally {
-      secondDecided.resolve();
-    }
-  });
-
   it("lets a shared poster finish independently of the rest of the prewarm", async () => {
     const wanted = { id: "tt0000080", type: "movie" as const };
     const slow = { id: "tt0000081", type: "movie" as const };

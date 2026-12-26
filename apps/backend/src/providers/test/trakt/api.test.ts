@@ -134,13 +134,6 @@ describe("Trakt read errors", () => {
     ).toBe("needs_connection");
   });
 
-  it("lets an expired Connection through, for the caller to ask for renewal", async () => {
-    const conn = expiredConnection();
-    await expect(fetchEntries("me/history", conn)).rejects.toBeInstanceOf(
-      ConnectionExpiredError,
-    );
-  });
-
   it("a public Source list read with a refused token reports it and tries without it", async () => {
     route("GET /users/sean/watchlist", (call) =>
       call.headers.has("Authorization")
@@ -181,14 +174,17 @@ describe("Trakt read errors", () => {
     await expect(fetchEntries("trending", conn)).resolves.toEqual([]);
   });
 
-  it("a private Source list with a Connection that lost its token still needs renewal", async () => {
-    const conn = expiredConnection();
+  it.each(["me/watchlist", "me/history"])(
+    "%s with a Connection that lost its token still needs renewal",
+    async (ref) => {
+      const conn = expiredConnection();
 
-    await expect(fetchEntries("me/watchlist", conn)).rejects.toBeInstanceOf(
-      ConnectionExpiredError,
-    );
-    expect(calls).toHaveLength(0);
-  });
+      await expect(fetchEntries(ref, conn)).rejects.toBeInstanceOf(
+        ConnectionExpiredError,
+      );
+      expect(calls).toHaveLength(0);
+    },
+  );
 
   it("a private user stays private with a Connection that lost its token", async () => {
     route("GET /users/hidden/watchlist", status(401));

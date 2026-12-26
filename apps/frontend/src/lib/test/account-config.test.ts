@@ -28,7 +28,6 @@ describe("accountEditPolicy", () => {
       editLock: undefined,
       actionsLock: undefined,
       watchLock: undefined,
-      upgradeToConnect: false,
       connectHint: null,
     });
   });
@@ -40,7 +39,6 @@ describe("accountEditPolicy", () => {
         "Save your setup and connect Trakt, Simkl, MDBList or Bingers to use Actions.",
       watchLock:
         "Save your setup first. Then link Stremio and connect an account.",
-      upgradeToConnect: false,
       connectHint: "save-first",
     });
   });
@@ -52,7 +50,6 @@ describe("accountEditPolicy", () => {
         "Actions need a private Addon URL. Upgrade this install first.",
       watchLock:
         "Automatic watched marks need a private Addon URL. Upgrade this install first.",
-      upgradeToConnect: true,
       connectHint: "upgrade",
     });
   });
@@ -62,7 +59,6 @@ describe("accountEditPolicy", () => {
       editLock: moved,
       actionsLock: moved,
       watchLock: moved,
-      upgradeToConnect: true,
       connectHint: null,
     });
   });

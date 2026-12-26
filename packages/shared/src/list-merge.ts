@@ -234,9 +234,9 @@ export function accountListsProblem(lists: readonly MergeableList[]) {
 
 /**
  * The first rule that a List breaks, as a message for the user, or null.
- * Rules: at most MAX_SOURCES_PER_LIST Source lists, each one once, a
- * display mode that keeps every single-type Source list, and "Date added"
- * only when every Source list gives dates.
+ * Rules: at most MAX_SOURCES_PER_LIST Source lists, a display mode that
+ * keeps every single-type Source list, and "Date added" only when every
+ * Source list gives dates. `accountListsProblem` refuses repeated ones.
  */
 export function listMergeProblem(
   list: MergeableList & { displayMode: DisplayMode; sortOption: string },
@@ -244,9 +244,6 @@ export function listMergeProblem(
   const sources = listSources(list);
   if (sources.length > MAX_SOURCES_PER_LIST) {
     return `A catalog can merge at most ${MAX_SOURCES_PER_LIST} lists.`;
-  }
-  if (new Set(sources.map(sourceKey)).size !== sources.length) {
-    return "Each list can only be added once.";
   }
   if (!allowedDisplayModes(list).includes(list.displayMode)) {
     return singleTypeReason(list, {

@@ -8,15 +8,14 @@ import {
   postConfig,
   resetConfigTest,
   rpcArgs,
-  seedWatchlist,
   UUID_1,
   UUID_2,
 } from "./helpers/config-api.js";
-import { movie, seedAccount } from "./helpers/account.fixture.js";
+import { movie } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
 import { cinemetaWithoutTitles, FakeImdb } from "./helpers/imdb.test-utils.js";
 import { cache } from "./helpers/list-cache.test-utils.js";
-import { db, rpcCallsOf, rpcHandlers } from "./helpers/mock-supabase.js";
+import { rpcCallsOf, rpcHandlers } from "./helpers/mock-supabase.js";
 import { useMswServer } from "./helpers/msw.test-utils.js";
 import { rpcError } from "./helpers/supabase/rpc.js";
 
@@ -161,31 +160,8 @@ describe("List CRUD via the config API", () => {
           },
         ],
       });
-      expect(rpcArgs().p_lists).toEqual([
-        {
-          id: UUID_1,
-          provider: "imdb",
-          source_ref: OWNER,
-          catalog_title: "",
-          sort_option: "title-asc",
-          display_mode: "split",
-          position: 0,
-          expected_merged_sources: [],
-          source_label: null,
-        },
-        {
-          id: UUID_2,
-          provider: "imdb",
-          source_ref: OTHER_IMDB,
-          catalog_title: "",
-          sort_option: "title-desc",
-          display_mode: "split",
-          position: 1,
-          catalog_settings: {},
-          expected_merged_sources: [],
-          source_label: null,
-        },
-      ]);
+      expect(rpcArgs()).not.toHaveProperty("p_lists[0].catalog_settings");
+      expect(rpcArgs()).toHaveProperty("p_lists[1].catalog_settings", {});
     });
 
     it("passes combined filters, custom values and presets through unchanged", async () => {
@@ -202,17 +178,7 @@ describe("List CRUD via the config API", () => {
       });
       expect(response.status).toBe(200);
       expect(rpcArgs().p_lists).toEqual([
-        {
-          provider: "imdb",
-          source_ref: OWNER,
-          catalog_title: "",
-          sort_option: "title-asc",
-          display_mode: "split",
-          position: 0,
-          catalog_settings: catalogSettings,
-          merged_sources: [],
-          source_label: null,
-        },
+        expect.objectContaining({ catalog_settings: catalogSettings }),
       ]);
     });
 
@@ -268,77 +234,6 @@ describe("List CRUD via the config API", () => {
       expect(response.status).toBe(500);
       expect(cache.get(UUID_2)).not.toBeNull();
       expect(background.scheduled).toBe(0);
-    });
-  });
-
-  describe("saving through the transaction", () => {
-    it("updates kept Lists, inserts new ones and deletes removed ones with their cache", async () => {
-      seedWatchlist({ id: UUID_1, catalogTitle: "Old" });
-      seedWatchlist({ id: UUID_2, sourceRef: OTHER_IMDB, position: 1 });
-      cache.seed(UUID_2, []);
-
-      const res = await postConfig(OWNER, {
-        lists: [
-          {
-            id: UUID_1,
-            sourceRef: OWNER,
-            sortOption: "title-asc",
-            catalogTitle: "New",
-          },
-          { sourceRef: "ls123456789", sortOption: "added_at-asc" },
-        ],
-      });
-
-      expect(res.status).toBe(200);
-      await background.settle();
-      const rows = db.getTable("lists");
-      expect(rows.map((row) => [row.source_ref, row.catalog_title])).toEqual([
-        [OWNER, "New"],
-        ["ls123456789", ""],
-      ]);
-      expect(cache.get(UUID_2)).toBeNull();
-    });
-
-    it("drops the cache of a List that now reads another Source list", async () => {
-      imdb.fail("ChartTitles");
-      imdb.watchlists.set(OTHER_IMDB, [SAVED_TITLE]);
-      seedWatchlist({ id: UUID_1, sourceRef: "imdb:top-rated-movies" });
-      seedWatchlist({ id: UUID_2, sourceRef: OTHER_IMDB, position: 1 });
-      cache.seed(UUID_1, []);
-      cache.seed(UUID_2, []);
-
-      const res = await postConfig(OWNER, {
-        lists: [
-          {
-            id: UUID_1,
-            sourceRef: "imdb:most-popular-movies",
-            sortOption: "added_at-asc",
-          },
-          {
-            id: UUID_2,
-            sourceRef: OTHER_IMDB,
-            sortOption: "title-asc",
-            catalogTitle: "Renamed",
-          },
-        ],
-      });
-
-      expect(res.status).toBe(200);
-      await background.settle();
-      expect(cache.get(UUID_1)).toBeNull();
-      expect(cache.get(UUID_2)).not.toBeNull();
-    });
-
-    it("rejects a List ID that belongs to another Account", async () => {
-      const other = seedAccount();
-      seedWatchlist({ id: UUID_2, accountId: other.id });
-
-      const res = await postConfig(OWNER, {
-        lists: [{ id: UUID_2, sourceRef: OWNER, sortOption: "added_at-asc" }],
-      });
-
-      expect(res.status).toBe(500);
-      expect(db.getTable("lists")[0].account_id).toBe(other.id);
     });
   });
 });

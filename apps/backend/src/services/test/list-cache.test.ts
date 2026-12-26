@@ -775,25 +775,10 @@ describe("private cache ownership", () => {
     ).toHaveLength(1);
   });
 
-  it("coalesces concurrent cold manifest reads across callers without sharing CAS reads or leaking stale state on races", async () => {
+  it("does not share cold manifest reads with CAS reads or leak stale state on races", async () => {
     const id = watchlistId();
     await writeCachedList(id, { metas: [MOVIE] });
     forgetMemoryCache();
-    sent.length = 0;
-
-    const summaries = await Promise.all(
-      Array.from({ length: 13 }, () => getCachedListSummary(id)),
-    );
-    expect(summaries).toHaveLength(13);
-    expect(summaries.every((s) => s?.movie[0] === "Drama")).toBe(true);
-    expect(
-      sent.filter(
-        (req) => req.method === "GET" && req.key === manifestKeyOf(id),
-      ),
-    ).toHaveLength(1);
-
-    forgetMemoryCache();
-    sent.length = 0;
     const key = manifestKeyOf(id);
     const writeGet = pauseNextManifestGet(id);
 

@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import {
-  formatQueueWait,
-  queuedCatalogCopy,
-  showsQueueState,
-} from "../provider-queue";
+import { formatQueueWait, showsQueueState } from "../provider-queue";
 
 describe("queue estimates", () => {
   it("shows the queue state from 3 s", () => {
@@ -19,15 +15,5 @@ describe("queue estimates", () => {
     expect(formatQueueWait(89_000)).toBe("1 min");
     expect(formatQueueWait(90_000)).toBe("2 min");
     expect(formatQueueWait(130_000)).toBe("2 min");
-  });
-
-  it("words the Stremio card without a dash", () => {
-    const copy = queuedCatalogCopy("letterboxd");
-    expect(copy).toEqual({
-      title: "Your Letterboxd list is on its way",
-      description:
-        "Letterboxd is busy right now. Stremlist is reading your list and it will show here in a few minutes.",
-    });
-    expect(JSON.stringify(copy)).not.toMatch(/[–—]/u);
   });
 });

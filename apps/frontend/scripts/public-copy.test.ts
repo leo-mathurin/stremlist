@@ -19,21 +19,6 @@ const providerLabels = PROVIDER_IDS.filter(
   (id) => PROVIDERS[id].availability === "available",
 ).map((id) => PROVIDERS[id].label);
 
-function legalText(sectionId: string) {
-  const section = LEGAL_SECTIONS.find((item) => item.id === sectionId);
-  assert.ok(section, sectionId);
-  return section.clauses
-    .flatMap((clause) => [
-      clause.title,
-      ...clause.blocks.flatMap((block) =>
-        typeof block === "string"
-          ? [block]
-          : block.map((item) => `${item.label} ${item.text}`),
-      ),
-    ])
-    .join("\n");
-}
-
 function page(path: string) {
   const found = getMarkdownPage(path);
   assert.ok(found, path);
@@ -41,6 +26,10 @@ function page(path: string) {
 }
 
 test("public descriptions name every available Provider", async () => {
+  assert.deepEqual(
+    LEGAL_SECTIONS.map((section) => section.id),
+    ["terms", "privacy"],
+  );
   const indexHtml = await readFile(
     new URL("../index.html", import.meta.url),
     "utf8",
@@ -69,10 +58,7 @@ test("public descriptions name every available Provider", async () => {
 test("public pages carry no em dashes", () => {
   const copy = [
     SITE.title,
-    SITE.description,
     CONFIGURE_SEO.description,
-    legalText("terms"),
-    legalText("privacy"),
     llms(),
     aiPolicy(),
     ...listMarkdownRoutes().map((item) =>

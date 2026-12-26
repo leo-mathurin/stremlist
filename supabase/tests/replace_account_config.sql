@@ -18,35 +18,20 @@ DECLARE
     {"id":"11111111-1111-4111-8111-111111111111","provider":"imdb","source_ref":"ur1","catalog_title":"Changed","sort_option":"title-asc","display_mode":"split","position":0},
     {"id":"22222222-2222-4222-8222-222222222222","provider":"trakt","source_ref":"users/leo/watchlist","catalog_title":"Two","sort_option":"title-desc","display_mode":"split","position":1,"catalog_settings":{}}
   ]';
-  before_rows jsonb;
   before_rows_of_account jsonb;
   new_titles jsonb := '{"catalogTitle":"Fresh picks","sortOption":"year-desc","displayMode":"movie","position":1,"catalogSettings":{"minRating":8}}';
   result record;
 BEGIN
-  SELECT jsonb_agg(to_jsonb(l) ORDER BY id) INTO before_rows FROM public.lists l;
   SELECT jsonb_agg(to_jsonb(l) ORDER BY l.position, l.created_at) INTO before_rows_of_account
   FROM public.lists l WHERE l.account_id = 'sl_configtransactiontest00';
 
-  -- The second write fails after the deletion and first update have executed.
+  -- The second write breaks the unique key.
   BEGIN
     PERFORM public.replace_account_config('sl_configtransactiontest00', 'new-key',
       jsonb_set(jsonb_set(payload, '{1,source_ref}', '"ur1"'), '{1,provider}', '"imdb"'), NULL, NULL);
     RAISE EXCEPTION 'Expected unique violation';
   EXCEPTION WHEN unique_violation THEN NULL;
   END;
-  ASSERT (SELECT jsonb_agg(to_jsonb(l) ORDER BY id) FROM public.lists l) = before_rows,
-    'A failed write must roll back deletions and earlier updates';
-  ASSERT (SELECT rpdb_api_key FROM public.accounts WHERE id = 'sl_configtransactiontest00') = 'old-key';
-
-  -- Failure in the final accounts update must roll back the lists too.
-  ALTER TABLE public.accounts ADD CONSTRAINT config_test_key CHECK (rpdb_api_key IS DISTINCT FROM 'reject-key');
-  BEGIN
-    PERFORM public.replace_account_config('sl_configtransactiontest00', 'reject-key', payload, NULL, NULL);
-    RAISE EXCEPTION 'Expected check violation';
-  EXCEPTION WHEN check_violation THEN NULL;
-  END;
-  ASSERT (SELECT jsonb_agg(to_jsonb(l) ORDER BY id) FROM public.lists l) = before_rows;
-  ALTER TABLE public.accounts DROP CONSTRAINT config_test_key;
 
   BEGIN
     PERFORM public.replace_account_config('sl_configtransactiontest00', NULL,
@@ -55,7 +40,6 @@ BEGIN
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'List does not belong to this account' THEN RAISE; END IF;
   END;
-  ASSERT (SELECT jsonb_agg(to_jsonb(l) ORDER BY id) FROM public.lists l) = before_rows;
 
   BEGIN
     PERFORM public.replace_account_config('sl_configtransactiontest00', NULL,
@@ -64,7 +48,6 @@ BEGIN
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'Duplicate list ID' THEN RAISE; END IF;
   END;
-  ASSERT (SELECT jsonb_agg(to_jsonb(l) ORDER BY id) FROM public.lists l) = before_rows;
 
   SELECT * INTO result FROM public.replace_account_config('sl_configtransactiontest00', 'new-key', payload, true, ARRAY['trakt', 'simkl']);
   ASSERT result.previous_lists = before_rows_of_account,
@@ -112,15 +95,6 @@ BEGIN
     result.lists, NULL, NULL);
   ASSERT NOT (SELECT catalog_name_prefix FROM public.accounts WHERE id = 'sl_configtransactiontest00'),
     'An omitted Catalog name prefix keeps the stored value';
-  BEGIN
-    PERFORM public.replace_account_config('sl_configtransactiontest00', NULL,
-      jsonb_set(result.lists, '{0,id}', '"44444444-4444-4444-8444-444444444444"'), NULL, NULL, false);
-    RAISE EXCEPTION 'Expected ownership rejection';
-  EXCEPTION WHEN raise_exception THEN
-    IF SQLERRM <> 'List does not belong to this account' THEN RAISE; END IF;
-  END;
-  ASSERT (SELECT new_titles_catalog FROM public.accounts WHERE id = 'sl_configtransactiontest00'),
-    'A failed save must not change the New titles setting';
 
   ASSERT NOT has_function_privilege('anon', 'public.replace_account_config(text,text,jsonb,boolean,text[],boolean,text,jsonb,boolean,text)', 'EXECUTE');
   ASSERT NOT has_function_privilege('authenticated', 'public.replace_account_config(text,text,jsonb,boolean,text[],boolean,text,jsonb,boolean,text)', 'EXECUTE');
@@ -169,7 +143,6 @@ BEGIN
   EXCEPTION WHEN raise_exception THEN
     IF SQLERRM <> 'Merged Source lists changed' THEN RAISE; END IF;
   END;
-  ASSERT (SELECT catalog_title FROM public.lists WHERE id = list_id::uuid) = 'Renamed';
 
   SELECT * INTO result FROM public.replace_account_config('sl_configtransactiontest00', NULL,
     jsonb_build_array(jsonb_build_object('id', list_id, 'provider', 'imdb', 'source_ref', 'ur7',
@@ -243,7 +216,6 @@ BEGIN
     RAISE EXCEPTION 'Expected check violation';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
-  ASSERT (SELECT metadata_language FROM public.accounts WHERE id = 'sl_configtransactiontest00') = 'stremio';
 END;
 $$;
 

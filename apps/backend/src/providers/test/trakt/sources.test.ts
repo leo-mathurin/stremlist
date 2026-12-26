@@ -459,46 +459,14 @@ describe("Trakt reads", () => {
     expect(calls.at(-1)?.headers.get("Authorization")).toBe("Bearer token-1");
   });
 
-  it("reads up next as shows, oldest watched first", async () => {
-    route("GET /users/hidden/dropped", []);
-    route("GET /users/hidden/progress_watched", []);
-    route(
-      "GET /sync/progress/up_next",
-      pages([
-        [
-          {
-            show: pitt,
-            progress: {
-              aired: 30,
-              completed: 3,
-              last_watched_at: "2026-09-01T00:00:00.000Z",
-              next_episode: { season: 1, number: 4 },
-            },
-          },
-          {
-            show: mandalorian,
-            progress: {
-              aired: 24,
-              completed: 10,
-              last_watched_at: "2024-01-01T00:00:00.000Z",
-              next_episode: { season: 2, number: 3 },
-            },
-          },
-        ],
-      ]),
-    );
-    const entries = await fetchEntries("me/up-next", connection());
-    expect(entries.map((e) => [e.type, e.imdbId])).toEqual([
-      ["series", "tt8111088"],
-      ["series", "tt31938062"],
-    ]);
-  });
-
   describe("up next pagination, whose page count is a placeholder", () => {
     const started = (
       show: unknown,
       last_watched_at = "2026-09-01T00:00:00.000Z",
-    ) => ({ show, progress: { last_watched_at } });
+    ) => ({
+      show,
+      progress: { last_watched_at, next_episode: { season: 1, number: 4 } },
+    });
     const showNumber = (id: number) => ({
       title: `Show ${id}`,
       year: 2020,
@@ -533,9 +501,9 @@ describe("Trakt reads", () => {
       ];
       placeholderPages(1, (page) => all[page - 1] ?? []);
       const snapshot = await read();
-      expect(snapshot.entries.map((e) => e.imdbId)).toEqual([
-        "tt8111088",
-        "tt31938062",
+      expect(snapshot.entries.map((e) => [e.type, e.imdbId])).toEqual([
+        ["series", "tt8111088"],
+        ["series", "tt31938062"],
       ]);
       expect(snapshot.complete).toBe(true);
       expect(

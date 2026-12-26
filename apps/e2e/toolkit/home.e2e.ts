@@ -8,7 +8,6 @@ import {
   imdbUser,
   legacyConfiguration,
   resolved,
-  routeCreateAccount,
   routeResolve,
   saveButton,
   SAVE_NEW,
@@ -242,32 +241,6 @@ test("the Home field starts an empty setup or opens a pasted Addon URL", async (
   await expect(screen.getByText("Test catalog")).toBeVisible();
 });
 
-test("a returning v1 user who pastes their IMDb ID opens their install", async ({
-  app,
-  browser,
-  screen,
-}) => {
-  await captureConfig(browser, legacyConfiguration, imdbUser);
-  const created = await routeCreateAccount(browser);
-  for (const link of [
-    imdbUser,
-    `https://www.imdb.com/user/${imdbUser}/watchlist`,
-  ]) {
-    await app.open("/");
-    await screen.getByLabel(PASTE).fill(link);
-    await screen.getByRole("button", "Add this list").tap();
-    await expect(screen.getByText("Is this your Stremlist?")).toBeVisible();
-    await expect(browser).toHaveURL("/");
-    await screen.getByRole("button", "Open my Stremlist").tap();
-    await expect(browser).toHaveURL(`/configure?account=${imdbUser}`);
-    await expect(
-      screen.getByText(`Installed with IMDb user ID ${imdbUser}`),
-    ).toBeVisible();
-    await expect(screen.getByText("Test catalog")).toBeVisible();
-  }
-  expect(created).toEqual([]);
-});
-
 test("a p. handle opens the v1 install of its canonical IMDb ID", async ({
   app,
   browser,
@@ -281,6 +254,8 @@ test("a p. handle opens the v1 install of its canonical IMDb ID", async ({
   await app.open("/");
   await screen.getByLabel(PASTE).fill(profile);
   await screen.getByRole("button", "Add this list").tap();
+  await expect(screen.getByText("Is this your Stremlist?")).toBeVisible();
+  await expect(browser).toHaveURL("/");
   await screen.getByRole("button", "Open my Stremlist").tap();
   await expect(browser).toHaveURL(`/configure?account=${imdbUser}`);
   await expect(
@@ -348,20 +323,19 @@ test("a failed install check keeps the link on Home", async ({
   await expect(field).toHaveValue(imdbUser);
 });
 
-for (const key of ["p.example", "ls123456789"]) {
-  test(`a v1 Addon URL keyed by ${key} opens its install`, async ({
-    app,
-    browser,
-    screen,
-  }) => {
-    await captureConfig(browser, legacyConfiguration, key);
-    await app.open("/");
-    await screen
-      .getByLabel(PASTE)
-      .fill(`stremio://127.0.0.1:4314/${key}/manifest.json`);
-    await expect(screen.getByText("Addon URL detected")).toBeVisible();
-    await screen.getByRole("button", "Add this list").tap();
-    await expect(browser).toHaveURL(`/configure?account=${key}`);
-    await expect(screen.getByText("Test catalog")).toBeVisible();
-  });
-}
+test("a v1 Addon URL keyed by an IMDb list ID opens its install", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const key = "ls123456789";
+  await captureConfig(browser, legacyConfiguration, key);
+  await app.open("/");
+  await screen
+    .getByLabel(PASTE)
+    .fill(`stremio://127.0.0.1:4314/${key}/manifest.json`);
+  await expect(screen.getByText("Addon URL detected")).toBeVisible();
+  await screen.getByRole("button", "Add this list").tap();
+  await expect(browser).toHaveURL(`/configure?account=${key}`);
+  await expect(screen.getByText("Test catalog")).toBeVisible();
+});

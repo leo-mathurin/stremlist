@@ -315,6 +315,10 @@ test("a List whose Provider is not connected offers to connect it", async ({
   await captureConfig(browser, {
     ...configuration,
     lists: [row, traktWatchlist],
+    syncStatus: {
+      ...configuration.syncStatus,
+      [ids.trakt]: [syncedStatus("me/watchlist", 3, undefined, "trakt")],
+    },
   });
   const starts = await routeConnectStart(browser);
   await app.open(`/configure?account=${accountId}`);
@@ -525,6 +529,12 @@ test("each List that needs a Connection names its own Connect button", async ({
   await expect(screen.getByText("Not connected", { exact: true })).toHaveCount(
     2,
   );
+  await expect(
+    screen.getByText(
+      "Trakt is not connected, so this list does not show in Stremio.",
+      { exact: true },
+    ),
+  ).toHaveCount(2);
   await expectTexts(screen, ["2 lists need attention"]);
 
   await screen

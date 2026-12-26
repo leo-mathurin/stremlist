@@ -51,11 +51,6 @@ test("an expired Plex connection offers renewal in the provider and saved list",
   await expect(
     screen.getByRole("button", "Connect again for Plex Watchlist"),
   ).toBeVisible();
-  await expect(
-    screen.getByText(
-      /Plex grants account-wide access|Disconnect to revoke access/,
-    ),
-  ).toHaveCount(0);
 });
 
 test("a cancelled connect of a new setup creates no Account", async ({

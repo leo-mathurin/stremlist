@@ -76,8 +76,8 @@ describe("account List rules", () => {
     );
   });
 
-  it("puts each Source list in only one List", () => {
-    expect(accountListsProblem([WATCHLIST, merged(TRAKT, [WATCHLIST])])).toBe(
+  it("refuses the same Source list twice in one List", () => {
+    expect(accountListsProblem([merged(WATCHLIST, [TRAKT, WATCHLIST])])).toBe(
       "Each list can only be added once.",
     );
   });
@@ -126,12 +126,6 @@ describe("merge rules", () => {
     expect(listMergeProblem(merged(WATCHLIST, others.slice(0, -1)))).toBeNull();
     expect(listMergeProblem(merged(WATCHLIST, others))).toBe(
       `A catalog can merge at most ${MAX_SOURCES_PER_LIST} lists.`,
-    );
-  });
-
-  it("refuses the same Source list twice", () => {
-    expect(listMergeProblem(merged(WATCHLIST, [TRAKT, WATCHLIST]))).toBe(
-      "Each list can only be added once.",
     );
   });
 

@@ -95,7 +95,7 @@ for (const failure of ["private", "unknown", "offline"] as const) {
   }) => {
     await baseRoutes(browser);
     let recover = false;
-    const inputs = await routeResolve(browser, () =>
+    await routeResolve(browser, () =>
       recover
         ? resolved("imdb", imdbUser, "watchlist")
         : failure === "offline"
@@ -114,24 +114,22 @@ for (const failure of ["private", "unknown", "offline"] as const) {
     });
     await app.open("/configure");
     const field = screen.getByLabel(PASTE);
-    await field.fill("invalid");
-    await screen.getByRole("button", "Add", { exact: true }).tap();
-    await expect(
-      screen.getByText(/^We do not recognize this link\./),
-    ).toBeVisible();
-    expect(inputs).toHaveLength(0);
     await field.fill("ur9999999999999");
     await screen.getByRole("button", "Add", { exact: true }).tap();
     await expect(
       screen.getByText(
         failure === "private"
-          ? /^This IMDb watchlist is private/
+          ? "This IMDb watchlist is private. Make your watchlist public in your IMDb account settings."
           : failure === "unknown"
-            ? /^IMDb could not find this watchlist/
+            ? "IMDb could not find this watchlist. Check the link. The list may have been deleted."
             : "Could not check this link. Please try again in a moment.",
       ),
     ).toBeVisible();
+    await expect(screen.getByText("No lists yet")).toBeVisible();
     await expect(saveButton(screen, SAVE_NEW)).toBeDisabled();
+    await expect(
+      screen.getByRole("link", "Open Stremio Web"),
+    ).not.toBeVisible();
     recover = true;
     await field.fill("https://www.imdb.com/user/p.fixture/");
     await screen.getByRole("button", "Add", { exact: true }).tap();

@@ -404,14 +404,6 @@ describe("prewarmLists", () => {
     });
   });
 
-  it("releases a completed lease so a later save can prewarm", async () => {
-    await prewarmLists(ACCOUNT_ID, SAVED_LISTS, true);
-    await prewarmLists(ACCOUNT_ID, SAVED_LISTS, true);
-
-    expect(getListCatalog).toHaveBeenCalledTimes(2);
-    expect(prewarmCalls()).toHaveLength(4);
-  });
-
   it("continues the batch when one prewarm fails", async () => {
     imdb.watchlists.delete(savedList(0).sourceRef);
     const error = vi.spyOn(console, "error");

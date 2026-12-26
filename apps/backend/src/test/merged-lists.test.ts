@@ -512,16 +512,6 @@ describe("saving merged Lists", () => {
         "Top 250 TV Shows has only TV shows, so this list cannot show only movies.",
     },
     {
-      name: "a date sort with a Source list without dates",
-      lists: [
-        listBody(TRAKT_WATCHLIST, [JUSTWATCH_LIST], {
-          sortOption: "added_at-desc",
-        }),
-      ],
-      error:
-        "The JustWatch list does not give the date when each title was added, so this list cannot sort by date added.",
-    },
-    {
       name: "a Connection Source list without a Connection",
       lists: [
         listBody(TRAKT_WATCHLIST, [
@@ -529,19 +519,6 @@ describe("saving merged Lists", () => {
         ]),
       ],
       error: "Connect your Trakt account first.",
-    },
-    {
-      name: "more than 50 Source lists in the Account",
-      lists: Array.from({ length: 11 }, (_, list) =>
-        listBody(
-          { provider: "trakt", sourceRef: `users/u${list}/watchlist` },
-          Array.from({ length: 4 }, (_, i) => ({
-            provider: "trakt",
-            sourceRef: `users/u${list}/lists/l${i}`,
-          })),
-        ),
-      ),
-      error: "You can have at most 50 lists in total, merged lists included.",
     },
   ])("refuses $name", async ({ lists, error }) => {
     const res = await postConfig(lists);

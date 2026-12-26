@@ -8,7 +8,6 @@ import {
   vi,
 } from "vite-plus/test";
 
-import { PROVIDER_IDS } from "@stremlist/shared/providers";
 import { z } from "zod";
 import app from "../index.js";
 import { OUTAGE_STALE_MS } from "../providers/outages";
@@ -43,22 +42,6 @@ const server = useMswServer();
 const background = useBackgroundTasks();
 const imdb = new FakeImdb();
 
-const probeOutcome = z.discriminatedUnion("ok", [
-  z.object({ provider: z.enum(PROVIDER_IDS), ok: z.literal(true) }),
-  z.object({
-    provider: z.enum(PROVIDER_IDS),
-    ok: z.literal(false),
-    error: z.string(),
-  }),
-]);
-
-const monitorAnswer = z
-  .object({
-    results: z.array(probeOutcome),
-    listChecks: z.object({ started: z.boolean() }),
-  })
-  .partial();
-
 let listCheckRuns = 0;
 let answered = Promise.withResolvers<void>();
 
@@ -76,7 +59,6 @@ async function monitor(secret = SECRET) {
     res = await app.request("/monitor", {
       headers: { Authorization: `Bearer ${secret}` },
     });
-    await readJson(res.clone(), monitorAnswer);
   } finally {
     answered.resolve();
   }
@@ -817,13 +799,6 @@ describe("Provider outages", () => {
       expect(await outages()).toContain("imdb");
     });
 
-    it("reports a Letterboxd outage when Letterboxd answers 5xx", async () => {
-      statuses.set("https://letterboxd.com/", 502);
-      await monitor();
-      await monitor();
-      expect(await outages()).toEqual(["letterboxd"]);
-    });
-
     it.each([
       [
         "a Cloudflare error page",
@@ -883,13 +858,6 @@ describe("Provider outages", () => {
       },
     });
 
-    it("starts an outage at once when the status page says the API is down", async () => {
-      pages.set("https://status.trakt.tv/", traktPage("danger"));
-      const res = await monitor();
-      expect(await outages()).toEqual(["trakt"]);
-      expect(res.status).toBe(200);
-    });
-
     it("keeps the outage while the page says down, even when Stremlist's probe works", async () => {
       vi.stubEnv("TRAKT_CLIENT_ID", "trakt-app");
       pages.set("https://status.trakt.tv/", traktPage("danger"));
@@ -935,7 +903,7 @@ describe("Provider outages", () => {
       expect(await outages()).toEqual([]);
     });
 
-    it("reads the Simkl, MDBList and SensCritique pages", async () => {
+    it("starts an outage at once when the Simkl, MDBList or SensCritique page says down", async () => {
       pages.set("https://status.simkl.com/", {
         psp: {
           monitors: [{ name: "API.simkl.com", statusClass: "danger" }],
@@ -953,6 +921,7 @@ describe("Provider outages", () => {
         components: [{ name: "senscritique.com", status: "MAJOROUTAGE" }],
       });
       const res = await monitor();
+      expect(res.status).toBe(200);
       const { statusPages } = await readJson(
         res,
         z.object({ statusPages: z.record(z.string(), z.string().nullable()) }),

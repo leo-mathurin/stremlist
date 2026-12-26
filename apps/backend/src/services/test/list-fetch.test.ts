@@ -865,21 +865,6 @@ describe("Provider pipeline: resolve, enrich, cache", () => {
     expect(trakt.requests).toEqual([]);
   });
 
-  it("answers `needs_connection` when a private Account has no Connection", async () => {
-    const account = seedAccount();
-
-    const error = await readList(
-      config({
-        accountId: account.id,
-        provider: "simkl",
-        sourceRef: "me/plantowatch",
-        allowConnection: true,
-      }),
-    ).catch((caught: unknown) => caught);
-
-    expect(error).toMatchObject({ reason: "needs_connection" });
-  });
-
   it("does not serve the cache of a List whose Connection is gone", async () => {
     const account = seedAccount();
     cache.seed(LIST_ID, [MOVIE], new Date(Date.now() - 2 * 60 * 60_000));

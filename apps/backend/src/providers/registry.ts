@@ -1,4 +1,5 @@
 import type { ActionKind, ProviderId } from "@stremlist/shared/providers";
+import { PROVIDERS } from "@stremlist/shared/providers";
 import { bingersProvider } from "./bingers";
 import { imdbProvider } from "./imdb";
 import { justwatchProvider } from "./justwatch";
@@ -30,5 +31,5 @@ export function getProvider(id: ProviderId) {
 
 /** Whether the Provider supports this kind of Action. */
 export function supportsAction(id: ProviderId, kind: ActionKind) {
-  return getProvider(id).actions?.kinds.includes(kind) ?? false;
+  return PROVIDERS[id].actions.includes(kind);
 }

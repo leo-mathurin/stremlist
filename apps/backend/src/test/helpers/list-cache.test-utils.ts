@@ -2,7 +2,6 @@ import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
 import { randomUUID } from "node:crypto";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { connectionIdentitySchema } from "../../services/connection-identity";
 import type { ConnectionIdentity } from "../../services/connection-identity";
 import { clearPublicSourceReads } from "../../services/public-source-reads";
 import { forgetMemoryCache } from "../../services/list-cache";
@@ -29,11 +28,8 @@ function sourceKey(source?: CacheSource) {
 }
 
 const manifestSchema = z.object({
-  generation: z.string(),
   cachedAt: z.string(),
   catalogKey: z.string(),
-  source: z.string().optional(),
-  connection: connectionIdentitySchema.optional(),
 });
 
 const catalogSchema = z.object({ metas: z.array(z.custom<SourceMeta>()) });
@@ -96,21 +92,13 @@ function storedConnection(listId: string) {
 type BeforeWrite = (listId: string) => Promise<void>;
 
 class ListCacheStore {
-  private hook: BeforeWrite | null = null;
-
   readonly unwritable = {
     add: (listId: string) => {
       r2Unwritable.add(prefixOf(listId));
     },
-    has: (listId: string) => r2Unwritable.has(prefixOf(listId)),
   };
 
-  get beforeWrite() {
-    return this.hook;
-  }
-
   set beforeWrite(hook: BeforeWrite | null) {
-    this.hook = hook;
     r2Puts.before = hook
       ? (key) => {
           const listId = /^watchlists\/(.+)\/manifest\.json$/.exec(key)?.[1];
@@ -185,9 +173,6 @@ class ListCacheStore {
     return {
       data,
       cachedAt: new Date(manifest.cachedAt),
-      generation: manifest.generation,
-      source: manifest.source,
-      connection: manifest.connection,
     };
   }
 

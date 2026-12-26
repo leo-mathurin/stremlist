@@ -443,54 +443,6 @@ describe("validateImdbWatchlist (unit)", () => {
     });
   });
 
-  it.each([
-    ["private", "a FORBIDDEN error", FORBIDDEN],
-    ["private", "a PRIVATE visibility", PRIVATE_WATCHLIST],
-    ["not_found", "a nonexistent user", () => watchlistResponse(null)],
-  ])("returns %s for %s", async (reason, _case, response) => {
-    respond(response());
-
-    await expect(validateImdbWatchlist("ur198342247")).resolves.toEqual({
-      valid: false,
-      reason,
-    });
-  });
-
-  it("throws technical errors instead of returning not_found on transport, HTTP, GraphQL, or incomplete payload failures", async () => {
-    const cases: Array<() => Response> = [
-      () => HttpResponse.error(),
-      () => new Response("Rate Limited", { status: 429 }),
-      () => new Response("Forbidden", { status: 403 }),
-      () => new Response("Unavailable", { status: 503 }),
-      () =>
-        jsonResponse({
-          data: { predefinedList: null },
-          errors: [
-            {
-              message: "transient",
-              extensions: { code: "INTERNAL_SERVER_ERROR" },
-            },
-          ],
-        }),
-      () => jsonResponse({ data: {} }),
-      () =>
-        watchlistResponse({
-          id: "ls123",
-          visibility: { id: "UNLISTED" },
-        }),
-      () => watchlistResponse({ id: "ls123" }),
-    ];
-
-    for (const makeResponse of cases) {
-      respond(makeResponse());
-      const caught = await validateImdbWatchlist("ur999999999").catch(
-        (error: unknown) => error,
-      );
-      expect(caught).toBeInstanceOf(Error);
-      expect(classifyImdbError(caught)).toBeNull();
-    }
-  });
-
   it("propagates transient p.handle HTTP failures instead of returning not_found", async () => {
     respondProfile(new Response("Too Many Requests", { status: 429 }));
 

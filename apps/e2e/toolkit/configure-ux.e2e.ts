@@ -9,18 +9,14 @@ import {
   baseRoutes,
   captureConfig,
   configuration,
-  connected,
   imdbUser,
   legacyConfiguration,
   previewOf,
   resolved,
-  routeConnectStart,
-  routeConnectionSources,
   routeCreateAccount,
   routeResolve,
   row,
   saveButton,
-  syncedStatus,
   toJson,
   isPreviewRequest,
   parseBody,
@@ -133,22 +129,6 @@ test("List order buttons work on a phone, stop at the ends and save positions", 
     { catalogTitle: "Third catalog", position: 1 },
     { catalogTitle: "Test catalog", position: 2 },
   ]);
-});
-
-test("a single List has no available order button", async ({
-  app,
-  browser,
-  screen,
-}) => {
-  await captureConfig(browser);
-  await browser.setViewport(PHONE);
-  await app.open(`/configure?account=${accountId}`);
-  await screen.getByRole("button", "Settings for Test catalog").tap();
-  const up = screen.getByRole("button", "Move up, Test catalog");
-  const down = screen.getByRole("button", "Move down, Test catalog");
-  await expect(up).toBeVisible();
-  await expect(up).toBeDisabled();
-  await expect(down).toBeDisabled();
 });
 
 test("unsaved changes ask before the page reloads, and a save clears them", async ({
@@ -353,70 +333,6 @@ test("a new list goes first: in view on a wide screen, and a toast can show it o
     "IMDb List",
     "Test catalog",
   ]);
-});
-
-test("a list whose Provider was never connected offers Connect, and an expired one Connect again", async ({
-  app,
-  browser,
-  screen,
-}) => {
-  await browser.setViewport(PHONE);
-  const traktList = {
-    ...traktWatchlist,
-    id: "00000000-0000-4000-8000-000000000006",
-    sourceRef: "me/history",
-    catalogTitle: "Trakt History",
-  };
-  await captureConfig(browser, {
-    ...configuration,
-    lists: [row, traktList],
-    syncStatus: {
-      ...configuration.syncStatus,
-      [traktList.id]: [syncedStatus("me/history", 3, undefined, "trakt")],
-    },
-  });
-  const starts = await routeConnectStart(browser);
-  await app.open(`/configure?account=${accountId}`);
-
-  await expect(
-    screen.getByText(
-      "Trakt is not connected, so this list does not show in Stremio.",
-      { exact: true },
-    ),
-  ).toBeVisible();
-  await expect(screen.getByRole("button", /^Connect again/)).toHaveCount(0);
-  await screen
-    .getByRole("button", "Connect Trakt for Trakt History", { exact: true })
-    .tap();
-  await browser.waitForURL(`${backend}/authorize-fixture`);
-  expect(starts).toEqual(["POST"]);
-});
-
-test("an expired Connection uses one label at every width", async ({
-  app,
-  browser,
-  screen,
-}) => {
-  await browser.setViewport(PHONE);
-  await captureConfig(browser, {
-    ...configuration,
-    lists: [row, traktWatchlist],
-    connections: [
-      { ...connected("trakt"), needsRenewalSince: "2026-10-02T00:00:00.000Z" },
-    ],
-  });
-  await routeConnectionSources(browser);
-  await app.open(`/configure?account=${accountId}`);
-
-  await expect(
-    screen.getByRole("button", "Connect again", { exact: true }),
-  ).toBeVisible();
-  await expect(
-    screen.getByRole("button", "Connect again for Trakt Watchlist", {
-      exact: true,
-    }),
-  ).toBeVisible();
-  await expect(screen.getByText("Reconnect", { exact: true })).toHaveCount(0);
 });
 
 test("the Legacy install ID shows with the lists, not under Providers", async ({

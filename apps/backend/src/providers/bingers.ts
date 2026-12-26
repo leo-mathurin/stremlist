@@ -875,7 +875,6 @@ export const bingersProvider: ProviderAdapter = {
   resolverStrategies: [tmdbExternalIdsStrategy],
 
   actions: {
-    kinds: ["watchlist", "watched"],
     getMembership,
     perform,
     affectedSources(intent) {

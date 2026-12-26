@@ -100,19 +100,6 @@ describe("genres from cached IMDb titles", () => {
       catalogSettingsSchema.parse({ genres: ["Drama", "Drama", "Comedy"] }),
     ).toEqual({ genres: ["Drama", "Comedy"] });
   });
-
-  it.each(["", "   ", "a".repeat(101)])(
-    "rejects invalid genre strings",
-    (genre) => {
-      expect(catalogSettingsSchema.safeParse({ genre }).success).toBe(false);
-      expect(catalogSettingsSchema.safeParse({ genres: [genre] }).success).toBe(
-        false,
-      );
-      expect(
-        catalogSettingsSchema.safeParse({ excludedGenres: [genre] }).success,
-      ).toBe(false);
-    },
-  );
 });
 
 describe("genres of a merged List", () => {

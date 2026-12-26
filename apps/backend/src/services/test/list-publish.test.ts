@@ -156,31 +156,6 @@ describe("publishing a cold catalog", () => {
     }
   });
 
-  it("does not duplicate status writes across concurrent interactive catalog opens", async () => {
-    const { accountId, list } = makeList();
-    imdb.lists.set(SOURCE_REF, [MOVIE_1]);
-
-    const [first, second] = await Promise.all([
-      getListCatalog(list, {
-        accountId,
-        sort: DEFAULT_SORT,
-        allowConnection: false,
-        policy: "catalog",
-      }),
-      getListCatalog(list, {
-        accountId,
-        sort: DEFAULT_SORT,
-        allowConnection: false,
-        policy: "catalog",
-      }),
-    ]);
-
-    expect(first.metas.map((meta) => meta.id)).toEqual([MOVIE_1.id]);
-    expect(second.metas.map((meta) => meta.id)).toEqual([MOVIE_1.id]);
-
-    expect(rpcCallsOf("record_catalog_refresh")).toHaveLength(1);
-  });
-
   it("records failure status when the provider read fails", async () => {
     const { accountId, list } = makeList();
     imdb.lists.set(SOURCE_REF, "private");

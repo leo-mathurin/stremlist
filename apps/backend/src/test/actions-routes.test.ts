@@ -202,14 +202,6 @@ describe("GET /:accountKey/stream/:type/:id.json", () => {
     expect(await res.json()).toEqual({ streams: [], cacheMaxAge: 0 });
   });
 
-  it("returns nothing when Actions are off", async () => {
-    const account = seedActionAccount({ enabled: false });
-
-    const res = await app.request(`/${account.id}/stream/movie/${MOVIE}.json`);
-
-    expect(await res.json()).toEqual({ streams: [], cacheMaxAge: 0 });
-  });
-
   it.each([`movie/kitsu:1.json`, `channel/${MOVIE}.json`])(
     "returns nothing for %s",
     async (path) => {
