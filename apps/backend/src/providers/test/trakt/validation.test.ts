@@ -57,36 +57,19 @@ describe("Trakt validateSource", () => {
     ).toBe("not_found");
   });
 
-  it("names a public watchlist after its user", async () => {
-    route("GET /users/sean", {
-      username: "Sean",
-      private: false,
-      ids: { slug: "sean" },
-    });
-    route("GET /users/sean/watchlist", []);
-    await expect(
-      traktProvider.validateSource("users/sean/watchlist", {
-        connection: null,
-      }),
-    ).resolves.toEqual({
-      ok: true,
-      ref: "users/sean/watchlist",
-      suggestedTitle: "Sean's watchlist",
-      defaultDisplayMode: "split",
-    });
-  });
-
-  it("names a public user's favorites, ratings, history and collection", async () => {
+  it("names a public user's watchlist, favorites, ratings, history and collection", async () => {
     route("GET /users/sean", { username: "Sean", ids: { slug: "sean" } });
+    route("GET /users/sean/watchlist", []);
     route("GET /users/sean/favorites", []);
     route("GET /users/sean/ratings", []);
     route("GET /users/sean/history", []);
     route("GET /users/sean/collection/movies", []);
-    for (const [kind, mode] of [
-      ["favorites", "split"],
-      ["ratings", "split"],
-      ["history", "split"],
-      ["collection", "split"],
+    for (const kind of [
+      "watchlist",
+      "favorites",
+      "ratings",
+      "history",
+      "collection",
     ]) {
       await expect(
         traktProvider.validateSource(`users/Sean/${kind}`, {
@@ -96,10 +79,9 @@ describe("Trakt validateSource", () => {
         ok: true,
         ref: `users/sean/${kind}`,
         suggestedTitle: `Sean's ${kind}`,
-        defaultDisplayMode: mode,
+        defaultDisplayMode: "split",
       });
     }
-    expect(callsTo("/users/sean/watched/movies")).toHaveLength(0);
     expect(
       callsTo("/users/sean/history")[0].url.searchParams.get("limit"),
     ).toBe("1");

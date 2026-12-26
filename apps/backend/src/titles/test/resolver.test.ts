@@ -89,7 +89,6 @@ function cacheRow(externalId: string) {
 beforeEach(() => {
   db.reset();
   resetRpc();
-  vi.spyOn(console, "error");
 });
 
 describe("resolveEntries", () => {

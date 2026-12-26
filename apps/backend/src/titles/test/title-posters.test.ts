@@ -12,8 +12,7 @@ import { untilSettled } from "../../test/helpers/clock.test-utils";
 import { db, resetRpc } from "../../test/helpers/mock-supabase";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { withReadPriority } from "../../providers/read-priority";
-import { findPosters, resetPosterMemory } from "../title-posters";
-import { resetTvdbToken } from "../tvdb";
+import { findPosters } from "../title-posters";
 
 const server = useMswServer();
 const background = useBackgroundTasks();
@@ -42,8 +41,6 @@ beforeEach(() => {
   tmdbFinds = [];
   db.reset();
   resetRpc();
-  resetPosterMemory();
-  resetTvdbToken();
   vi.stubEnv("TMDB_API_KEY", "test-tmdb-key");
 });
 

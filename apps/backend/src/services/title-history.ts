@@ -48,7 +48,7 @@ export function forgetHistorySyncMarks() {
   lastSeenSyncAt.clear();
 }
 
-const historySchema = z.object({
+export const historySchema = z.object({
   version: z.literal(HISTORY_FORMAT_VERSION),
   source: z.string(),
   baselineAt: z.string(),
