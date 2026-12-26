@@ -129,8 +129,8 @@ async function selectServer(get: Reader, server: Server) {
   }
   if (denied) throw denied;
   throw new SourceUnavailableError(
-    "unavailable",
-    "This Plex Media Server needs a secure remote connection",
+    "plex_server_unreachable",
+    "Cannot reach this Plex Media Server",
     { cause: failure },
   );
 }
