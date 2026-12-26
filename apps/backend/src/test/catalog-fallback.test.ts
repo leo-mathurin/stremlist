@@ -665,7 +665,7 @@ describe("catalog access through Account IDs and Legacy aliases", () => {
 });
 
 describe("information cards for Lists that cannot be read", () => {
-  it("drops cached Plex titles after a denied read, keeping fallback only while access is uncertain", async () => {
+  function seedPlexList(sourceRef: string) {
     const { id } = seedAccount();
     seedConnection(id, "plex", {
       accessToken: JSON.stringify({
@@ -673,8 +673,54 @@ describe("information cards for Lists that cannot be read", () => {
         token: "test-device",
       }),
     });
-    const sourceRef = "users/test/lists/abcd";
     seedList(id, { id: UUID_1, provider: "plex", source_ref: sourceRef });
+    return id;
+  }
+
+  it("explains an unreachable Plex server unless searching or a saved copy exists", async () => {
+    const sourceRef = "servers/server/library/1";
+    const key = seedPlexList(sourceRef);
+    const origin = "https://8-8-8-8." + "a".repeat(32) + ".plex.direct:8443";
+    server.use(
+      http.get("https://plex.tv/api/v2/resources", () =>
+        HttpResponse.json([
+          {
+            name: "Server",
+            clientIdentifier: "server",
+            provides: "server",
+            accessToken: "server-token",
+            connections: [{ uri: origin, relay: false, local: false }],
+          },
+        ]),
+      ),
+      http.get(origin + "/identity", () => HttpResponse.error()),
+    );
+
+    const { res, body } = await catalog(".json", { key });
+    expect(res.status).toBe(200);
+    expect(body.metas).toMatchObject([
+      {
+        name: "⚠️ Stremlist cannot reach this Plex Media Server",
+        description:
+          "Check that the server is running and Remote Access is enabled in Plex.",
+      },
+    ]);
+    const search = await catalog("/search=alien.json", { key });
+    expect(search.res.status).toBe(200);
+    expect(search.body.metas).toEqual([]);
+
+    cache.seed(UUID_1, [CACHED_MOVIE], twoDaysAgo(), {
+      provider: "plex",
+      sourceRef,
+    });
+    expect(ids((await catalog(".json", { key })).body)).toEqual([
+      CACHED_MOVIE.id,
+    ]);
+  });
+
+  it("drops cached Plex titles after a denied read, keeping fallback only while access is uncertain", async () => {
+    const sourceRef = "users/test/lists/abcd";
+    const id = seedPlexList(sourceRef);
     cache.seed(UUID_1, [CACHED_MOVIE], twoDaysAgo(), {
       provider: "plex",
       sourceRef,

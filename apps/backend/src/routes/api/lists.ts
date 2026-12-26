@@ -9,6 +9,7 @@ import { MAX_SOURCES_PER_ACCOUNT } from "@stremlist/shared/list-merge";
 import { Hono } from "hono";
 import { z } from "zod";
 import { listBody } from "../../services/account-config";
+import type { AccountAccess } from "../../services/accounts";
 import { resolveAccountKey } from "../../services/accounts";
 import { newTitlesSettingsSchema } from "../../services/catalog-settings";
 import {
@@ -67,6 +68,12 @@ async function previewAccess(accountKey: string | undefined) {
   return accountKey ? resolveAccountKey(accountKey) : null;
 }
 
+function lastFetchedTimestamp(access: AccountAccess | null) {
+  const value = access?.account.lastFetchedAt;
+  const time = value ? Date.parse(value) : Number.NaN;
+  return Number.isFinite(time) ? time : null;
+}
+
 /** Source lists and Lists before they are saved. */
 const lists = new Hono()
   .post(
@@ -103,7 +110,9 @@ const lists = new Hono()
         ...list,
         connectionAccountId:
           access?.via === "private" ? access.account.id : null,
+        accountId: access?.account.id ?? null,
         ticket: ticket ?? null,
+        minFetchedAt: lastFetchedTimestamp(access),
       }),
     );
   })
@@ -122,7 +131,9 @@ const lists = new Hono()
           ...request,
           connectionAccountId:
             access?.via === "private" ? access.account.id : null,
+          accountId: access?.account.id ?? null,
           ticket: ticket ?? null,
+          minFetchedAt: lastFetchedTimestamp(access),
         }),
       );
     },

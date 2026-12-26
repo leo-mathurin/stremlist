@@ -158,13 +158,25 @@ export function sharedRead<T>(
   reads: Map<string, SharedRead<T>>,
   key: string,
   read: () => Promise<T>,
-  { forceRefresh = false, maxAgeMs = CDN_MAX_AGE_MS } = {},
+  {
+    forceRefresh = false,
+    minFetchedAt,
+    maxAgeMs = CDN_MAX_AGE_MS,
+  }: { forceRefresh?: boolean; minFetchedAt?: number; maxAgeMs?: number } = {},
 ) {
   const previous = reads.get(key);
-  if (previous && !forceRefresh && Date.now() - previous.at < maxAgeMs) {
+  if (
+    previous &&
+    !forceRefresh &&
+    (minFetchedAt === undefined || previous.at >= minFetchedAt) &&
+    Date.now() - previous.at < maxAgeMs
+  ) {
     return previous.value;
   }
-  const current = { at: Date.now(), value: read() };
+  const current = {
+    at: Math.max(Date.now(), minFetchedAt ?? 0),
+    value: read(),
+  };
   reads.set(key, current);
   current.value.catch(() => {
     if (reads.get(key) === current) reads.delete(key);
@@ -198,13 +210,18 @@ export async function genreExists(ref: string) {
 }
 
 /** A chart in Simkl's rank order, from Simkl's CDN, with no token. */
-export async function readTrending(ref: string, forceRefresh = false) {
+export async function readTrending(
+  ref: string,
+  forceRefresh = false,
+  minFetchedAt?: number,
+) {
   const file = chartFile(ref);
   if (!file) {
     throw new SourceUnavailableError("not_found", `Unknown Simkl chart ${ref}`);
   }
   const entries = await sharedRead(reads, file.path, () => readFile(file), {
     forceRefresh,
+    minFetchedAt,
   });
   return { entries: structuredClone(entries), complete: true };
 }

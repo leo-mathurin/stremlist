@@ -238,6 +238,8 @@ export interface ConnectionAccess {
 export interface ProviderContext {
   /** A user-requested refresh must revalidate cached public Provider pages. */
   forceRefresh?: boolean;
+  /** Ignore adapter-local cached reads older than this epoch timestamp (ms). */
+  minFetchedAt?: number;
   /** Read only the first page in added_at order (asc or desc) when supported. */
   firstPage?: { reverse: boolean };
   /**

@@ -17,6 +17,14 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
+env:
+  # `supabase start -x` does not run these services, but it still pulls their
+  # images and runs their migrations on a new database (about 35 s). The app
+  # uses only the public schema.
+  SUPABASE_AUTH_ENABLED: "false"
+  SUPABASE_REALTIME_ENABLED: "false"
+  SUPABASE_STORAGE_ENABLED: "false"
+
 jobs:
   checks:
     name: Lint, types, build & test
@@ -179,7 +187,7 @@ jobs:
           fi
 
   e2e:
-    name: ${{ matrix.suite == 'tvdb' && 'TheTVDB (live)' || format('E2E ({0} {1}/2)', matrix.suite, matrix.shard) }}
+    name: ${{ matrix.suite == 'tvdb' && 'TheTVDB (live)' || format('E2E (toolkit {0}/2)', matrix.shard) }}
     # An upstream outage must not block the deterministic suites.
     continue-on-error: ${{ matrix.suite == 'tvdb' }}
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
@@ -188,24 +196,31 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: [integration, toolkit]
-        shard: [1, 2]
         include:
+          - suite: toolkit
+            shard: 1
+          - suite: toolkit
+            shard: 2
           - suite: tvdb
+    # The integration job repeats the steps that have an anchor (&).
     steps:
-      - uses: actions/checkout@v4
+      - &checkout
+        uses: actions/checkout@v4
 
-      - uses: ./.github/actions/setup
+      - &toolchain
+        uses: ./.github/actions/setup
         with:
           supabase: ${{ matrix.suite != 'toolkit' }}
 
-      - name: Cache Chromium
+      - &chromium-cache
+        name: Cache Chromium
         uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: e2e-chromium-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/e2e/package.json') }}
 
-      - name: Install dependencies and Chromium
+      - &install
+        name: Install dependencies and Chromium
         id: install
         background: true
         run: |
@@ -213,7 +228,8 @@ jobs:
           # The runner image already has the system libraries of Chromium.
           bun run --cwd apps/e2e e2e-web install chromium
 
-      - name: Start local R2-compatible store
+      - &r2
+        name: Start local R2-compatible store
         if: matrix.suite != 'toolkit'
         run: |
           docker run --rm -d --name stremlist-e2e-r2 \
@@ -222,7 +238,8 @@ jobs:
             -e RUSTFS_SECRET_KEY=stremlist-e2e-secret \
             rustfs/rustfs:1.0.1 /data
 
-      - name: Start local Supabase (db + REST only)
+      - &supabase
+        name: Start local Supabase (db + REST only)
         if: matrix.suite != 'toolkit'
         run: supabase start -x gotrue,realtime,storage-api,imgproxy,studio,edge-runtime,logflare,vector,supavisor,mailpit,postgres-meta
 
@@ -231,10 +248,6 @@ jobs:
       - name: Replay recorded UI tests
         if: matrix.suite == 'toolkit'
         run: bun run test:toolkit:replay --shard ${{ matrix.shard }}/2
-
-      - name: Run E2E integration tests
-        if: matrix.suite == 'integration'
-        run: bun run --filter @stremlist/e2e test:e2e --exclude-tag live-tvdb --shard ${{ matrix.shard }}/2
 
       - name: Verify TheTVDB posters with the live API
         if: matrix.suite == 'tvdb' && github.event.pull_request.head.repo.fork != true && github.actor != 'dependabot[bot]'
@@ -249,16 +262,78 @@ jobs:
           bun run --filter @stremlist/e2e test:e2e --tag live-tvdb
 
       - name: Upload E2E report
-        if: always() && matrix.suite != 'tvdb'
+        if: always() && matrix.suite == 'toolkit'
         uses: actions/upload-artifact@v4
         with:
-          name: e2e-${{ matrix.suite }}-${{ matrix.shard }}
+          name: e2e-toolkit-${{ matrix.shard }}
           include-hidden-files: true
           path: |
-            ${{ matrix.suite == 'toolkit' && 'apps/e2e/.e2e/report.json' || 'apps/e2e/test-results/integration/report.json' }}
-            ${{ matrix.suite == 'toolkit' && 'apps/e2e/.e2e/artifacts' || 'apps/e2e/test-results/integration/artifacts' }}
+            apps/e2e/.e2e/report.json
+            apps/e2e/.e2e/artifacts
           if-no-files-found: ignore
           retention-days: 7
+
+  integration:
+    name: E2E (integration ${{ matrix.shard }}/${{ strategy.job-total }})
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5]
+    steps:
+      - *checkout
+      - *toolchain
+      - *chromium-cache
+      - *install
+      - *r2
+      - *supabase
+      - wait: install
+
+      - name: Run E2E integration tests
+        run: |
+          files="$(bun apps/e2e/integration-shards.ts ${{ matrix.shard }}/${{ strategy.job-total }})"
+          # Unquoted: one argument for each file.
+          bun run --filter @stremlist/e2e test:e2e --exclude-tag live-tvdb $files
+
+      - name: Upload E2E report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-integration-${{ matrix.shard }}
+          include-hidden-files: true
+          path: |
+            apps/e2e/test-results/integration/report.json
+            apps/e2e/test-results/integration/artifacts
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # The required check of main. Its name stays the same when the number of
+  # shards changes. GitHub accepts a skipped required check, so this job also
+  # runs after a failed or cancelled shard.
+  integration-result:
+    name: E2E integration
+    needs: integration
+    if: always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    steps:
+      # GitHub can give `success` for the whole matrix when no runner took one
+      # shard (github.com/orgs/community/discussions/211624), so read each one.
+      - name: Require every integration shard
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RESULT: ${{ needs.integration.result }}
+        run: |
+          echo "Integration shards: $RESULT"
+          test "$RESULT" = success
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("E2E (integration ")) | "\(.conclusion) \(.name)"' | tee shards.txt
+          test -s shards.txt
+          ! grep -v '^success ' shards.txt
 
   version-bump:
     name: Auto version bump

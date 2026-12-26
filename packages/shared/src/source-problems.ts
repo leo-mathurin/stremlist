@@ -14,6 +14,7 @@ export const SOURCE_PROBLEM_REASONS = [
   "coming_soon",
   "premium_only",
   "not_titles",
+  "plex_server_unreachable",
   "unavailable",
 ] as const;
 
@@ -141,6 +142,11 @@ export function sourceProblemCopy(
       return {
         title: `${label} is coming soon`,
         fix: `Stremlist cannot read ${label} lists yet.`,
+      } satisfies SourceProblemCopy;
+    case "plex_server_unreachable":
+      return {
+        title: "Stremlist cannot reach this Plex Media Server",
+        fix: "Check that the server is running and Remote Access is enabled in Plex.",
       } satisfies SourceProblemCopy;
     case "unavailable":
       return {
