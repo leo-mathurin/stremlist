@@ -9,6 +9,7 @@ import {
   readJsonVersion,
   writeJson,
 } from "../lib/r2-json";
+import { LruCache } from "../lib/lru";
 
 const HISTORY_FORMAT_VERSION = 1;
 
@@ -28,10 +29,10 @@ export const HISTORY_KEEPALIVE_MS = 15 * 24 * 60 * 60_000;
 const MAX_WRITE_ATTEMPTS = 4;
 const MAX_SEEN_SYNC_MARKS = 2000;
 
-const lastSeenSyncAt = new Map<
+const lastSeenSyncAt = new LruCache<
   string,
   { baselineAt: string; lastSyncAtMs: number }
->();
+>({ maxEntries: MAX_SEEN_SYNC_MARKS });
 
 function rememberSync(key: string, baselineAt: string, syncedAtMs: number) {
   const existing = lastSeenSyncAt.get(key);
@@ -39,13 +40,7 @@ function rememberSync(key: string, baselineAt: string, syncedAtMs: number) {
     existing && existing.baselineAt === baselineAt
       ? Math.max(existing.lastSyncAtMs, syncedAtMs)
       : syncedAtMs;
-  lastSeenSyncAt.delete(key);
   lastSeenSyncAt.set(key, { baselineAt, lastSyncAtMs });
-  while (lastSeenSyncAt.size > MAX_SEEN_SYNC_MARKS) {
-    const oldest = lastSeenSyncAt.keys().next().value;
-    if (!oldest) break;
-    lastSeenSyncAt.delete(oldest);
-  }
 }
 
 /** Test hook: forget the in-memory synchronization watermarks. */
@@ -100,16 +95,6 @@ export function accountHistoryPrefix(accountId: string) {
   return `history/${accountId}/`;
 }
 
-function sameConnection(
-  a: HistoryConnection | null,
-  b: HistoryConnection | null,
-) {
-  if (!a || !b) return a === b;
-  return (
-    a.user === b.user && Date.parse(a.connectedAt) === Date.parse(b.connectedAt)
-  );
-}
-
 /**
  * Whether a stored history may still be used: a Connection-only one only
  * while the same Connection exists (`current`).
@@ -121,7 +106,13 @@ export function historyApplies(
 ) {
   if (history.source !== sourceKey(source)) return false;
   if (!sourceRequiresConnection(source.provider, source.sourceRef)) return true;
-  return current !== null && sameConnection(history.connection, current);
+  const stored = history.connection;
+  return (
+    stored !== null &&
+    current !== null &&
+    stored.user === current.user &&
+    Date.parse(stored.connectedAt) === Date.parse(current.connectedAt)
+  );
 }
 
 function uniqueEntries(entries: KeyedEntry[]) {
@@ -136,12 +127,6 @@ function uniqueEntries(entries: KeyedEntry[]) {
     }
   }
   return unique;
-}
-
-interface SynchronizationResult {
-  history: SourceHistory;
-  added: number;
-  changed: boolean;
 }
 
 /**
@@ -171,10 +156,10 @@ export function applySynchronization(
         entries: Object.fromEntries(
           [...current].map(([key, imdbId]) => [key, [imdbId, null, null]]),
         ),
-      },
+      } satisfies SourceHistory,
       added: 0,
       changed: true,
-    } satisfies SynchronizationResult;
+    };
   }
   if (syncedAt.getTime() <= Date.parse(previous.lastSyncAt)) return null;
 
@@ -209,7 +194,7 @@ export function applySynchronization(
     history: { ...previous, lastSyncAt: at, entries: next },
     added,
     changed,
-  } satisfies SynchronizationResult;
+  };
 }
 
 interface NewTitle {
@@ -293,19 +278,14 @@ function compareDetections(a: TitleInSource, b: TitleInSource) {
   );
 }
 
-interface StoredVersion {
-  history: SourceHistory | null;
-  etag: string | null;
-}
-
 async function readStored(key: string) {
   const stored = await readJsonVersion(key);
-  if (!stored) return { history: null, etag: null } satisfies StoredVersion;
+  if (!stored) return { history: null, etag: null };
   const parsed = historySchema.safeParse(stored.value);
   return {
     history: parsed.success ? parsed.data : null,
     etag: stored.etag ?? null,
-  } satisfies StoredVersion;
+  };
 }
 
 /** The stored history of a Source list, or null. Errors throw. */

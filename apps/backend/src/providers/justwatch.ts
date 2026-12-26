@@ -28,9 +28,6 @@ const LIST_QUERY = `
     node(id: $id) {
       __typename
       ... on GenericTitleList {
-        id
-        type
-        visibility
         name
         content(country: $country, language: $language) { name }
         titles(
@@ -40,7 +37,6 @@ const LIST_QUERY = `
           sortBy: NATURAL
           filter: { includeTitlesWithoutUrl: true }
         ) {
-          totalCount
           pageInfo { hasNextPage endCursor }
           edges {
             node {
