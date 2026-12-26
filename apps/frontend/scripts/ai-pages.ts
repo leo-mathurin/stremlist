@@ -1,5 +1,6 @@
 import type { ServerResponse } from "node:http";
 import type { Plugin, ViteDevServer } from "vite";
+import { EARLY_INPUT_SCRIPT } from "../src/lib/early-input";
 import { SITE } from "../src/content/site";
 import { canPreloadUnasked } from "../src/lib/page-loading";
 import { headTags } from "../src/lib/seo";
@@ -7,6 +8,7 @@ import {
   aiRequestPath,
   handleAiRequest,
   htmlHeaders,
+  opensAccount,
 } from "../src/lib/md/http";
 import { getMarkdownPage, listMarkdownRoutes } from "../src/lib/md/registry";
 
@@ -122,6 +124,31 @@ export function preloadPage(
   return html.replace("</head>", () => `  ${links.join("\n    ")}\n  </head>`);
 }
 
+const EMPTY_ROOT = '<div id="root"></div>';
+const STYLESHEET = /<link rel="stylesheet"[^>]* href="\/([^"]+\.css)">/;
+
+/**
+ * Puts the rendered page and its styles in the HTML, so the page shows with
+ * its first download and before its JavaScript.
+ */
+export function prerenderedHtml(
+  html: string,
+  markup: string,
+  readAsset: (fileName: string) => string,
+) {
+  const stylesheet = STYLESHEET.exec(html);
+  if (!html.includes(EMPTY_ROOT) || !stylesheet || !markup.includes("<h1"))
+    throw new Error("A public page could not be put in its HTML.");
+  const styles = readAsset(stylesheet[1]);
+  return html
+    .replace(stylesheet[0], () => `<style>${styles}</style>`)
+    .replace(
+      EMPTY_ROOT,
+      () =>
+        `<script>${EARLY_INPUT_SCRIPT}</script>\n    <div id="root">${markup}</div>`,
+    );
+}
+
 async function sendAiResponse(
   request: Request,
   backendUrl: string,
@@ -133,7 +160,10 @@ async function sendAiResponse(
   res.end(Buffer.from(await response.arrayBuffer()));
 }
 
-export function aiPages(backendUrl: string) {
+export function aiPages(
+  backendUrl: string,
+  loadRenderer: () => Promise<(path: string) => Promise<string>>,
+) {
   const configure = (
     server: Pick<ViteDevServer, "middlewares">,
     built = false,
@@ -154,7 +184,8 @@ export function aiPages(backendUrl: string) {
         res.setHeader(key, value);
       if (built) {
         const page = getMarkdownPage(url.pathname);
-        if (page)
+        if (page && opensAccount(url)) req.url = "/configure/index.html";
+        else if (page)
           req.url =
             page.path === "/" ? "/index.html" : `${page.path}/index.html`;
         else if (url.pathname === "/configure")
@@ -179,24 +210,33 @@ export function aiPages(backendUrl: string) {
     },
     generateBundle: {
       order: "post",
-      handler(_options, bundle) {
+      async handler(_options, bundle) {
         const index = bundle["index.html"];
         if (index?.type !== "asset" || typeof index.source !== "string")
           throw new Error("Missing frontend index.html");
         const template = index.source;
         const outputs = Object.values(bundle);
-        index.source = preloadPage(pageHtml(template, "/"), "/", outputs);
+        const render = await loadRenderer();
+        const readAsset = (fileName: string) => {
+          const asset = bundle[fileName];
+          if (asset?.type !== "asset")
+            throw new Error(`Missing frontend asset ${fileName}`);
+          return asset.source.toString();
+        };
+        const pageWithContent = async (path: string) =>
+          prerenderedHtml(
+            preloadPage(pageHtml(template, path), path, outputs),
+            await render(path),
+            readAsset,
+          );
+        index.source = await pageWithContent("/");
         for (const page of listMarkdownRoutes().filter(
           (page) => page.path !== "/",
         )) {
           this.emitFile({
             type: "asset",
             fileName: `${page.path.slice(1)}/index.html`,
-            source: preloadPage(
-              pageHtml(template, page.path),
-              page.path,
-              outputs,
-            ),
+            source: await pageWithContent(page.path),
           });
         }
         this.emitFile({

@@ -269,6 +269,48 @@ describe("resolveEntries", () => {
     expect(postgrestRequests).toHaveLength(3);
   });
 
+  it("shrinks overlapping batches after a 414 without skipping IDs", async () => {
+    server.use(
+      http.get("*/rest/v1/title_id_map", ({ request }) => {
+        const ids = new URL(request.url).searchParams.get("external_id") ?? "";
+        return ids.split(",").length > 60
+          ? new HttpResponse(null, { status: 414 })
+          : undefined;
+      }),
+    );
+    const ids = Array.from({ length: 1_500 }, (_, index) => index + 1);
+    for (const id of ids) seedCache(String(id), { imdb_id: tt(id) });
+
+    const result = await resolveEntries(adapter([]), ids.map(tmdb));
+
+    expect(imdbIds(result)).toEqual(ids.map(tt));
+  });
+
+  it("keeps the other batches when one cache read fails", async () => {
+    const ids = Array.from({ length: 1_000 }, (_, index) => index + 1);
+    for (const id of ids) seedCache(String(id), { imdb_id: tt(id) });
+    const failing = ids.map(String).sort().slice(200, 400);
+    server.use(
+      http.get("*/rest/v1/title_id_map", ({ request }) =>
+        new URL(request.url).searchParams.get("external_id") ===
+        `in.(${failing.join(",")})`
+          ? HttpResponse.json({ message: "timeout" }, { status: 500 })
+          : undefined,
+      ),
+    );
+
+    const result = await resolveEntries(adapter([]), ids.map(tmdb));
+
+    expect(imdbIds(result)).toEqual(
+      ids.filter((id) => !failing.includes(String(id))).map(tt),
+    );
+    expect(result.unresolvedEntries).toHaveLength(200);
+    expect(console.error).toHaveBeenCalledWith(
+      "Failed to read the title ID cache:",
+      "timeout",
+    );
+  });
+
   it("only requests missing IDs once and sees a negative row resolved by another worker", async () => {
     seedCache("1", { imdb_id: tt(1) });
     seedCache("2", {

@@ -1,29 +1,12 @@
-import type { ComponentType } from "react";
-import {
-  createBrowserRouter,
-  createRoutesFromElements,
-  Outlet,
-  Route,
-  RouterProvider,
-  ScrollRestoration,
-} from "react-router";
+import { useEffect, type ReactNode } from "react";
+import { Outlet, ScrollRestoration } from "react-router";
 import { Analytics } from "@vercel/analytics/react";
 import { Toaster } from "sonner";
 import { CircleCheck, CircleX, Info, TriangleAlert } from "lucide-react";
-import NotFound from "./pages/NotFound";
-import PageError from "./pages/PageError";
-import { allowAutomaticReload } from "./lib/page-loading";
-import { loadChangelog, loadConfigure, loadHome, loadTerms } from "./lib/pages";
+import { replayEarlyInput } from "./lib/early-input";
 
-function page(load: () => Promise<{ default: ComponentType }>) {
-  return async () => {
-    const { default: Component } = await load();
-    allowAutomaticReload(() => sessionStorage);
-    return { Component };
-  };
-}
-
-function RootLayout() {
+/** What every page shares. */
+export function RootLayout() {
   return (
     <>
       <Outlet />
@@ -32,26 +15,12 @@ function RootLayout() {
   );
 }
 
-const router = createBrowserRouter(
-  createRoutesFromElements(
-    <Route
-      element={<RootLayout />}
-      errorElement={<PageError />}
-      hydrateFallbackElement={<></>}
-    >
-      <Route path="/" lazy={page(loadHome)} />
-      <Route path="/terms" lazy={page(loadTerms)} />
-      <Route path="/changelog" lazy={page(loadChangelog)} />
-      <Route path="/configure" lazy={page(loadConfigure)} />
-      <Route path="*" element={<NotFound />} />
-    </Route>,
-  ),
-);
-
-export default function App() {
+/** The app around its router: the browser's, or the build's static one. */
+export default function App({ children }: { children: ReactNode }) {
+  useEffect(replayEarlyInput, []);
   return (
     <>
-      <RouterProvider router={router} />
+      {children}
       <Toaster
         position="bottom-left"
         closeButton

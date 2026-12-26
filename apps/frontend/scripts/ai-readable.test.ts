@@ -2,10 +2,12 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
+import path from "node:path";
 import { test } from "node:test";
 import vm from "node:vm";
 import middleware from "../middleware";
-import { pageHtml, preloadPage } from "./ai-pages";
+import { pageHtml, preloadPage, prerenderedHtml } from "./ai-pages";
+import { loadRenderer } from "./prerender";
 import { markdownPath } from "../src/content/page-heads";
 import { SITE, absoluteUrl, structuredData } from "../src/content/site";
 import { VERSIONS } from "../src/content/changelog";
@@ -176,7 +178,7 @@ test("Home does not download Configure unasked on a slow or saving connection", 
 
 test("every React HTML route is registered or has an explicit exclusion reason", async () => {
   const app = await readFile(
-    new URL("../src/App.tsx", import.meta.url),
+    new URL("../src/routes.tsx", import.meta.url),
     "utf8",
   );
   const routes = [...app.matchAll(/<Route\s+path="([^"]+)"/g)].map(
@@ -242,6 +244,14 @@ test("middleware rewrites only explicit Markdown and allowlisted negotiated page
     assert.equal(html.headers.get("vary"), "Accept");
     assert.match(html.headers.get("link") ?? "", /llms-full\.txt/);
   }
+  const accountPage = middleware(
+    new Request("https://preview.example/?userId=ur12345678"),
+  );
+  assert.equal(
+    new URL(accountPage.headers.get("x-middleware-rewrite") ?? "").pathname,
+    "/configure/index.html",
+    "an address that opens an account must not show the content of Home first",
+  );
   const privateRequest = middleware(
     new Request("https://preview.example/index.md?account=secret"),
   );
@@ -453,4 +463,36 @@ test("initial HTML has page-specific discovery tags and consistent homepage iden
   }
   assert.ok(!sitemap().includes(".md"));
   assert.ok(!sitemap().includes("configure"));
+});
+
+test("every public page has its content and styles in its HTML", async () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const render = await loadRenderer(root, {
+    resolve: { alias: { "@": path.join(root, "src") } },
+    define: { "import.meta.env.VITE_BACKEND_URL": '"http://localhost"' },
+  });
+  const template =
+    '<head><link rel="stylesheet" crossorigin href="/assets/index.css"></head><body><div id="root"></div></body>';
+  const expected = [
+    ["/", "Build my Stremlist"],
+    ["/terms", LEGAL_SECTIONS[0].label],
+    ["/changelog", VERSIONS[0].version],
+  ];
+  assert.deepEqual(
+    expected.map(([page]) => page).sort(),
+    listMarkdownRoutes()
+      .map((page) => page.path)
+      .sort(),
+  );
+  for (const [page, text] of expected) {
+    const html = prerenderedHtml(
+      template,
+      await render(page),
+      (file) => `/* ${file} */`,
+    );
+    assert.ok(html.includes(text), page);
+    assert.ok(html.includes("<style>/* assets/index.css */</style>"), page);
+    assert.doesNotMatch(html, /rel="stylesheet"/, page);
+  }
+  assert.throws(() => prerenderedHtml(template, "", () => ""));
 });
