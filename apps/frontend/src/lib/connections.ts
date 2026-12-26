@@ -16,6 +16,7 @@ import type { ConnectionSummary } from "@stremlist/shared/stremio.types";
 import type { AccountForm } from "./account-config";
 import type { ListSyncState } from "./list-sync";
 import { keptNewTitles } from "./new-titles";
+import { writeStorage } from "./storage";
 
 /** Providers of a List whose Connection the Account does not have. */
 export function missingConnections(
@@ -110,18 +111,15 @@ const CONNECT_START_STORAGE = "stremlist:connect-start";
  * the browser is on the Provider's consent page.
  */
 export function keepDraft(accountId: string | null, form: AccountForm) {
-  try {
-    sessionStorage.setItem(
-      CONNECT_DRAFT_STORAGE,
-      JSON.stringify({ accountId, form }),
-    );
-  } catch {}
+  writeStorage(
+    "session",
+    CONNECT_DRAFT_STORAGE,
+    JSON.stringify({ accountId, form }),
+  );
 }
 
 export function dropDraft() {
-  try {
-    sessionStorage.removeItem(CONNECT_DRAFT_STORAGE);
-  } catch {}
+  writeStorage("session", CONNECT_DRAFT_STORAGE, null);
 }
 
 type KeptForm = Omit<
@@ -229,9 +227,7 @@ const storedConnectStart = z.object({
 });
 
 export function rememberConnectStart(start: ConnectStart) {
-  try {
-    sessionStorage.setItem(CONNECT_START_STORAGE, JSON.stringify(start));
-  } catch {}
+  writeStorage("session", CONNECT_START_STORAGE, JSON.stringify(start));
 }
 
 /** The connect this browser started, once: taking it forgets it. */

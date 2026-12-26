@@ -11,6 +11,7 @@ import {
   takeConnectStart,
 } from "../lib/connections";
 import type { ConnectAnswer } from "../lib/connections";
+import { writeStorage } from "../lib/storage";
 
 function configureUrl(
   accountId: string | null,
@@ -54,9 +55,7 @@ async function finishConnect(answer: ConnectAnswer) {
     }
     if (body.created) {
       dropDraft();
-      try {
-        sessionStorage.setItem(NEW_ACCOUNT_STORAGE, body.accountId);
-      } catch {}
+      writeStorage("session", NEW_ACCOUNT_STORAGE, body.accountId);
     }
     return configureUrl(body.accountId, { connected: provider });
   } catch {

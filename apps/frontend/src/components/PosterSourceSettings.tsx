@@ -1,8 +1,8 @@
-import { useCallback, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { PosterSource } from "@stremlist/shared/poster";
 import { rpdbPosterUrl } from "@stremlist/shared/poster";
 import { ChevronDown, Eye, EyeOff, Images } from "lucide-react";
-import { cn } from "@/lib/utils";
+import { cn, scrollBehavior } from "@/lib/utils";
 import {
   Select,
   SelectContent,
@@ -140,8 +140,7 @@ function endDrag(strip: HTMLElement, drag: RowDrag) {
     snap();
     return;
   }
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  strip.scrollTo({ left: target, behavior: reduce ? "auto" : "smooth" });
+  strip.scrollTo({ left: target, behavior: scrollBehavior() });
   const stop = () => {
     clearTimeout(timer);
     strip.removeEventListener("scrollend", done);
@@ -179,6 +178,18 @@ function fadeMask(strip: HTMLElement) {
   return `linear-gradient(to right, ${stops.join(", ")})`;
 }
 
+function paint(strip: HTMLElement) {
+  strip.style.maskImage = fadeMask(strip);
+}
+
+function measure(strip: HTMLUListElement | null) {
+  if (!strip) return;
+  paint(strip);
+  const observer = new ResizeObserver(() => paint(strip));
+  observer.observe(strip);
+  return () => observer.disconnect();
+}
+
 function Examples({
   source,
   rpdbApiKey,
@@ -186,19 +197,6 @@ function Examples({
   source: PosterSource;
   rpdbApiKey: string;
 }) {
-  const paint = useCallback((strip: HTMLElement) => {
-    strip.style.maskImage = fadeMask(strip);
-  }, []);
-  const measure = useCallback(
-    (strip: HTMLUListElement | null) => {
-      if (!strip) return;
-      paint(strip);
-      const observer = new ResizeObserver(() => paint(strip));
-      observer.observe(strip);
-      return () => observer.disconnect();
-    },
-    [paint],
-  );
   const drag = useRef<RowDrag>({ start: null, stopGlide: null }).current;
 
   if (source === "rpdb" && !rpdbApiKey.trim()) {

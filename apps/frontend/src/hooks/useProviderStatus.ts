@@ -72,12 +72,10 @@ export function useProviderStatus() {
         .catch(() => {});
     };
     load();
-    const timer = window.setInterval(() => {
-      if (document.visibilityState === "visible") load();
-    }, REFRESH_MS);
     const onVisible = () => {
       if (document.visibilityState === "visible") load();
     };
+    const timer = window.setInterval(onVisible, REFRESH_MS);
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       active = false;

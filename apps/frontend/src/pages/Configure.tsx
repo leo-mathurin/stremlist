@@ -63,7 +63,8 @@ import { sourceKeys } from "../lib/list-form";
 import { catalogRows } from "../lib/new-titles";
 import { attentionTone } from "../lib/list-sync";
 import { describeSource, PASTE_LINK_PROMPT } from "../lib/list-sources";
-import { cn } from "@/lib/utils";
+import { readStorage, writeStorage } from "@/lib/storage";
+import { cn, scrollBehavior } from "@/lib/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 
@@ -85,21 +86,6 @@ const catalogSensors = [
 ];
 
 type Notice = { type: "success" | "error"; message: string };
-
-function readStorage(key: string) {
-  try {
-    return sessionStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeStorage(key: string, value: string | null) {
-  try {
-    if (value === null) sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, value);
-  } catch {}
-}
 
 function connectionNotice(
   connected: string | null,
@@ -140,9 +126,7 @@ function connectionNotice(
   } satisfies Notice;
 }
 
-const homeState = z
-  .object({ link: z.unknown().optional(), entry: z.unknown().optional() })
-  .partial();
+const homeState = z.object({ link: z.unknown(), entry: z.unknown() }).partial();
 
 export default function Configure() {
   useSEO({ path: "/configure" });
@@ -157,8 +141,8 @@ export default function Configure() {
   const [pendingLink, setPendingLink] = useState<string | null>(() => {
     const homeLink = homeState.safeParse(location.state).data?.link;
     if (typeof homeLink === "string") return homeLink;
-    const stored = readStorage(PENDING_LINK_STORAGE);
-    writeStorage(PENDING_LINK_STORAGE, null);
+    const stored = readStorage("session", PENDING_LINK_STORAGE);
+    writeStorage("session", PENDING_LINK_STORAGE, null);
     return searchParams.get("connected") ? stored : null;
   });
   const [fromHome] = useState(
@@ -190,12 +174,12 @@ export default function Configure() {
   }, [searchParams, setSearchParams, rawKey, location.key]);
 
   const [createdId, setCreatedId] = useState(() =>
-    readStorage(NEW_ACCOUNT_STORAGE),
+    readStorage("session", NEW_ACCOUNT_STORAGE),
   );
   const revealInstall = useRef(false);
   const rememberCreated = (id: string) => {
     revealInstall.current = true;
-    writeStorage(NEW_ACCOUNT_STORAGE, id);
+    writeStorage("session", NEW_ACCOUNT_STORAGE, id);
     setCreatedId(id);
   };
   const openCreated = (id: string) => {
@@ -225,7 +209,7 @@ export default function Configure() {
         (c) => `${c.provider}:${c.needsRenewalSince ?? ""}`,
       ),
     ].join("|"),
-    () => void config.stremio.retry(),
+    () => void config.stremio.update(),
   );
   const rows = lists.map((list) => config.rowModel(list));
   const shownRows = catalogRows(lists, config.newTitles);
@@ -314,7 +298,7 @@ export default function Configure() {
     );
 
   const connectFor = (provider: ProviderId, link?: string) => {
-    writeStorage(PENDING_LINK_STORAGE, link ?? null);
+    writeStorage("session", PENDING_LINK_STORAGE, link ?? null);
     void config.connect(provider);
   };
 
@@ -582,11 +566,9 @@ export default function Configure() {
                 imdbLists={
                   lists.filter((list) => list.provider === "imdb").length
                 }
-                otherProviderAdded={lists.some((list) =>
-                  [list, ...list.mergedSources].some(
-                    (source) => source.provider !== "imdb",
-                  ),
-                )}
+                otherProviderAdded={lists
+                  .flatMap(listSources)
+                  .some((source) => source.provider !== "imdb")}
                 unsaved={config.dirty}
                 locked={!!policy.editLock}
                 upgradedTo={config.upgradedTo}
@@ -853,7 +835,7 @@ export default function Configure() {
                   target?.focus({ preventScroll: true });
                 }}
                 onInstallAgain={() => stremioStep(config.stremio.installAgain)}
-                onUpdateStremio={() => stremioStep(config.stremio.retry)}
+                onUpdateStremio={() => stremioStep(config.stremio.update)}
               />
             </section>
 
@@ -889,15 +871,6 @@ export default function Configure() {
       <LeaveDialog blocker={leaveBlocker} />
     </SplitLayout>
   );
-}
-
-function scrollBehavior() {
-  const behavior: ScrollBehavior = window.matchMedia(
-    "(prefers-reduced-motion: reduce)",
-  ).matches
-    ? "auto"
-    : "smooth";
-  return behavior;
 }
 
 function listRowElement(localId: string) {
