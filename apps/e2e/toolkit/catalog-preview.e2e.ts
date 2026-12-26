@@ -35,6 +35,7 @@ const PASTE = "Paste a link to a watchlist or list";
 const NEEDS_REINSTALL = "These changes need a reinstall.";
 const LIST_LINK = "https://www.imdb.com/list/ls99887766/";
 const IMDB_REQUEST = {
+  posterLookup: null,
   provider: "imdb",
   sortOption: "added_at-asc",
   displayMode: "split",

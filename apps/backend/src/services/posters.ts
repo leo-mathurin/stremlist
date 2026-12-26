@@ -1,5 +1,5 @@
 import type { PosterSource } from "@stremlist/shared/poster";
-import { choosePoster } from "@stremlist/shared/poster";
+import { choosePoster, posterLookup } from "@stremlist/shared/poster";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { findPosters } from "../titles/title-posters";
 
@@ -38,8 +38,7 @@ export interface PosterSettings {
 
 /** The source that the Account's posters are looked up on, if any. */
 export function lookupSourceOf(settings: PosterSettings) {
-  const source = settings.posterSource;
-  return source === "tmdb" || source === "tvdb" ? source : null;
+  return posterLookup(settings.posterSource);
 }
 
 /** Apply already-resolved poster URLs and artwork to a page of metas. */

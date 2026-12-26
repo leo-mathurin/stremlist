@@ -1376,13 +1376,19 @@ const TITLES_BATCH_SIZE = 250;
  * enrichment step for Providers that only give IMDb IDs. Unknown IDs and
  * non-video titles (episodes, games…) are left out of the result.
  */
-export async function fetchTitlesByIds(imdbIds: string[]) {
+export async function fetchTitlesByIds(
+  imdbIds: string[],
+  signal?: AbortSignal,
+) {
   const result = new Map<string, StremioMeta>();
   for (let start = 0; start < imdbIds.length; start += TITLES_BATCH_SIZE) {
     const ids = imdbIds.slice(start, start + TITLES_BATCH_SIZE);
-    const json = await queryImdbGraphQL("TitlesById", TITLES_BY_ID_QUERY, {
-      ids,
-    });
+    const json = await queryImdbGraphQL(
+      "TitlesById",
+      TITLES_BY_ID_QUERY,
+      { ids },
+      signal,
+    );
     const nodes = (json.data?.titles ?? []).filter(
       (node): node is TitleNode => !!node?.id && !!node.titleText,
     );

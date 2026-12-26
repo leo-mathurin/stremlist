@@ -634,6 +634,7 @@ test("a merged List previews all its Source lists and names the one it cannot re
   expect(requests).toEqual([
     {
       accountKey: accountId,
+      posterLookup: null,
       provider: "imdb",
       sourceRef: imdbUser,
       mergedSources: [{ provider: "imdb", sourceRef: "ls99123456" }],
