@@ -1,5 +1,51 @@
 [
   {
+    "version": "v2.31.22",
+    "date": "December 26, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "New lists of more than 100 titles open sooner."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Changing the sort of a list preview is faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Previews of your saved lists open faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "New Letterboxd lists load several times faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "The preview of a new IMDb list comes sooner after you add it."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "IMDb lists open faster and are more often up to date when you start Stremio."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "List previews with recent movies open up to a second faster."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "New lists with recent movies open about twice as fast."
+      }
+    ]
+  },
+  {
     "version": "v2.31.21",
     "date": "December 26, 2026",
     "changes": [
