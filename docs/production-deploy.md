@@ -45,7 +45,10 @@ When the queue is full, the next visit tries again.
 A confirmed removal or privacy change immediately invalidates the cache. A
 temporary outage (uncertain visibility check) only preserves and serves a
 cached copy up to 24 hours old; copies older than 24 hours are never served
-without confirmed public access. Manual refreshes, explicit invalidations
+without confirmed public access. A check with no answer after 2.5 seconds
+counts as uncertain for that visit only. The check goes on in the background
+for up to 15 seconds, and its answer still refreshes or removes the copy. A
+visit to a copy older than 24 hours keeps waiting. Manual refreshes, explicit invalidations
 (`markCachedListStale`), source changes, and deletions always bypass this
 stale-while-revalidate window.
 

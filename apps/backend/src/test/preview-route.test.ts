@@ -17,10 +17,12 @@ import {
   seedList,
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
+import { postJson } from "./helpers/config-api.js";
 import {
   cinemetaWithoutTitles,
   FakeImdb,
   IMDB_GRAPHQL,
+  imdbRequest,
 } from "./helpers/imdb.test-utils.js";
 import { readJson } from "./helpers/json.js";
 import { cache } from "./helpers/list-cache.test-utils.js";
@@ -433,6 +435,117 @@ describe("POST /lists/preview", () => {
     expect(trakt.requests.map(({ path, token }) => ({ path, token }))).toEqual([
       { path: "/users/someone/watchlist", token: null },
     ]);
+  });
+
+  it("reuses the saved details of a List, but shows what its Provider lists now", async () => {
+    const source = { provider: "trakt", sourceRef: "users/someone/watchlist" };
+    const owner = seedAccount();
+    const list = seedList(owner.id, {
+      provider: "trakt",
+      source_ref: source.sourceRef,
+    });
+    const REMOVED = movie("tt0109830", { name: "Forrest Gump" });
+    const enrichedAt = new Date(now - 60_000).toISOString();
+    cache.seed(
+      list.id,
+      [
+        { ...TITLE, enrichedAt },
+        { ...REMOVED, enrichedAt },
+      ],
+      new Date(now),
+      source,
+    );
+    trakt.serve("/users/someone/watchlist", [TITLE, GODFATHER]);
+    const askedTitles = () =>
+      imdb.requests.flatMap(({ variables }) => variables.ids ?? []);
+
+    expect(
+      await (await preview({ accountKey: owner.id, ...source })).json(),
+    ).toMatchObject({
+      ok: true,
+      titleCount: 2,
+      catalogs: [
+        {
+          titles: [
+            { id: TITLE.id, name: TITLE.name },
+            { id: GODFATHER.id, name: GODFATHER.name },
+          ],
+        },
+        { titles: [] },
+      ],
+    });
+    expect(askedTitles()).toEqual([GODFATHER.id]);
+  });
+
+  it("does not reuse the saved details of another Account's List", async () => {
+    const source = { provider: "trakt", sourceRef: "users/someone/watchlist" };
+    const owner = seedAccount();
+    const list = seedList(owner.id, {
+      provider: "trakt",
+      source_ref: source.sourceRef,
+    });
+    cache.seed(
+      list.id,
+      [{ ...TITLE, name: "Private", enrichedAt: new Date(now).toISOString() }],
+      new Date(now),
+      source,
+    );
+
+    for (const [accountKey, name] of [
+      [owner.id, "Private"],
+      [seedAccount().id, TITLE.name],
+      [undefined, TITLE.name],
+    ]) {
+      expect(
+        await (await preview({ accountKey, ...source })).json(),
+      ).toMatchObject({ catalogs: [{ titles: [{ name }] }, {}] });
+    }
+  });
+
+  it.each([200, 503])(
+    "drops the saved reading of a public List after a manual refresh (Trakt %i)",
+    async (status) => {
+      const path = "/users/someone/watchlist";
+      const source = {
+        provider: "trakt",
+        sourceRef: "users/someone/watchlist",
+      };
+      const owner = seedAccount();
+      const list = seedList(owner.id, {
+        provider: "trakt",
+        source_ref: source.sourceRef,
+      });
+      cache.seed(list.id, [TITLE], new Date(now), source);
+      const titles = async () => {
+        const res = await preview({ accountKey: owner.id, ...source });
+        return readJson(res, z.object({ titleCount: z.number() }));
+      };
+      expect(await titles()).toMatchObject({ titleCount: 1 });
+
+      vi.setSystemTime(now + 60_000);
+      trakt.serve(path, [TITLE, GODFATHER]);
+      if (status !== 200) trakt.fail(path, status);
+      await app.request(`/${owner.id}/refresh`, { method: "POST" });
+      trakt.serve(path, [TITLE, GODFATHER]);
+
+      expect(await titles()).toMatchObject({ titleCount: 2 });
+    },
+  );
+
+  it("reads a saved public List again once its Account is connected", async () => {
+    const source = { provider: "trakt", sourceRef: "users/someone/watchlist" };
+    const owner = seedAccount();
+    seedList(owner.id, { provider: "trakt", source_ref: source.sourceRef });
+    const tokens = () =>
+      trakt.requestsOf("/users/someone/watchlist").map(({ token }) => token);
+
+    await preview({ accountKey: owner.id, ...source });
+    await preview({ accountKey: owner.id, ...source });
+    expect(tokens()).toEqual([null]);
+
+    seedConnection(owner.id, "trakt", { accessToken: "token-of-owner" });
+    await preview({ accountKey: owner.id, ...source });
+    expect(tokens()).toEqual([null, "token-of-owner"]);
   });
 
   it("reads through the Connection of a private Account", async () => {
@@ -881,6 +994,81 @@ describe("POST /lists/preview", () => {
       titleCount: 2,
     });
     expect(simklFetches).toBe(2);
+  });
+});
+
+describe("POST /lists/preview after POST /links/resolve", () => {
+  const input = "https://www.imdb.com/list/ls123456789/";
+  const list = { provider: "imdb", sourceRef: "ls123456789" };
+  const resolve = () => postJson("/links/resolve", { input });
+  const listReads = () => imdb.requestsOf("ListPage").length;
+
+  it("joins the read that the link check started", async () => {
+    imdb.lists.set("ls123456789", [TITLE, GODFATHER]);
+
+    const held = Promise.withResolvers<undefined>();
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        const { operationName } = imdbRequest.parse(
+          await request.clone().json(),
+        );
+        const answer = await imdb.answer(request);
+        if (operationName === "ListPage") await held.promise;
+        return answer;
+      }),
+    );
+
+    expect(await (await resolve()).json()).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(listReads()).toBe(1));
+    const joined = preview(list);
+    expect(await (await resolve()).json()).toMatchObject({ ok: true });
+    expect(listReads()).toBe(1);
+    held.resolve(undefined);
+
+    expect(await (await joined).json()).toMatchObject({
+      ok: true,
+      titleCount: 2,
+    });
+    expect(listReads()).toBe(1);
+  });
+
+  it("does not read a chart, which the check knows", async () => {
+    await postJson("/links/resolve", {
+      input: "https://www.imdb.com/chart/top/",
+    });
+    await background.settle();
+
+    expect(imdb.requests).toEqual([]);
+  });
+
+  it("reads again a list that its owner made public after a refusal", async () => {
+    imdb.lists.set("ls123456789", "private");
+    expect(await (await resolve()).json()).toMatchObject({
+      ok: false,
+      reason: "private",
+    });
+    await background.settle();
+
+    imdb.lists.set("ls123456789", [TITLE]);
+    expect(await (await resolve()).json()).toMatchObject({ ok: true });
+
+    expect(await (await preview(list)).json()).toMatchObject({
+      ok: true,
+      titleCount: 1,
+    });
+  });
+
+  it("still previews when the read during the check fails", async () => {
+    imdb.lists.set("ls123456789", [TITLE]);
+    imdb.fail("ListPage");
+    expect(await (await resolve()).json()).toMatchObject({ ok: true });
+    await background.settle();
+    imdb.failures.clear();
+
+    expect(await (await preview(list)).json()).toMatchObject({
+      ok: true,
+      titleCount: 1,
+    });
   });
 });
 

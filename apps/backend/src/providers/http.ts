@@ -68,6 +68,49 @@ export class RateLimiter {
   }
 }
 
+/**
+ * Like `RateLimiter`, for a quota that a Provider counts over minutes: up to
+ * `burst` requests go at once, then `perSecond`. A window of `n` seconds never
+ * holds more than `burst + n * perSecond` requests, so a short burst does not
+ * wait and a long one keeps moving.
+ */
+export class BurstLimiter {
+  private readonly burst: number;
+  private readonly perSecond: number;
+  private available: number;
+  private updatedAt = Date.now();
+  private queue: Promise<void> = Promise.resolve();
+
+  constructor(burst: number, perSecond: number) {
+    this.burst = burst;
+    this.perSecond = perSecond;
+    this.available = burst;
+  }
+
+  private refill() {
+    const now = Date.now();
+    const elapsed = Math.max(now - this.updatedAt, 0) / 1000;
+    this.updatedAt = now;
+    this.available = Math.min(
+      this.burst,
+      this.available + elapsed * this.perSecond,
+    );
+  }
+
+  acquire() {
+    const next = this.queue.then(async () => {
+      this.refill();
+      while (this.available < 1) {
+        await sleep(Math.ceil(((1 - this.available) / this.perSecond) * 1000));
+        this.refill();
+      }
+      this.available -= 1;
+    });
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+}
+
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }

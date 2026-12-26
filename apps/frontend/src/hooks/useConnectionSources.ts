@@ -20,7 +20,8 @@ async function fetchConnectionSources(accountId: string, provider: ProviderId) {
 /**
  * What each Connection of the Account unlocks. It depends on the account
  * (its own lists), so the page asks the backend once the Connections are
- * known.
+ * known. Each Provider's lists show as soon as it answers: a slow one, such as
+ * a Plex server that is off, does not hold back the others.
  */
 export function useConnectionSources(
   accountId: string | null,
@@ -37,17 +38,15 @@ export function useConnectionSources(
     if (!accountId || !connectedKey) return;
     let cancelled = false;
     const providers = connectedKey.split(",").filter(isProviderId);
-    void Promise.all(
-      providers.map(
-        async (provider) =>
-          [
-            provider,
-            await fetchConnectionSources(accountId, provider),
-          ] as const,
-      ),
-    ).then((entries) => {
-      if (!cancelled) setConnectionSources(Object.fromEntries(entries));
-    });
+    for (const provider of providers) {
+      void fetchConnectionSources(accountId, provider).then((sources) => {
+        if (cancelled) return;
+        setConnectionSources((current) => ({
+          ...current,
+          [provider]: sources,
+        }));
+      });
+    }
     return () => {
       cancelled = true;
     };
