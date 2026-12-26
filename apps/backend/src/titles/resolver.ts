@@ -1,4 +1,5 @@
 import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
+import { shareBatchSlots } from "../lib/concurrency";
 import { LruCache } from "../lib/lru";
 import { supabase } from "../lib/supabase";
 import { isProviderEnabled } from "../providers/kill-switch";
@@ -14,6 +15,7 @@ const UNRESOLVED_RETRY_MS = 24 * 60 * 60_000;
 const MAX_STRATEGY_ENTRIES_PER_REFRESH = 300;
 const CACHE_QUERY_CHUNK = 200;
 const STRATEGY_CHUNK = 50;
+const cacheBatches = shareBatchSlots({ perRead: 6, extraSlots: 10 });
 
 const resolvedIds = new LruCache<string, string>({
   maxEntries: 100_000,
@@ -61,33 +63,48 @@ async function readCache(keys: ResolutionKey[]) {
     else byNamespace.set(key.namespace, [key.externalId]);
   }
 
-  const rows = new Map<string, CacheRow>();
+  const batches: { namespace: string; externalIds: string[] }[] = [];
   for (const [namespace, externalIds] of byNamespace) {
     const unique = [...new Set(externalIds)];
     if (unique.length > CACHE_QUERY_CHUNK) unique.sort();
-    let size = Math.min(CACHE_QUERY_CHUNK, unique.length);
-    for (let start = 0; start < unique.length;) {
-      const { data, error, status } = await supabase
-        .from("title_id_map")
-        .select("external_id, imdb_id, retry_after")
-        .eq("namespace", namespace)
-        .in("external_id", unique.slice(start, start + size));
-      if (status === 414 && size > 1) {
-        size = Math.floor(size / 2);
-        continue;
-      }
-      if (error) {
-        console.error("Failed to read the title ID cache:", error.message);
-      } else {
-        for (const row of data) {
-          const id = cacheKey({ namespace, externalId: row.external_id });
-          rows.set(id, row);
-          if (row.imdb_id) resolvedIds.set(id, row.imdb_id);
-        }
-      }
-      start += size;
+    for (let start = 0; start < unique.length; start += CACHE_QUERY_CHUNK) {
+      batches.push({
+        namespace,
+        externalIds: unique.slice(start, start + CACHE_QUERY_CHUNK),
+      });
     }
   }
+
+  const rows = new Map<string, CacheRow>();
+  let acceptedSize = CACHE_QUERY_CHUNK;
+  await cacheBatches.run(
+    batches,
+    async ([{ namespace, externalIds }]) => {
+      for (let start = 0; start < externalIds.length;) {
+        const ids = externalIds.slice(start, start + acceptedSize);
+        const { data, error, status } = await supabase
+          .from("title_id_map")
+          .select("external_id, imdb_id, retry_after")
+          .eq("namespace", namespace)
+          .in("external_id", ids);
+        if (status === 414 && ids.length > 1) {
+          acceptedSize = Math.min(acceptedSize, Math.floor(ids.length / 2));
+          continue;
+        }
+        if (error) {
+          console.error("Failed to read the title ID cache:", error.message);
+        } else {
+          for (const row of data) {
+            const id = cacheKey({ namespace, externalId: row.external_id });
+            rows.set(id, row);
+            if (row.imdb_id) resolvedIds.set(id, row.imdb_id);
+          }
+        }
+        start += ids.length;
+      }
+    },
+    { priority: currentReadPriority() },
+  );
   return rows;
 }
 

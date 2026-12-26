@@ -18,6 +18,7 @@ import {
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
 import type { ConfigList } from "@stremlist/shared/stremio.types";
 import { scheduleBackgroundTask } from "../lib/background";
+import { mapWithConcurrency } from "../lib/concurrency";
 import type {
   QueuePolicy,
   ReadPriority,
@@ -57,10 +58,12 @@ import { deleteConnection, getConnectionAccess } from "./connections";
 import type { OwnedConnectionAccess } from "./connections";
 import { recordSynchronization } from "./detections";
 import { FIRST_CATALOG_PAGE_SIZE } from "./imdb-scraper";
+import type { PublicImdbValidation } from "./imdb-stale-refresh";
 import {
   cancelImdbBackgroundRefresh,
   IMDB_STALE_FALLBACK_MAX_AGE_MS,
   IMDB_STALE_REVALIDATE_MAX_AGE_MS,
+  IMDB_VISIBILITY_WAIT_MS,
   isPublicImdbStaleRefreshSource,
   isWithinImdbStaleWindow,
   revalidatePublicImdbSource,
@@ -786,6 +789,36 @@ function schedulePublicImdbBackgroundRefresh(
   });
 }
 
+/**
+ * Schedule a background read of the first `limit` public IMDb lists whose
+ * cached Catalog is expired but may still be served once IMDb confirms that
+ * the list is public.
+ */
+export async function refreshExpiredImdbCatalogs(
+  reads: SourceRead[],
+  limit: number,
+) {
+  const checked = await Promise.all(
+    reads.map(async (read) => {
+      const { source, cacheKey } = read;
+      const freshnessMs = freshnessOf(
+        getProvider(source.provider),
+        source.sourceRef,
+      );
+      const cached = await getCachedListMeta(cacheKey, source);
+      const expired =
+        cached !== null &&
+        !cached.hasConnection &&
+        isWithinImdbStaleWindow(cached.cachedAt.getTime(), freshnessMs);
+      return { read, freshnessMs, expired };
+    }),
+  );
+  for (const { read, freshnessMs } of checked
+    .filter(({ expired }) => expired)
+    .slice(0, limit))
+    schedulePublicImdbBackgroundRefresh(read, freshnessMs);
+}
+
 async function readFirstImdbPage(
   read: SourceRead,
   adapter: ProviderAdapter,
@@ -970,6 +1003,55 @@ async function purgeImdbCatalog(cacheKey: string, ref: string) {
 
 const imdbFailureReports = new WeakMap<object, Map<string, Promise<void>>>();
 
+function reportImdbFailureOnce(
+  read: SourceRead,
+  validation: Exclude<PublicImdbValidation, { status: "public" }>,
+) {
+  const { source, cacheKey } = read;
+  const revoked = validation.status === "revoked";
+  const reports =
+    imdbFailureReports.get(validation) ?? new Map<string, Promise<void>>();
+  let pending = reports.get(cacheKey);
+  if (!pending) {
+    pending = Promise.all([
+      revoked ? purgeImdbCatalog(cacheKey, source.sourceRef) : undefined,
+      recordRefreshOutcome(
+        { ...source, listId: read.listId },
+        {
+          kind: "failed",
+          problem: revoked ? validation.reason : "unavailable",
+        },
+        null,
+      ),
+    ]).then(() => undefined);
+    reports.set(cacheKey, pending);
+    imdbFailureReports.set(validation, reports);
+  }
+  return pending;
+}
+
+function finishImdbCheckInBackground(
+  read: SourceRead,
+  check: Promise<PublicImdbValidation>,
+  freshnessMs: number,
+  servedCopyAt: Date,
+) {
+  scheduleBackgroundTask(async () => {
+    const validation = await check;
+    if (validation.status === "public") {
+      schedulePublicImdbBackgroundRefresh(read, freshnessMs);
+      return;
+    }
+    if (validation.status === "unavailable") {
+      const current = await getCachedListMeta(read.cacheKey, read.source);
+      const refreshedSince =
+        current !== null && current.cachedAt > servedCopyAt;
+      if (refreshedSince) return;
+    }
+    await reportImdbFailureOnce(read, validation);
+  });
+}
+
 async function loadSourceCatalog(
   read: SourceRead,
   hooks?: {
@@ -1010,30 +1092,28 @@ async function loadSourceCatalog(
     const loading = validate
       ? getCachedList(cacheKey, source, read.authorizations)
       : null;
-    const validation = validate
-      ? await revalidatePublicImdbSource(adapter, source.sourceRef)
+    const check = validate
+      ? revalidatePublicImdbSource(adapter, source.sourceRef)
       : null;
-    if (validation && validation.status !== "public") {
-      const reason =
-        validation.status === "revoked" ? validation.reason : "unavailable";
-      const revoked = reason !== "unavailable";
-      const reports =
-        imdbFailureReports.get(validation) ?? new Map<string, Promise<void>>();
-      let pending = reports.get(cacheKey);
-      if (!pending) {
-        pending = Promise.all([
-          revoked ? purgeImdbCatalog(cacheKey, source.sourceRef) : undefined,
-          recordRefreshOutcome(
-            { ...source, listId: read.listId },
-            { kind: "failed", problem: reason },
-            null,
-          ),
-        ]).then(() => undefined);
-        reports.set(cacheKey, pending);
-        imdbFailureReports.set(validation, reports);
-      }
-      await pending;
-      if (revoked) {
+    const slowCheck =
+      check !== null &&
+      manifest !== null &&
+      manifest.metaCount > 0 &&
+      Date.now() - manifest.cachedAt.getTime() <=
+        IMDB_STALE_FALLBACK_MAX_AGE_MS &&
+      !(await settlesWithin(check, IMDB_VISIBILITY_WAIT_MS));
+    if (slowCheck) {
+      finishImdbCheckInBackground(read, check, freshnessMs, manifest.cachedAt);
+    }
+    const validation = slowCheck
+      ? ({ status: "pending" } as const)
+      : await check;
+    if (
+      validation?.status === "revoked" ||
+      validation?.status === "unavailable"
+    ) {
+      await reportImdbFailureOnce(read, validation);
+      if (validation.status === "revoked") {
         report({
           provider: source.provider,
           cache: "expired",
@@ -1045,7 +1125,11 @@ async function loadSourceCatalog(
           blockingReason: "validation_uncertain",
           metaCount: manifest?.metaCount,
         });
-        throw new ListUnavailableError(source, reason, "IMDb access revoked");
+        throw new ListUnavailableError(
+          source,
+          validation.reason,
+          "IMDb access revoked",
+        );
       }
     }
 
@@ -1557,23 +1641,32 @@ export async function disconnectProvider(
   }
 }
 
+const RECONNECT_READS = 10;
+
 /**
  * After a new authorization: read the Source lists of the Account's Lists on
  * that Provider again, so their Catalogs and sync statuses follow the new
- * Connection at once instead of at the next stale read.
+ * Connection at once instead of at the next stale read. The Provider's own
+ * rate limiter paces the reads.
  */
 export async function rereadConnectionLists(
   accountId: string,
   provider: ProviderId,
 ) {
-  for (const list of await getAccountLists(accountId)) {
-    for (const { source, cacheKey } of sourceCaches(list)) {
-      if (source.provider !== provider) continue;
+  const reads = (await getAccountLists(accountId)).flatMap((list) =>
+    sourceCaches(list)
+      .filter(({ source }) => source.provider === provider)
+      .map((read) => ({ ...read, listId: list.id })),
+  );
+  await mapWithConcurrency(
+    reads,
+    RECONNECT_READS,
+    async ({ source, cacheKey, listId }) => {
       try {
         await refreshList(
           {
             accountId,
-            listId: list.id,
+            listId,
             cacheKey,
             source: { provider: source.provider, sourceRef: source.sourceRef },
             allowConnection: true,
@@ -1587,6 +1680,6 @@ export async function rereadConnectionLists(
           error instanceof Error ? error.message : error,
         );
       }
-    }
-  }
+    },
+  );
 }
