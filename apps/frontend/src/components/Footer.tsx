@@ -73,11 +73,12 @@ export default function Footer() {
               width={250}
               height={30}
               className="scheme-normal"
+              loading="lazy"
             />
           </div>
         </div>
 
-        <p className="text-xs text-black/40">
+        <p className="text-xs text-black/40" suppressHydrationWarning>
           © {COPYRIGHT_YEAR} Stremlist. Not affiliated with Stremio, IMDb or any
           other list service. Logos are trademarks of their owners. IMDb and all
           related logos are trademarks of IMDb.com, Inc. or its affiliates.

@@ -1,4 +1,5 @@
 import { aiPages } from "./scripts/ai-pages";
+import { loadRenderer } from "./scripts/prerender";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { defineConfig, lazyPlugins, loadEnv, type Plugin } from "vite-plus";
@@ -65,12 +66,22 @@ export default defineConfig(({ mode, command }) => {
         defaultHost: env.VITE_BACKEND_URL ?? "http://localhost:7001",
       });
 
+  const resolve = {
+    dedupe: ["react", "react-dom"],
+    alias: { "@": path.resolve(__dirname, "./src") },
+  };
+  const define = {
+    "import.meta.env.VITE_BACKEND_URL": JSON.stringify(publicBackendUrl),
+  };
+
   return {
     plugins: lazyPlugins(() => [
       reactCompilerGuard(),
       react({ compiler: { logDiagnostics: true } }),
       tailwindcss(),
-      aiPages(backendTarget ?? publicBackendUrl),
+      aiPages(backendTarget ?? publicBackendUrl, () =>
+        loadRenderer(__dirname, { resolve, define }),
+      ),
     ]),
     server: {
       host: true,
@@ -96,12 +107,7 @@ export default defineConfig(({ mode, command }) => {
           }
         : undefined,
     },
-    resolve: {
-      dedupe: ["react", "react-dom"],
-      alias: { "@": path.resolve(__dirname, "./src") },
-    },
-    define: {
-      "import.meta.env.VITE_BACKEND_URL": JSON.stringify(publicBackendUrl),
-    },
+    resolve,
+    define,
   };
 });
