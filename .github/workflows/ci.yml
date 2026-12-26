@@ -317,13 +317,22 @@ jobs:
     if: always() && (github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      actions: read
     steps:
+      # GitHub can give `success` for the whole matrix when no runner took one
+      # shard (github.com/orgs/community/discussions/211624), so read each one.
       - name: Require every integration shard
         env:
+          GH_TOKEN: ${{ github.token }}
           RESULT: ${{ needs.integration.result }}
         run: |
           echo "Integration shards: $RESULT"
           test "$RESULT" = success
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?per_page=100" \
+            --jq '.jobs[] | select(.name | startswith("E2E (integration ")) | "\(.conclusion) \(.name)"' | tee shards.txt
+          test -s shards.txt
+          ! grep -v '^success ' shards.txt
 
   version-bump:
     name: Auto version bump
