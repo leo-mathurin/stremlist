@@ -117,7 +117,8 @@ export const simklProvider: ProviderAdapter = {
   },
 
   async fetchSource(ref, ctx) {
-    if (isChartRef(ref)) return readTrending(ref, ctx.forceRefresh);
+    if (isChartRef(ref))
+      return readTrending(ref, ctx.forceRefresh, ctx.minFetchedAt);
     const listId = LIST_REF.exec(ref)?.[1];
     if (!CONNECTION_REFS.includes(ref) && !listId) {
       throw new SourceUnavailableError(
@@ -137,7 +138,11 @@ export const simklProvider: ProviderAdapter = {
     const library = await syncLibrary(connection);
     if (ref === AIRING_SOON_REF) {
       return {
-        entries: await airingSoonEntries(library.items, ctx.forceRefresh),
+        entries: await airingSoonEntries(
+          library.items,
+          ctx.forceRefresh,
+          ctx.minFetchedAt,
+        ),
         complete: true,
       };
     }

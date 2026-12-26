@@ -408,6 +408,14 @@ async function readManifest(listId: string) {
   return promise;
 }
 
+/**
+ * Start reading a manifest that the request will probably need. The later read
+ * joins it, and applies every access check itself.
+ */
+export function prefetchManifest(listId: string) {
+  readManifest(listId).catch(() => {});
+}
+
 async function readCatalog(manifest: CacheManifest) {
   const cached = catalogMemoryCache.get(manifest.catalogKey);
   if (cached) return cached;
