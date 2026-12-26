@@ -130,9 +130,8 @@ const VALIDATE_RATINGS_QUERY = `
 
 function buildChartTitlesQuery(chartType: string) {
   return `
-    query ChartTitles($first: Int!, $after: String) {
-      chartTitles(chart: { chartType: ${chartType} }, first: $first, after: $after) {
-        pageInfo { hasNextPage endCursor }
+    query ChartTitles($first: Int!) {
+      chartTitles(chart: { chartType: ${chartType} }, first: $first) {
         edges {
           node { ${TITLE_FRAGMENT} }
         }
@@ -280,7 +279,6 @@ const graphqlResponseSchema = z.object({
         .nullish(),
       chartTitles: z
         .object({
-          pageInfo: pageInfoSchema.nullish(),
           edges: z.array(z.object({ node: titleNodeSchema })).nullish(),
         })
         .nullish(),
@@ -319,24 +317,9 @@ const graphqlResponseSchema = z.object({
 });
 type GraphQLResponse = z.infer<typeof graphqlResponseSchema>;
 
-interface ProcessedItem {
-  id: string;
-  title: string | null;
-  type: string | null;
-  year: number | null;
-  released?: string;
-  rating: number | null;
-  genres: string[];
-  plot: string | null;
-  image_url: string | null;
-  runtime_seconds: number | null;
-  directors: string[];
-  cast: string[];
-}
-
-export const ERROR_NOT_FOUND =
+const ERROR_NOT_FOUND =
   "Could not find an IMDb watchlist for this ID. Please check and try again.";
-export const ERROR_PRIVATE =
+const ERROR_PRIVATE =
   "This IMDb watchlist is private. Please make your watchlist public in your IMDb settings.";
 
 const ERROR_LIST_NOT_FOUND =
@@ -446,31 +429,20 @@ function imdbGraphQLError(
     : new Error(message);
 }
 
-type PublicListInspection<T> =
-  | { status: "public"; list: T }
+type PublicListInspection =
+  | { status: "public"; list: NonNullable<ImdbList> }
   | { status: "private" }
   | { status: "not_found" }
   | { status: "not_titles" }
   | { status: "graphql_error"; errors: NonNullable<GraphQLResponse["errors"]> }
   | { status: "incomplete"; detail: string };
 
-function inspectPublicListPayload<
-  T extends {
-    visibility?: { id?: string | null } | null;
-    listType?: { id?: string | null } | null;
-  },
->(
-  json: {
-    data?: Record<string, unknown> | null;
-    errors?: GraphQLResponse["errors"];
-  },
-  list: T | null | undefined,
-) {
+function inspectPublicListPayload(json: GraphQLResponse, list: ImdbList) {
   if (list?.visibility?.id === "PRIVATE" || hasForbiddenError(json.errors)) {
-    return { status: "private" } satisfies PublicListInspection<T>;
+    return { status: "private" } satisfies PublicListInspection;
   }
   if (list?.listType?.id && list.listType.id !== "TITLES") {
-    return { status: "not_titles" } satisfies PublicListInspection<T>;
+    return { status: "not_titles" } satisfies PublicListInspection;
   }
   if (json.errors?.length) {
     if (
@@ -485,7 +457,7 @@ function inspectPublicListPayload<
       ) &&
       json.errors.some(({ path }) => path?.[1] === "id")
     ) {
-      return { status: "not_found" } satisfies PublicListInspection<T>;
+      return { status: "not_found" } satisfies PublicListInspection;
     }
     if (
       list === null &&
@@ -497,29 +469,29 @@ function inspectPublicListPayload<
           ),
       )
     ) {
-      return { status: "not_found" } satisfies PublicListInspection<T>;
+      return { status: "not_found" } satisfies PublicListInspection;
     }
     return {
       status: "graphql_error",
       errors: json.errors,
-    } satisfies PublicListInspection<T>;
+    } satisfies PublicListInspection;
   }
   if (!json.data || list === undefined) {
     return {
       status: "incomplete",
       detail: "missing list data",
-    } satisfies PublicListInspection<T>;
+    } satisfies PublicListInspection;
   }
   if (list === null) {
-    return { status: "not_found" } satisfies PublicListInspection<T>;
+    return { status: "not_found" } satisfies PublicListInspection;
   }
   if (list.visibility?.id !== "PUBLIC") {
     return {
       status: "incomplete",
       detail: `ambiguous visibility (${list.visibility?.id ?? "missing"})`,
-    } satisfies PublicListInspection<T>;
+    } satisfies PublicListInspection;
   }
-  return { status: "public", list } satisfies PublicListInspection<T>;
+  return { status: "public", list } satisfies PublicListInspection;
 }
 
 async function queryImdbGraphQL(
@@ -625,16 +597,11 @@ function validationResult(
     case "public":
       return { valid: true } satisfies ListValidationResult;
     case "private":
-      return { valid: false, reason: "private" } satisfies ListValidationResult;
     case "not_found":
-      return {
-        valid: false,
-        reason: "not_found",
-      } satisfies ListValidationResult;
     case "not_titles":
       return {
         valid: false,
-        reason: "not_titles",
+        reason: inspected.status,
       } satisfies ListValidationResult;
     case "graphql_error":
       throw imdbGraphQLError(label, inspected.errors);
@@ -823,64 +790,6 @@ export async function getImdbWatchlist(
   );
 }
 
-function processWatchlist(edges: ImdbEdge[]) {
-  const items: ProcessedItem[] = [];
-
-  for (const edge of edges) {
-    const movieData = edge.listItem;
-
-    const item: ProcessedItem = {
-      id: movieData.id,
-      title: movieData.titleText?.text ?? null,
-      type: movieData.titleType?.text ?? null,
-      year: movieData.releaseYear?.year ?? null,
-      released: releaseDate(movieData.releaseDate),
-      rating: movieData.ratingsSummary?.aggregateRating ?? null,
-      genres: [],
-      plot: movieData.plot?.plotText?.plainText ?? null,
-      image_url: movieData.primaryImage?.url ?? null,
-      runtime_seconds: movieData.runtime?.seconds ?? null,
-      directors: [],
-      cast: [],
-    };
-
-    if (movieData.titleGenres?.genres) {
-      for (const g of movieData.titleGenres.genres) {
-        const text = g.genre?.text;
-        if (text) {
-          item.genres.push(text);
-        }
-      }
-    }
-
-    if (movieData.principalCredits) {
-      for (const group of movieData.principalCredits) {
-        const categoryId = group.category?.id;
-        if (!categoryId) {
-          continue;
-        }
-
-        for (const credit of group.credits ?? []) {
-          const name = credit.name?.nameText?.text;
-          if (!name) {
-            continue;
-          }
-
-          if (categoryId === "director") {
-            item.directors.push(name);
-          } else if (categoryId === "cast") {
-            item.cast.push(name);
-          }
-        }
-      }
-    }
-
-    items.push(item);
-  }
-
-  return items;
-}
-
 function releaseDate(date: TitleNode["releaseDate"]) {
   if (!date?.year || !date.month || !date.day) return undefined;
   const value = new Date(Date.UTC(date.year, date.month - 1, date.day));
@@ -909,45 +818,56 @@ const MOVIE_TYPES = new Set([
 ]);
 const SERIES_TYPES = new Set(["TV Series", "TV Mini Series"]);
 
-function convertToStremioFormat(items: ProcessedItem[]) {
+function creditNames(title: TitleNode, category: string) {
+  return (title.principalCredits ?? [])
+    .filter((group) => group.category?.id === category)
+    .flatMap((group) => group.credits ?? [])
+    .flatMap((credit) => credit.name?.nameText?.text || []);
+}
+
+function toStremioMetas(titles: TitleNode[]) {
   const metas: StremioMeta[] = [];
 
-  for (const item of items) {
-    if (!item.id) {
+  for (const title of titles) {
+    const titleType = title.titleType?.text ?? "";
+    const isMovie = MOVIE_TYPES.has(titleType);
+    if (!title.id || (!isMovie && !SERIES_TYPES.has(titleType))) {
       continue;
     }
 
-    const isMovie = item.type != null && MOVIE_TYPES.has(item.type);
-    const isSeries = item.type != null && SERIES_TYPES.has(item.type);
-    if (!isMovie && !isSeries) {
-      continue;
-    }
-
+    const released = releaseDate(title.releaseDate);
     const meta: StremioMeta = {
-      id: item.id,
-      name: item.title ?? "",
-      poster: item.image_url,
+      id: title.id,
+      name: title.titleText?.text ?? "",
+      poster: title.primaryImage?.url ?? null,
       posterShape: "poster",
       type: isMovie ? "movie" : "series",
-      genres: item.genres,
-      ...(item.released ? { released: item.released } : {}),
-      description: item.plot ?? "",
+      genres: (title.titleGenres?.genres ?? []).flatMap(
+        ({ genre }) => genre?.text || [],
+      ),
+      ...(released ? { released } : {}),
+      description: title.plot?.plotText?.plainText ?? "",
     };
 
-    if (item.rating != null) {
-      meta.imdbRating = item.rating.toString();
+    const rating = title.ratingsSummary?.aggregateRating;
+    if (rating != null) {
+      meta.imdbRating = rating.toString();
     }
-    if (item.year != null) {
-      meta.releaseInfo = item.year.toString();
+    const year = title.releaseYear?.year;
+    if (year != null) {
+      meta.releaseInfo = year.toString();
     }
-    if (item.directors.length > 0) {
-      meta.director = item.directors;
+    const director = creditNames(title, "director");
+    if (director.length > 0) {
+      meta.director = director;
     }
-    if (item.cast.length > 0) {
-      meta.cast = item.cast;
+    const cast = creditNames(title, "cast");
+    if (cast.length > 0) {
+      meta.cast = cast;
     }
-    if (item.runtime_seconds != null) {
-      meta.runtime = formatRuntime(item.runtime_seconds);
+    const seconds = title.runtime?.seconds;
+    if (seconds != null) {
+      meta.runtime = formatRuntime(seconds);
     }
 
     metas.push(meta);
@@ -977,7 +897,7 @@ export function isListId(id: string) {
 
 function toMetas(edges: ImdbEdge[], read: string) {
   console.log(`Raw ${read} (${edges.length} items)`);
-  const metas = convertToStremioFormat(processWatchlist(edges));
+  const metas = toStremioMetas(edges.map((edge) => edge.listItem));
   console.log(`Converted ${metas.length} items to Stremio format`);
   return metas;
 }
@@ -1008,39 +928,22 @@ async function getChartEdges(entry: ChartEntry) {
   switch (entry.query.kind) {
     case "chartTitles": {
       const query = buildChartTitlesQuery(entry.query.chartType);
-      const edges: ImdbEdge[] = [];
-      let after: string | null = null;
+      const json = await queryImdbGraphQL("ChartTitles", query, {
+        first: entry.first,
+      });
 
-      for (let page = 0; page < entry.maxPages; page++) {
-        const json: GraphQLResponse = await queryImdbGraphQL(
-          "ChartTitles",
-          query,
-          { first: entry.first, after },
-        );
-
-        if (json.errors?.length) {
-          throw imdbGraphQLError(`Chart ${entry.id}`, json.errors);
-        }
-
-        const chart = json.data?.chartTitles;
-        if (!chart) {
-          throw new Error(
-            `Chart ${entry.id} returned an incomplete IMDb response (missing chartTitles).`,
-          );
-        }
-
-        for (const edge of chart.edges ?? []) {
-          edges.push({ listItem: edge.node });
-        }
-
-        const pageInfo = chart.pageInfo;
-        if (!pageInfo?.hasNextPage || !pageInfo.endCursor) {
-          break;
-        }
-        after = pageInfo.endCursor;
+      if (json.errors?.length) {
+        throw imdbGraphQLError(`Chart ${entry.id}`, json.errors);
       }
 
-      return edges;
+      const chart = json.data?.chartTitles;
+      if (!chart) {
+        throw new Error(
+          `Chart ${entry.id} returned an incomplete IMDb response (missing chartTitles).`,
+        );
+      }
+
+      return (chart.edges ?? []).map((edge) => ({ listItem: edge.node }));
     }
 
     case "boxOffice": {
@@ -1280,9 +1183,7 @@ export async function fetchTitlesByIds(imdbIds: string[]) {
     const nodes = (json.data?.titles ?? []).filter(
       (node): node is TitleNode => !!node?.id && !!node.titleText,
     );
-    const metas = convertToStremioFormat(
-      processWatchlist(nodes.map((listItem) => ({ listItem }))),
-    );
+    const metas = toStremioMetas(nodes);
     for (const meta of metas) result.set(meta.id, meta);
   }
   return result;
