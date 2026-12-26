@@ -64,7 +64,7 @@ function genre(index: number) {
   return { genre: { text: GENRES[index % GENRES.length] ?? "Drama" } };
 }
 
-function sortFields(i: number) {
+function title(i: number) {
   const id = `tt${String(9_000_000 + i)}`;
   const year = 1950 + (i % 75);
   return {
@@ -75,19 +75,12 @@ function sortFields(i: number) {
     releaseDate: { year, month: 1 + (i % 12), day: 1 + (i % 28) },
     ratingsSummary: { aggregateRating: 5 + (i % 50) / 10 },
     runtime: { seconds: 5400 + (i % 3600) },
-  };
-}
-
-function title(i: number) {
-  const fields = sortFields(i);
-  return {
-    ...fields,
     titleGenres: { genres: [genre(i), genre(i * 7)] },
     plot: {
       plotText: { plainText: `Plot of stress title ${String(i)}. `.repeat(4) },
     },
     primaryImage: {
-      url: `https://m.media-amazon.com/images/M/${fields.id}.jpg`,
+      url: `https://m.media-amazon.com/images/M/${id}.jpg`,
     },
     principalCredits: [
       {
@@ -160,8 +153,7 @@ async function imdb(body: GraphQLBody) {
     });
   }
 
-  const index = op === "WatchListSortIndex" || op === "ListSortIndex";
-  if (index || op === "WatchListPage" || op === "ListPage") {
+  if (op === "WatchListPage" || op === "ListPage") {
     if (isPrivate(key)) {
       await sleep(BASE_LATENCY);
       return json({
@@ -193,15 +185,13 @@ async function imdb(body: GraphQLBody) {
               Date.UTC(2020, 0, 1) + i * 3_600_000,
             ).toISOString(),
           },
-          listItem: index ? sortFields(i) : title(i),
+          listItem: title(i),
         })),
       },
     };
     return json({
       data:
-        op === "ListPage" || op === "ListSortIndex"
-          ? { list: container }
-          : { predefinedList: container },
+        op === "ListPage" ? { list: container } : { predefinedList: container },
     });
   }
 

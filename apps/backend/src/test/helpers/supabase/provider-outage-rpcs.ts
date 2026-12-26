@@ -7,10 +7,7 @@ const recordProviderProbe: RpcHandler = (args) => {
   const provider = args.p_provider;
   if (typeof provider !== "string") throw new Error("p_provider is required");
   const ok = args.p_ok === true;
-  const threshold =
-    args.p_threshold === undefined
-      ? 2
-      : numberOf(args.p_threshold, "p_threshold");
+  const threshold = numberOf(args.p_threshold, "p_threshold");
   const error =
     typeof args.p_error === "string" ? args.p_error.slice(0, 500) : null;
   const table = db.getTable("provider_outages");

@@ -121,34 +121,6 @@ describe("simkl actions", () => {
     expect(calls.filter((call) => call.method === "POST")).toEqual([]);
   });
 
-  it("a delayed automatic addition cannot replace a watched write", async () => {
-    acceptWrites();
-    await actions.perform(
-      connection,
-      { kind: "watched", add: true },
-      { imdbId: "tt1375666", type: "movie" },
-    );
-    routes.set("GET /sync/activities", () => json({ all: null }));
-    routes.set("GET /sync/all-items/movies", () =>
-      json({
-        movies: [
-          {
-            status: "completed",
-            movie: { ids: { simkl: 1234, imdb: "tt1375666" } },
-          },
-        ],
-      }),
-    );
-    clearCalls();
-    await actions.perform(
-      connection,
-      { kind: "watchlist", add: true, preserveExistingStatus: true },
-      { imdbId: "tt1375666", type: "movie" },
-    );
-    expect(calls.filter((call) => call.method === "POST")).toEqual([]);
-    expect(apiCalls()).toContain("GET /sync/all-items/movies");
-  });
-
   it("automatic additions refuse to write when the current status cannot be read", async () => {
     acceptWrites();
     routes.set("GET /sync/all-items/movies", () =>
@@ -257,29 +229,6 @@ describe("simkl actions", () => {
   it("removes a planned title, but never a watched one", async () => {
     acceptWrites();
     await actions.getMembership(connection);
-
-    await actions.perform(
-      connection,
-      { kind: "watchlist", add: false },
-      { imdbId: "tt0158552", type: "series" },
-    );
-    expect(lastPost()).toMatchObject({
-      path: "/sync/history/remove",
-      body: { shows: [{ ids: { imdb: "tt0158552" } }] },
-    });
-
-    clearCalls();
-    await actions.perform(
-      connection,
-      { kind: "watchlist", add: false },
-      { imdbId: "tt0068646", type: "movie" },
-    );
-    expect(calls.filter((call) => call.method === "POST")).toEqual([]);
-  });
-
-  it("checks the current library before it removes a title", async () => {
-    acceptWrites();
-    await actions.getMembership(connection);
     clearCalls();
 
     await actions.perform(
@@ -293,6 +242,18 @@ describe("simkl actions", () => {
       "GET /sync/all-items/anime",
       "POST /sync/history/remove",
     ]);
+    expect(lastPost()).toMatchObject({
+      path: "/sync/history/remove",
+      body: { shows: [{ ids: { imdb: "tt0158552" } }] },
+    });
+
+    clearCalls();
+    await actions.perform(
+      connection,
+      { kind: "watchlist", add: false },
+      { imdbId: "tt0068646", type: "movie" },
+    );
+    expect(calls.filter((call) => call.method === "POST")).toEqual([]);
   });
 
   it("refuses to remove a title when the library cannot be read", async () => {

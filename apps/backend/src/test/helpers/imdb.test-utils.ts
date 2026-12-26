@@ -133,7 +133,6 @@ export class FakeImdb {
     }
     switch (operationName) {
       case "ValidateWatchlist":
-      case "WatchListSortIndex":
       case "WatchListPage": {
         const userId = stringOf(variables.urConst);
         return HttpResponse.json({
@@ -147,7 +146,6 @@ export class FakeImdb {
         });
       }
       case "ValidateList":
-      case "ListSortIndex":
       case "ListPage": {
         const listId = stringOf(variables.listId);
         return HttpResponse.json({

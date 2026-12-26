@@ -8,7 +8,7 @@ import {
 } from "vite-plus/test";
 import { http, HttpResponse } from "msw";
 import app from "../index.js";
-import { getProvider } from "./helpers/config-api.js";
+import { getProvider } from "../providers/registry";
 import { entryKey } from "../services/detections";
 import {
   LIST_IDS,

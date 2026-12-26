@@ -1,13 +1,6 @@
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { http, HttpResponse } from "msw";
-import {
-  afterEach,
-  beforeEach,
-  describe,
-  expect,
-  it,
-  vi,
-} from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import app from "../../index";
 import {
@@ -77,12 +70,6 @@ beforeEach(() => {
   resetImdbStaleRefreshState();
   imdb.reset();
   server.use(imdb.handler);
-});
-
-afterEach(async () => {
-  await background.settle();
-  resetImdbStaleRefreshState();
-  vi.useRealTimers();
 });
 
 describe("public IMDb stale-while-revalidate helpers", () => {
