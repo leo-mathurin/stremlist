@@ -175,23 +175,10 @@ export interface WatchedTitle {
   watchedAt: string;
 }
 
-function watchedAt(item: LibraryItem) {
+export function watchedAt(item: LibraryItem) {
   const last = item.state?.lastWatched;
   if (last && !Number.isNaN(Date.parse(last))) return last;
   return new Date(mtimeOf(item) || Date.now()).toISOString();
-}
-
-/** The movie, when it turned watched since `before`. */
-export function newMovie(item: LibraryItem, watchedBefore: boolean) {
-  return !watchedBefore && movieWatched(item)
-    ? [
-        {
-          imdbId: item._id,
-          type: "movie",
-          watchedAt: watchedAt(item),
-        } satisfies WatchedTitle,
-      ]
-    : [];
 }
 
 /** The titles of these episodes ("season:episode") of a series item. */

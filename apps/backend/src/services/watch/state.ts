@@ -6,6 +6,7 @@ import {
   readJsonVersion,
   writeJson,
 } from "../../lib/r2-json";
+import { supabase } from "../../lib/supabase";
 
 /**
  * Which Stremio link a state belongs to: a fingerprint of the sealed key.
@@ -13,6 +14,17 @@ import {
  */
 export function linkOf(sealedKey: string) {
   return createHash("sha256").update(sealedKey).digest("hex").slice(0, 16);
+}
+
+/** The stored, still encrypted Stremio key of an Account, null without a link. */
+export async function readSealedStremioKey(accountId: string) {
+  const { data, error } = await supabase
+    .from("stremio_connections")
+    .select("auth_key")
+    .eq("account_id", accountId)
+    .maybeSingle();
+  if (error) throw error;
+  return data?.auth_key ?? null;
 }
 
 const watchStateSchema = z.object({

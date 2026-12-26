@@ -5,9 +5,9 @@ import { decryptSecret } from "../../lib/crypto";
 import { supabase, supabaseError } from "../../lib/supabase";
 import type { LibraryItem } from "../stremio";
 import { StremioSessionError } from "../stremio";
-import { recordItems, withItems } from "./detect";
+import { baselineOf, recordItems } from "./detect";
 import { readLibraryItems, readLibraryMeta, readStremioTrakt } from "./pace";
-import { linkOf, readState, writeState } from "./state";
+import { linkOf, readSealedStremioKey, readState, writeState } from "./state";
 
 const IDS_PER_GET = 100;
 const CONCURRENCY = 10;
@@ -46,23 +46,10 @@ export async function takeBaseline(accountId: string, sealedKey: string) {
   );
   const newest = Math.max(0, ...meta.map(([, mtime]) => mtime));
   const before = await readState(accountId);
-  const { data: link, error: linkError } = await supabase
-    .from("stremio_connections")
-    .select("auth_key")
-    .eq("account_id", accountId)
-    .maybeSingle();
-  if (linkError) throw linkError;
-  if (link?.auth_key !== sealedKey) return;
-  const empty = {
-    link: linkOf(sealedKey),
-    checkedAt: 0,
-    savedAt: Date.now(),
-    movies: [],
-    series: {},
-  };
+  if ((await readSealedStremioKey(accountId)) !== sealedKey) return;
   const saved = await writeState(
     accountId,
-    withItems(empty, items, newest) || empty,
+    baselineOf(linkOf(sealedKey), items, newest),
     before.etag,
   );
   if (!saved) return;
@@ -192,15 +179,7 @@ export async function processSweep(deadline: number) {
     }
     try {
       await sweepAccount(
-        {
-          account_id: row.account_id,
-          auth_key: row.auth_key,
-          baseline_at: row.baseline_at,
-          stremio_trakt: row.stremio_trakt,
-          destinations: ((row.destinations as string[] | null) ?? []).filter(
-            isProviderId,
-          ),
-        },
+        { ...row, destinations: row.destinations.filter(isProviderId) },
         stats,
       );
     } catch (error) {

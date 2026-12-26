@@ -7,7 +7,6 @@ import {
   it,
   vi,
 } from "vite-plus/test";
-import { deflateSync } from "node:zlib";
 import { encryptSecret } from "../../../lib/crypto";
 import { useTestEncryptionKey } from "../../../test/helpers/account.fixture";
 import {
@@ -20,6 +19,7 @@ import { useMswServer } from "../../../test/helpers/msw.test-utils";
 import type { RpcArgs } from "../../../test/helpers/supabase/rpc";
 import { rpcError } from "../../../test/helpers/supabase/rpc";
 import type { Result } from "../../../test/helpers/supabase/store";
+import { watchedField } from "../../../test/helpers/watched-field";
 import type { LibraryItem } from "../../stremio";
 import type { WatchState } from "../state";
 import { linkOf, readState } from "../state";
@@ -32,20 +32,13 @@ const server = useMswServer();
 useTestEncryptionKey();
 const KEY = encryptSecret(AUTH_KEY);
 
-function field(watched: number[]) {
-  let bits = 0;
-  for (const n of watched) bits |= 1 << (n - 1);
-  const last = Math.max(...watched);
-  return `${SHOW}:1:${last}:${last}:${deflateSync(Buffer.from([bits])).toString("base64")}`;
-}
-
 function series(watched: number[], on: number) {
   const item: LibraryItem = {
     _id: SHOW,
     type: "series",
     _mtime: "2026-11-18T02:36:35.000Z",
     state: {
-      watched: field(watched),
+      watched: watchedField(SHOW, watched),
       lastWatched: "2026-11-18T02:36:00.000Z",
       video_id: `${SHOW}:1:${on}`,
       timeWatched: 0,
@@ -113,7 +106,6 @@ beforeEach(() => {
   }));
   recorded("queue_watch_writes");
   recorded("watch_restart");
-  recorded("watch_read_soon");
   server.use(
     http.post("https://api.strem.io/api/datastoreGet", () =>
       HttpResponse.json({ result: library }),

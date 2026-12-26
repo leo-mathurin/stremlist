@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { LibraryItem } from "../../stremio";
 import {
   newCycle,
   nextWriteRetry,
@@ -24,8 +23,8 @@ function playing(watched: number, at: number) {
   };
 }
 
-function cycle(item?: LibraryItem) {
-  return newCycle("movie", "tt0063350", item, T0);
+function cycle() {
+  return newCycle("movie", "tt0063350", undefined, T0);
 }
 
 describe("the read schedule", () => {
