@@ -17,10 +17,12 @@ import {
   seedList,
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
+import { postJson } from "./helpers/config-api.js";
 import {
   cinemetaWithoutTitles,
   FakeImdb,
   IMDB_GRAPHQL,
+  imdbRequest,
 } from "./helpers/imdb.test-utils.js";
 import { readJson } from "./helpers/json.js";
 import { cache } from "./helpers/list-cache.test-utils.js";
@@ -932,6 +934,81 @@ describe("POST /lists/preview", () => {
       titleCount: 2,
     });
     expect(simklFetches).toBe(2);
+  });
+});
+
+describe("POST /lists/preview after POST /links/resolve", () => {
+  const input = "https://www.imdb.com/list/ls123456789/";
+  const list = { provider: "imdb", sourceRef: "ls123456789" };
+  const resolve = () => postJson("/links/resolve", { input });
+  const listReads = () => imdb.requestsOf("ListPage").length;
+
+  it("joins the read that the link check started", async () => {
+    imdb.lists.set("ls123456789", [TITLE, GODFATHER]);
+
+    const held = Promise.withResolvers<undefined>();
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        const { operationName } = imdbRequest.parse(
+          await request.clone().json(),
+        );
+        const answer = await imdb.answer(request);
+        if (operationName === "ListPage") await held.promise;
+        return answer;
+      }),
+    );
+
+    expect(await (await resolve()).json()).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(listReads()).toBe(1));
+    const joined = preview(list);
+    expect(await (await resolve()).json()).toMatchObject({ ok: true });
+    expect(listReads()).toBe(1);
+    held.resolve(undefined);
+
+    expect(await (await joined).json()).toMatchObject({
+      ok: true,
+      titleCount: 2,
+    });
+    expect(listReads()).toBe(1);
+  });
+
+  it("does not read a chart, which the check knows", async () => {
+    await postJson("/links/resolve", {
+      input: "https://www.imdb.com/chart/top/",
+    });
+    await background.settle();
+
+    expect(imdb.requests).toEqual([]);
+  });
+
+  it("reads again a list that its owner made public after a refusal", async () => {
+    imdb.lists.set("ls123456789", "private");
+    expect(await (await resolve()).json()).toMatchObject({
+      ok: false,
+      reason: "private",
+    });
+    await background.settle();
+
+    imdb.lists.set("ls123456789", [TITLE]);
+    expect(await (await resolve()).json()).toMatchObject({ ok: true });
+
+    expect(await (await preview(list)).json()).toMatchObject({
+      ok: true,
+      titleCount: 1,
+    });
+  });
+
+  it("still previews when the read during the check fails", async () => {
+    imdb.lists.set("ls123456789", [TITLE]);
+    imdb.fail("ListPage");
+    expect(await (await resolve()).json()).toMatchObject({ ok: true });
+    await background.settle();
+    imdb.failures.clear();
+
+    expect(await (await preview(list)).json()).toMatchObject({
+      ok: true,
+      titleCount: 1,
+    });
   });
 });
 

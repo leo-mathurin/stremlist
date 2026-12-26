@@ -40,6 +40,7 @@ import {
 import { scheduleBackgroundTask } from "../lib/background";
 import { findTranslations } from "../titles/title-translations";
 import { CATALOG_PAGE_SIZE } from "./catalog-pages";
+import { withDigitalReleases } from "../titles/digital-release";
 import { findPosters } from "../titles/title-posters";
 import type { AccountAccess } from "./accounts";
 import { filterCatalog, resolveCatalogSelection } from "./catalog-filters";
@@ -55,7 +56,7 @@ import {
 } from "./lists";
 import { mergeListCatalogs } from "./merged-lists";
 import { imdbThumbnail } from "./posters";
-import { queuedAnswer } from "./source-links";
+import { queuedAnswer } from "./queued-answer";
 
 const READING_TTL_MS = 5 * 60_000;
 const UNFINISHED_READING_TTL_MS = 30_000;
@@ -303,6 +304,23 @@ async function readSource(
   }
 }
 
+/**
+ * Start the read of a public Source list, so that the preview which follows
+ * joins it. A failed read is forgotten, and the preview asks again.
+ */
+export async function warmPreview({ provider, sourceRef }: ListSource) {
+  await readSource(
+    {
+      provider,
+      sourceRef,
+      connectionAccountId: null,
+      minFetchedAt: null,
+      getAttemptAt: () => Promise.resolve(null),
+    },
+    readQueue({ maxWaitMs: PREVIEW_WAIT_MS }),
+  ).catch(() => undefined);
+}
+
 async function sharedPreview(
   request: ListSource & { connectionAccountId: string | null },
   queue: ReadQueue,
@@ -419,10 +437,15 @@ export function toUnresolvedEntry(entry: SourceEntry) {
   } satisfies PreviewUnresolvedEntry;
 }
 
-function previewMetas(request: PreviewRequest, read: BuiltCatalog[]) {
+async function previewMetas(request: PreviewRequest, read: BuiltCatalog[]) {
+  const metas = read.map((built) => built.data.metas);
   return mergeListCatalogs(
     request,
-    read.map((built) => built.data.metas),
+    request.catalogSettings?.hideUnreleased === "digital"
+      ? await Promise.all(
+          metas.map((source) => withDigitalReleases(source, () => undefined)),
+        )
+      : metas,
   );
 }
 
@@ -656,7 +679,7 @@ async function readPreviewSources(request: PreviewRequest) {
 export async function previewList(request: PreviewRequest) {
   const reads = await readPreviewSources(request);
   if (!reads.ok) return reads.answer;
-  const metas = previewMetas(request, reads.read);
+  const metas = await previewMetas(request, reads.read);
   return presentPreview(
     request.connectionAccountId,
     request,
@@ -679,7 +702,7 @@ export async function previewCatalogTitles(
   if (!reads.ok) return reads.answer;
   const matching = catalogMetas(
     request,
-    previewMetas(request, reads.read),
+    await previewMetas(request, reads.read),
     request.catalog,
   );
   const { hidden } = await watchVisibility(
@@ -698,7 +721,9 @@ export async function previewDetectedList(
   request: NewTitlesPreview,
   access: AccountAccess | null,
 ) {
-  const metas = access ? await getDetectedMetas(access, request.sources) : [];
+  const metas = access
+    ? await getDetectedMetas(access, request, request.sources)
+    : [];
   return presentPreview(
     access?.via === "private" ? access.account.id : null,
     request,
@@ -714,7 +739,7 @@ export async function previewDetectedCatalogTitles(
 ) {
   const matching = access
     ? selectNewTitlesCatalog(
-        await getDetectedMetas(access, request.sources),
+        await getDetectedMetas(access, request, request.sources),
         request,
         request.catalog,
         access.account.id,

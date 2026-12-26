@@ -278,7 +278,7 @@ export default function SortableListRow({
       )}
 
       <Collapsible open={open} onOpenChange={setOpen}>
-        <CollapsibleContent id={panelId}>
+        <CollapsibleContent lazy id={panelId}>
           <div className="border-t border-black/5 px-4 pt-4 pb-4 sm:px-5">
             <div className="flex flex-wrap gap-3">
               {isChart && (
@@ -384,7 +384,7 @@ export default function SortableListRow({
       </Collapsible>
 
       <Collapsible open={previewOpen} onOpenChange={setPreviewOpen}>
-        <CollapsibleContent id={previewId}>
+        <CollapsibleContent lazy id={previewId}>
           <CatalogPreview
             subject={{ kind: "list", list, metadataLanguage }}
             title={title}
