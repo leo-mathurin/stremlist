@@ -40,16 +40,25 @@ import {
 import { scheduleBackgroundTask } from "../lib/background";
 import { findTranslations } from "../titles/title-translations";
 import { CATALOG_PAGE_SIZE } from "./catalog-pages";
+import { withDigitalReleases } from "../titles/digital-release";
 import { findPosters } from "../titles/title-posters";
 import type { AccountAccess } from "./accounts";
 import { filterCatalog, resolveCatalogSelection } from "./catalog-filters";
 import { sortCatalog } from "./catalog-sort";
 import { getDetectedMetas, selectNewTitlesCatalog } from "./detections";
 import type { BuiltCatalog, SourceReadEvent } from "./lists";
-import { buildCatalog, providerContext, sourceProblemReason } from "./lists";
+import {
+  buildCatalog,
+  previousMetas,
+  providerContext,
+  savedSourceKey,
+  sourceProblemReason,
+} from "./lists";
 import { mergeListCatalogs } from "./merged-lists";
 import { imdbThumbnail } from "./posters";
-import { queuedAnswer } from "./source-links";
+import { queuedAnswer } from "./queued-answer";
+import type { LookupPosterSource } from "@stremlist/shared/poster";
+import { LOOKUP_POSTER_SOURCES } from "@stremlist/shared/poster";
 
 const READING_TTL_MS = 5 * 60_000;
 const UNFINISHED_READING_TTL_MS = 30_000;
@@ -60,7 +69,12 @@ const UNRESOLVED_LIMIT = 50;
 const PREVIEW_WAIT_MS = 10_000;
 const PREVIEW_POSTER_BUDGET_MS = 3_000;
 
-export interface PreviewRequest {
+interface PosterRequest {
+  /** The posters to look up: one source, none (null), or every source. */
+  posterLookup?: LookupPosterSource | null;
+}
+
+export interface PreviewRequest extends PosterRequest {
   metadataLanguage?: MetadataLanguage;
   provider: ProviderId;
   sourceRef: string;
@@ -89,7 +103,8 @@ export interface PreviewRequest {
 type NewTitlesPreview = Pick<
   NewTitlesSettings,
   "sortOption" | "displayMode" | "catalogSettings"
-> & { sources?: SourceId[] };
+> &
+  PosterRequest & { sources?: SourceId[] };
 
 interface Reading {
   built: Promise<BuiltCatalog>;
@@ -134,6 +149,10 @@ function previewSourceSuffix(source: ListSource) {
   return `:${source.provider}:${source.sourceRef}`;
 }
 
+function savedReadingKey(source: ListSource, accountId: string) {
+  return `saved:${accountId}${previewSourceSuffix(source)}`;
+}
+
 async function previewReadingKey(
   source: ListSource,
   connection: ConnectionAccess | null,
@@ -148,6 +167,7 @@ function forgetPreviewReading(source: ListSource, accountId: string | null) {
     readings.delete(`public${suffix}`);
   }
   if (!accountId) return;
+  readings.delete(savedReadingKey(source, accountId));
   const prefix = `account:${accountId}:`;
   for (const key of readings.keys()) {
     if (key.startsWith(prefix) && key.endsWith(suffix)) {
@@ -292,36 +312,84 @@ async function readSource(
   }
 }
 
+/**
+ * Start the read of a public Source list, so that the preview which follows
+ * joins it. A failed read is forgotten, and the preview asks again.
+ */
+export async function warmPreview({ provider, sourceRef }: ListSource) {
+  await readSource(
+    {
+      provider,
+      sourceRef,
+      connectionAccountId: null,
+      minFetchedAt: null,
+      getAttemptAt: () => Promise.resolve(null),
+    },
+    readQueue({ maxWaitMs: PREVIEW_WAIT_MS }),
+  ).catch(() => undefined);
+}
+
 async function sharedPreview(
-  request: ListSource,
+  request: ListSource & { connectionAccountId: string | null },
   queue: ReadQueue,
   connection: ConnectionAccess | null,
   minFetchedAt: number | null = null,
   getAttemptAt: () => Promise<number | null> = () => Promise.resolve(null),
 ) {
-  const key = await previewReadingKey(request, connection);
+  const { provider, sourceRef, connectionAccountId } = request;
+  const sharedKey = await previewReadingKey(request, connection);
+  const savedKey =
+    connection || !connectionAccountId
+      ? null
+      : savedReadingKey(request, connectionAccountId);
+  const latest = () => {
+    const shared = readings.get(sharedKey);
+    const saved = savedKey ? readings.get(savedKey) : undefined;
+    return saved && saved.fetchedAt >= (shared?.fetchedAt ?? 0)
+      ? saved
+      : shared;
+  };
 
-  let cached = readings.get(key);
+  let cached = latest();
   let cutoff = minFetchedAt;
   if (cached && (cutoff === null || cached.fetchedAt >= cutoff)) {
     const attemptAt = await getAttemptAt();
     if (attemptAt !== null && (cutoff === null || attemptAt > cutoff)) {
       cutoff = attemptAt;
     }
-    cached = readings.get(key);
+    cached = latest();
   }
-  const stale = Boolean(cached && cutoff !== null && cached.fetchedAt < cutoff);
-  if (cached && !stale) return cached.built;
+  const isStale = (reading: Reading) =>
+    cutoff !== null && reading.fetchedAt < cutoff;
+  if (cached && !isStale(cached)) return cached.built;
+  const cacheKey =
+    connectionAccountId && provider !== "imdb"
+      ? await savedSourceKey(connectionAccountId, { provider, sourceRef })
+      : undefined;
+  cached = latest();
+  if (cached && !isStale(cached)) return cached.built;
+  const stale = cached !== undefined;
+  const key = cacheKey && savedKey ? savedKey : sharedKey;
   const adapter = getProvider(request.provider);
 
   const built = withReadPriority(
     "interactive",
     () =>
-      buildCatalog(adapter, request, {
-        connection,
-        ...(stale ? { forceRefresh: true } : {}),
-        ...(cutoff !== null ? { minFetchedAt: cutoff } : {}),
-      }),
+      buildCatalog(
+        adapter,
+        {
+          provider,
+          sourceRef,
+          savedMetas: cacheKey
+            ? previousMetas({ provider, sourceRef, cacheKey })
+            : undefined,
+        },
+        {
+          connection,
+          ...(stale ? { forceRefresh: true } : {}),
+          ...(cutoff !== null ? { minFetchedAt: cutoff } : {}),
+        },
+      ),
     queue,
   );
   const now = Date.now();
@@ -377,10 +445,15 @@ export function toUnresolvedEntry(entry: SourceEntry) {
   } satisfies PreviewUnresolvedEntry;
 }
 
-function previewMetas(request: PreviewRequest, read: BuiltCatalog[]) {
+async function previewMetas(request: PreviewRequest, read: BuiltCatalog[]) {
+  const metas = read.map((built) => built.data.metas);
   return mergeListCatalogs(
     request,
-    read.map((built) => built.data.metas),
+    request.catalogSettings?.hideUnreleased === "digital"
+      ? await Promise.all(
+          metas.map((source) => withDigitalReleases(source, () => undefined)),
+        )
+      : metas,
   );
 }
 
@@ -415,19 +488,27 @@ function toPreviewTitle(meta: StremioMeta) {
   return title;
 }
 
-async function addPosters(titles: PreviewTitle[]) {
-  const options = {
-    budgetMs: PREVIEW_POSTER_BUDGET_MS,
-    size: "preview",
-  } as const;
-  const [tmdbPosters, tvdbPosters] = await Promise.all([
-    findPosters("tmdb", titles, options),
-    findPosters("tvdb", titles, options),
-  ]);
-  for (const title of titles) {
-    title.tmdbPoster = tmdbPosters.get(title.id) ?? null;
-    title.tvdbPoster = tvdbPosters.get(title.id) ?? null;
-  }
+async function addPosters(
+  titles: PreviewTitle[],
+  { posterLookup }: PosterRequest,
+) {
+  const sources =
+    posterLookup === undefined
+      ? LOOKUP_POSTER_SOURCES
+      : posterLookup
+        ? [posterLookup]
+        : [];
+  await Promise.all(
+    sources.map(async (source) => {
+      const posters = await findPosters(source, titles, {
+        budgetMs: PREVIEW_POSTER_BUDGET_MS,
+        size: "preview",
+      });
+      for (const title of titles) {
+        title[`${source}Poster`] = posters.get(title.id) ?? null;
+      }
+    }),
+  );
 }
 
 function countTypes(items: StremioMeta[]) {
@@ -439,7 +520,7 @@ async function presentPreview(
   viewer: string | null,
   settings: Pick<
     PreviewRequest,
-    "displayMode" | "catalogSettings" | "metadataLanguage"
+    "displayMode" | "catalogSettings" | "metadataLanguage" | "posterLookup"
   >,
   metas: StremioMeta[],
   matchingMetas: (catalog: ListCatalog) => StremioMeta[],
@@ -473,7 +554,10 @@ async function presentPreview(
       titles: matching.slice(0, TITLES_PER_CATALOG).map(toPreviewTitle),
     };
   });
-  await addPosters(catalogs.flatMap((row) => row.titles));
+  await addPosters(
+    catalogs.flatMap((row) => row.titles),
+    settings,
+  );
   if (
     language &&
     isLocalizedLanguage(language) &&
@@ -614,7 +698,7 @@ async function readPreviewSources(request: PreviewRequest) {
 export async function previewList(request: PreviewRequest) {
   const reads = await readPreviewSources(request);
   if (!reads.ok) return reads.answer;
-  const metas = previewMetas(request, reads.read);
+  const metas = await previewMetas(request, reads.read);
   return presentPreview(
     request.connectionAccountId,
     request,
@@ -637,7 +721,7 @@ export async function previewCatalogTitles(
   if (!reads.ok) return reads.answer;
   const matching = catalogMetas(
     request,
-    previewMetas(request, reads.read),
+    await previewMetas(request, reads.read),
     request.catalog,
   );
   const { hidden } = await watchVisibility(
@@ -647,7 +731,7 @@ export async function previewCatalogTitles(
   );
   return previewTitlesPage(
     matching.filter((t) => !hidden.has(t.id)),
-    request.offset,
+    request,
   );
 }
 
@@ -656,7 +740,9 @@ export async function previewDetectedList(
   request: NewTitlesPreview,
   access: AccountAccess | null,
 ) {
-  const metas = access ? await getDetectedMetas(access, request.sources) : [];
+  const metas = access
+    ? await getDetectedMetas(access, request, request.sources)
+    : [];
   return presentPreview(
     access?.via === "private" ? access.account.id : null,
     request,
@@ -672,7 +758,7 @@ export async function previewDetectedCatalogTitles(
 ) {
   const matching = access
     ? selectNewTitlesCatalog(
-        await getDetectedMetas(access, request.sources),
+        await getDetectedMetas(access, request, request.sources),
         request,
         request.catalog,
         access.account.id,
@@ -685,15 +771,18 @@ export async function previewDetectedCatalogTitles(
   );
   return previewTitlesPage(
     matching.filter((t) => !hidden.has(t.id)),
-    request.offset,
+    request,
   );
 }
 
-async function previewTitlesPage(matching: StremioMeta[], offset: number) {
+async function previewTitlesPage(
+  matching: StremioMeta[],
+  { offset, ...posters }: PosterRequest & { offset: number },
+) {
   const titles = matching
     .slice(offset, offset + CATALOG_TITLES_PAGE_SIZE)
     .map(toPreviewTitle);
-  await addPosters(titles);
+  await addPosters(titles, posters);
   return {
     ok: true,
     total: matching.length,

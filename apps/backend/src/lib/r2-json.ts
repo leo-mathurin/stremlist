@@ -75,14 +75,14 @@ export async function readJson<T>(
  * Store a private JSON object that is never cached on the way. With
  * `expected`, the write happens only while the object is still that version
  * (its ETag), or still missing (null); otherwise it throws an error that
- * `isPreconditionFailed` recognizes.
+ * `isPreconditionFailed` recognizes. Returns the new ETag.
  */
 export async function writeJson(
   key: string,
   value: unknown,
   expected?: { etag: string | null },
 ) {
-  await getR2Client().send(
+  const { ETag } = await getR2Client().send(
     new PutObjectCommand({
       Bucket: getR2Bucket(),
       Key: key,
@@ -96,6 +96,7 @@ export async function writeJson(
         : {}),
     }),
   );
+  return ETag;
 }
 
 /** Delete a prefix page by page, optionally retaining a nested prefix. */

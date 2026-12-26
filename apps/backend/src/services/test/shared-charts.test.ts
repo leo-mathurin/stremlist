@@ -1,3 +1,4 @@
+import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
@@ -63,10 +64,13 @@ async function onAnotherServer() {
 
 async function open(
   listId: string,
-  { policy = "catalog" }: { policy?: ListRead["policy"] } = {},
+  {
+    policy = "catalog",
+    catalogSettings,
+  }: { policy?: ListRead["policy"]; catalogSettings?: CatalogSettings } = {},
 ) {
   const { metas } = await getListCatalog(
-    { id: listId, ...SOURCE },
+    { id: listId, ...SOURCE, catalogSettings },
     {
       accountId: "sl_0000000000000000000000",
       sort: { by: "added_at", order: "asc" },
@@ -126,6 +130,75 @@ it("gives a chart that one Account built to another one, with its age", async ()
   vi.setSystemTime(builtAt + 6 * HOUR + 1000);
   expect(await open(OTHER_LIST)).toEqual([NEW.id]);
   expect(simkl.requestsOf(CHART)).toHaveLength(2);
+});
+
+it("dates the movies of a shared chart for a List that hides by streaming date, and keeps the dates", async () => {
+  const recent = movie("tt0000003", {
+    released: new Date(Date.now() - 24 * HOUR).toISOString(),
+  });
+  serve([recent]);
+  await open(FIRST_LIST);
+  await onAnotherServer();
+  const reads = simkl.requestsOf(CHART).length;
+
+  vi.stubEnv("TMDB_API_KEY", "test-tmdb-key");
+  let lookups = 0;
+  server.use(
+    http.get("https://api.themoviedb.org/3/movie/:id/release_dates", () => {
+      lookups += 1;
+      return HttpResponse.json({ id: 1, results: [] });
+    }),
+  );
+  await getListCatalog(
+    {
+      id: OTHER_LIST,
+      ...SOURCE,
+      catalogSettings: { hideUnreleased: "digital" },
+    },
+    {
+      accountId: "sl_0000000000000000000000",
+      sort: { by: "added_at", order: "asc" },
+      allowConnection: false,
+      policy: "catalog",
+    },
+  );
+  await background.settle();
+
+  expect(simkl.requestsOf(CHART)).toHaveLength(reads);
+  expect(lookups).toBe(1);
+  const cached = await getCachedList(OTHER_LIST, SOURCE);
+  expect(cached?.data.metas[0]).toHaveProperty("digitalCheckedAt");
+});
+
+it("asks for the streaming dates that a shared chart lacks", async () => {
+  const released = new Date(Date.now() - 24 * HOUR).toISOString();
+  const [dated, undated] = ["tt0000004", "tt0000005"].map((id) =>
+    movie(id, { released }),
+  );
+  serve([dated, undated]);
+  vi.stubEnv("TMDB_API_KEY", "test-tmdb-key");
+  const lookups: unknown[] = [];
+  let failing = true;
+  server.use(
+    http.get(
+      "https://api.themoviedb.org/3/movie/:id/release_dates",
+      ({ params }) => {
+        lookups.push(params.id);
+        return failing && params.id === undated.id
+          ? new HttpResponse(null, { status: 403 })
+          : HttpResponse.json({ id: 1, results: [] });
+      },
+    ),
+  );
+  const catalogSettings = { hideUnreleased: "digital" } as const;
+  await open(FIRST_LIST, { catalogSettings });
+  await onAnotherServer();
+  failing = false;
+  lookups.length = 0;
+  await open(OTHER_LIST, { catalogSettings });
+
+  expect(simkl.requestsOf(CHART)).toHaveLength(1);
+  expect(lookups).toEqual([undated.id]);
 });
 
 it("previews a chart from the shared copy, and never writes one", async () => {

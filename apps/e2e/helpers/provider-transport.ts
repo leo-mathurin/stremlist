@@ -91,8 +91,9 @@ function imdb(body: Record<string, unknown>) {
   assert.ok(isRecord(variables), "Expected GraphQL variables");
   const id = variables.listId;
   assert.ok(typeof id === "string", "Expected a list ID");
-  if (operationName === "ListPage") {
-    assert.equal(id, "ls99000001");
+  const isPage = operationName === "ListPage";
+  if (!isPage) assert.equal(operationName, "ValidateList");
+  if (isPage && id === "ls99000001") {
     assert.match(query, /titleListItemSearch\(/);
     assert.ok(!variables.after);
     return Response.json({
@@ -109,7 +110,6 @@ function imdb(body: Record<string, unknown>) {
       },
     });
   }
-  assert.equal(operationName, "ValidateList");
   switch (id) {
     case "ls99000001":
       return Response.json({

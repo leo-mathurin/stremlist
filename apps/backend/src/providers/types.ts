@@ -317,6 +317,11 @@ export interface ResolverStrategy {
   /** Smaller batches bound paced lookups without splitting other strategies. */
   batchSize?: number;
   /**
+   * Batches to run at once while someone waits for the read. All but the
+   * first run only with send slots that are free now.
+   */
+  parallelBatches?: number;
+  /**
    * The Provider whose API this strategy calls, if any. The resolver skips
    * the strategy while that Provider's kill switch is on.
    */

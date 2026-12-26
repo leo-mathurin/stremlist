@@ -416,6 +416,8 @@ export interface PreviewRequest {
   catalogSettings?: CatalogSettings;
   /** The place in a Provider's queue from a queued answer. */
   ticket?: string;
+  /** The poster source to look up, or null for none. */
+  posterLookup: "tmdb" | "tvdb" | null;
 }
 
 /**

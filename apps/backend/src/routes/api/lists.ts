@@ -6,6 +6,7 @@ import {
 import { CATALOG_PRESETS } from "@stremlist/shared/catalog-settings";
 import { METADATA_LANGUAGES } from "@stremlist/shared/metadata-language";
 import { MAX_SOURCES_PER_ACCOUNT } from "@stremlist/shared/list-merge";
+import { LOOKUP_POSTER_SOURCES } from "@stremlist/shared/poster";
 import { Hono } from "hono";
 import { z } from "zod";
 import { listBody } from "../../services/account-config";
@@ -24,6 +25,7 @@ import { accountKeyParam } from "./access";
 const previewAccessFields = {
   accountKey: accountKeyParam.shape.accountKey.optional(),
   ticket: z.guid().optional(),
+  posterLookup: z.enum(LOOKUP_POSTER_SOURCES).nullable().optional(),
 };
 const sourcePreviewBody = listBody
   .pick({

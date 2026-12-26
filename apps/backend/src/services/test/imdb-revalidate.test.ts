@@ -1,11 +1,12 @@
 import { http, HttpResponse } from "msw";
-import { afterEach, describe, expect, it } from "vite-plus/test";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 import { z } from "zod";
 import { HttpError } from "../../providers/http";
 import { imdbProvider } from "../../providers/imdb";
 import { IMDB_GRAPHQL } from "../../test/helpers/imdb.test-utils";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import {
+  IMDB_VISIBILITY_WAIT_MS,
   resetImdbStaleRefreshState,
   revalidatePublicImdbSource,
 } from "../imdb-stale-refresh";
@@ -216,6 +217,45 @@ describe("revalidatePublicImdbSource", () => {
       },
     );
   }
+
+  it("starts a new check when the running one gets no answer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const started = Promise.withResolvers<void>();
+    server.use(
+      http.post(
+        IMDB_GRAPHQL,
+        () => {
+          started.resolve();
+          return new Promise<never>(() => {});
+        },
+        { once: true },
+      ),
+      http.post(IMDB_GRAPHQL, () =>
+        HttpResponse.json({
+          data: {
+            list: {
+              id: "ls7779998",
+              visibility: { id: "PUBLIC" },
+              listType: { id: "TITLES" },
+            },
+          },
+        }),
+      ),
+    );
+    try {
+      const dead = revalidatePublicImdbSource(imdbProvider, "ls7779998");
+      let deadSettled = false;
+      void dead.finally(() => (deadSettled = true));
+      await started.promise;
+      vi.setSystemTime(Date.now() + IMDB_VISIBILITY_WAIT_MS);
+
+      const next = await revalidatePublicImdbSource(imdbProvider, "ls7779998");
+      expect(next).toEqual({ status: "public" });
+      expect(deadSettled).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 
   it("coalesces concurrent revalidations per sourceRef on both success and technical failure", async () => {
     const ops: string[] = [];
