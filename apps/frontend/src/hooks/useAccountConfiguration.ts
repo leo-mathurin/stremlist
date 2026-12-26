@@ -421,27 +421,17 @@ export function useAccountConfiguration(
           }
         : row;
     });
-    const savedByLocalId = new Map(savedRows.map((row) => [row.localId, row]));
-    const submittedByLocalId = new Map(
-      submitted.map((row) => [row.localId, row]),
-    );
     setLists((current) =>
       current.map((row) => {
-        const saved = savedByLocalId.get(row.localId);
-        const before = submittedByLocalId.get(row.localId);
-        if (!saved || !before) return row;
-        const sourceUnchanged = listSourcesKey(row) === listSourcesKey(before);
-        return {
-          ...row,
-          id: saved.id,
-          sourceRef: sourceUnchanged ? saved.sourceRef : row.sourceRef,
-          mergedSources: sourceUnchanged
-            ? saved.mergedSources
-            : row.mergedSources,
-          availableGenres: sourceUnchanged
-            ? saved.availableGenres
-            : row.availableGenres,
-        };
+        const index = submitted.findIndex(
+          ({ localId }) => localId === row.localId,
+        );
+        if (index < 0) return row;
+        const { id, sourceRef, mergedSources, availableGenres } =
+          savedRows[index];
+        return listSourcesKey(row) === listSourcesKey(submitted[index])
+          ? { ...row, id, sourceRef, mergedSources, availableGenres }
+          : { ...row, id };
       }),
     );
     return savedRows;
