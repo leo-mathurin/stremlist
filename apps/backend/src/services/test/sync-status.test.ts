@@ -418,28 +418,38 @@ describe("the read after a new authorization", () => {
           position: index + 1,
         }).id,
     );
-    const batchStarted = Promise.withResolvers<void>();
-    let active = 0;
-    let most = 0;
+    const release = Promise.withResolvers<void>();
+    let started = 0;
+    const held = async () => {
+      started += 1;
+      await release.promise;
+    };
     server.use(
-      http.get(HORROR_ITEMS, () => traktList("tt0000001")),
+      http.get(HORROR_ITEMS, async () => {
+        await held();
+        return traktList("tt0000001");
+      }),
       http.get(`${TRAKT_API}/users/leo/lists/:slug/items`, async (info) => {
         if (!String(info.params.slug).startsWith("list-")) return;
-        active += 1;
-        most = Math.max(most, active);
-        if (active === 9) batchStarted.resolve();
-        await batchStarted.promise;
-        active -= 1;
+        await held();
         return info.params.slug === "list-3"
           ? traktStatus(500)
           : traktList("tt0000001");
       }),
+      http.get("https://probe.test/", () => new HttpResponse(null)),
     );
 
-    await rereadConnectionLists(accountId, "trakt");
+    const reread = rereadConnectionLists(accountId, "trakt");
+    try {
+      await vi.waitFor(() => expect(started).toBeGreaterThanOrEqual(10));
+      await fetch("https://probe.test/");
+      expect(started).toBe(10);
+    } finally {
+      release.resolve();
+    }
+    await reread;
 
-    expect(most).toBeGreaterThanOrEqual(9);
-    expect(most).toBeLessThanOrEqual(10);
+    expect(started).toBe(13);
     const statuses = await Promise.all(listIds.map((id) => statusOf(id)));
     expect(statuses.filter((status) => status?.problem === null)).toHaveLength(
       11,
