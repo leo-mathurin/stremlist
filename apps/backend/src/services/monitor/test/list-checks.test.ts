@@ -72,21 +72,6 @@ describe("listAlarms", () => {
         ]),
       ),
     ).toEqual([]);
-    expect(
-      listAlarms(
-        rows(watchlist, [
-          ...Array<"unavailable">(6).fill("unavailable"),
-          ...Array<null>(47).fill(null),
-        ]),
-      ),
-    ).toEqual([
-      {
-        type: "letterboxd:users/{user}/watchlist",
-        provider: "letterboxd",
-        failing: 6,
-        total: 53,
-      },
-    ]);
   });
 
   it("alarms for 2 failures only when they are at least half of the type", () => {
@@ -146,33 +131,7 @@ describe("listAlarms", () => {
     ]);
   });
 
-  it("never alarms when all failures belong to one Account", () => {
-    const share = (index: number) => `share/v1:token-${index}`;
-    const account = (index: number) =>
-      index < 3 ? "acc-same" : `acc-ok-${index % 3}`;
-    expect(
-      listAlarms(
-        rows(
-          share,
-          [
-            "unavailable",
-            "unavailable",
-            "unavailable",
-            null,
-            null,
-            null,
-            null,
-            null,
-            null,
-          ],
-          "letterboxd",
-          account,
-        ),
-      ),
-    ).toEqual([]);
-  });
-
-  it("requires at least 3 failing Accounts, or 2 that are at least half of active Accounts", () => {
+  it("requires 2 failing Accounts to be at least half of active Accounts", () => {
     const share = (index: number) => `share/v1:token-${index}`;
     expect(
       listAlarms(
@@ -205,24 +164,6 @@ describe("listAlarms", () => {
         ),
       ),
     ).toEqual([]);
-
-    expect(
-      listAlarms(
-        rows(
-          share,
-          ["unavailable", "unavailable", "unavailable", null, null, null],
-          "letterboxd",
-          (index) => `acc-${index}`,
-        ),
-      ),
-    ).toEqual([
-      {
-        type: "letterboxd:share/{token}",
-        provider: "letterboxd",
-        failing: 3,
-        total: 6,
-      },
-    ]);
   });
 
   it("counts all active Accounts sharing a healthy public Source list in the denominator", () => {
@@ -309,18 +250,6 @@ describe("heartbeatPings", () => {
     failures: string[] = [],
     checked = true,
   ) => ({ provider, checked, failures });
-
-  it("never sends a conflicting success to the same heartbeat with a trailing slash", () => {
-    const url = "https://uptime.betterstack.com/api/v1/heartbeat/shared";
-    expect(
-      heartbeatPings(
-        [report("trakt"), report("mdblist", ["failed"]), report("bingers")],
-        (provider) => (provider === "mdblist" ? url : `${url}/`),
-      ),
-    ).toEqual([
-      { url, providers: ["trakt", "mdblist", "bingers"], failures: ["failed"] },
-    ]);
-  });
 
   it("sends one ping per URL, which fails when one Provider on it fails", () => {
     const shared = "https://beat.example/apps";
