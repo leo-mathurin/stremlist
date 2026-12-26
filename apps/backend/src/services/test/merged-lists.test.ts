@@ -82,6 +82,16 @@ describe("account List rules", () => {
     );
   });
 
+  it("allows the same reference on two different Providers", () => {
+    const sourceRef = "users/leo/watchlist";
+    expect(
+      accountListsProblem([
+        { provider: "trakt", sourceRef },
+        { provider: "letterboxd", sourceRef },
+      ]),
+    ).toBeNull();
+  });
+
   it(`allows at most ${MAX_SOURCES_PER_ACCOUNT} Source lists in all`, () => {
     const lists = Array.from({ length: 11 }, (_, i) =>
       merged(

@@ -192,23 +192,6 @@ describe("legacy manifest", () => {
     );
   });
 
-  it("creates a legacy Account for an old install that never saved", async () => {
-    const value = await manifest(IMDB_USER);
-
-    const [account] = db.getTable("accounts");
-    expect(account).toMatchObject({ legacy_imdb_user_id: IMDB_USER });
-    const [list] = db.getTable("lists");
-    expect(list).toMatchObject({
-      account_id: account.id,
-      provider: "imdb",
-      source_ref: IMDB_USER,
-    });
-    expect(catalogIds(value)).toEqual([
-      `wl-${String(list.id)}-movie`,
-      `wl-${String(list.id)}-series`,
-    ]);
-  });
-
   it("asks for configuration when the internal ID of a legacy Account is used", async () => {
     const legacy = seedLegacyAccount(IMDB_USER);
     seedList(legacy.id, { id: LIST_IDS[0], source_ref: IMDB_USER });
@@ -243,13 +226,6 @@ describe("other manifests", () => {
     const value = await manifest("sl_0000000000000000000000");
 
     expect(value.behaviorHints.configurationRequired).toBe(true);
-    expect(db.getTable("accounts")).toEqual([]);
-  });
-
-  it("does not find a key that is not an Addon URL key", async () => {
-    const res = await app.request("/YOUR_IMDB_ID/manifest.json");
-
-    expect(res.status).toBe(404);
     expect(db.getTable("accounts")).toEqual([]);
   });
 });

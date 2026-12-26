@@ -133,8 +133,14 @@ describe("the first manifest request of an install that never saved", () => {
     expect(res.status).toBe(200);
     const [account] = db.getTable("accounts");
     expect(account).toMatchObject({ legacy_imdb_user_id: key });
-    expect(db.getTable("lists")).toMatchObject([
+    const lists = db.getTable("lists");
+    expect(lists).toMatchObject([
       { account_id: account.id, provider: "imdb", source_ref: key },
+    ]);
+    const value = await readJson(res, stremioManifest);
+    expect(value.catalogs.map((catalog) => catalog.id)).toEqual([
+      `wl-${String(lists[0].id)}-movie`,
+      `wl-${String(lists[0].id)}-series`,
     ]);
   });
 

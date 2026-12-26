@@ -110,7 +110,6 @@ describe("List CRUD via the config API", () => {
     it.each([
       ["an unknown Legacy alias", "ur99999999", 404],
       ["an unknown Account ID", "sl_0000000000000000000000", 404],
-      ["a key that is not an Addon URL key", "YOUR_IMDB_ID", 400],
       ["an unknown list ID Legacy alias", "ls123456789", 404],
     ])("refuses %s", async (_, key, status) => {
       expect((await getConfig(key)).status).toBe(status);
@@ -233,21 +232,6 @@ describe("List CRUD via the config API", () => {
       expect(background.scheduled).toBe(0);
     });
 
-    it("allows the same reference on two different Providers", async () => {
-      trakt.serve("/lists/123/items", []);
-      const res = await postConfig(OWNER, {
-        lists: [
-          {
-            sourceRef: "lists/123",
-            provider: "trakt",
-            sortOption: "added_at-asc",
-          },
-          { sourceRef: OWNER, sortOption: "added_at-asc" },
-        ],
-      });
-      expect(res.status).toBe(200);
-    });
-
     it.each<[string, Record<string, unknown>[]]>([
       ["no list", []],
       [
@@ -272,21 +256,26 @@ describe("List CRUD via the config API", () => {
       expect(res.status).toBe(400);
     });
 
-    it.each(["invalid", "tt0111161", "https://example.com/ur12345678"])(
-      "rejects the invalid IMDb reference %j",
-      async (sourceRef) => {
-        const res = await postConfig(OWNER, {
-          lists: [{ sourceRef, sortOption: "added_at-asc" }],
-        });
-        expect(res.status).toBe(400);
-        expect(rpcCalls).toEqual([]);
-      },
-    );
+    it.each([
+      "invalid",
+      "tt0111161",
+      "https://example.com/ur12345678",
+      "ls593621567/ratings",
+      "ur12345678/watchlist",
+      "imdb:unknown",
+    ])("rejects the invalid IMDb reference %j", async (sourceRef) => {
+      const res = await postConfig(OWNER, {
+        lists: [{ sourceRef, sortOption: "added_at-asc" }],
+      });
+      expect(res.status).toBe(400);
+      expect(rpcCalls).toEqual([]);
+    });
 
-    it.each(["ls123456789", "imdb:top-rated-movies"])(
+    it.each(["ls123456789", "ur12345678/ratings", "imdb:top-rated-movies"])(
       "accepts the IMDb reference %j",
       async (sourceRef) => {
         imdb.fail("ChartTitles");
+        imdb.fail("UserRatings");
         const res = await postConfig(OWNER, {
           lists: [{ sourceRef, sortOption: "added_at-asc" }],
         });

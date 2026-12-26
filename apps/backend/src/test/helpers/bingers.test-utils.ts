@@ -1,7 +1,12 @@
 import { http, HttpResponse } from "msw";
 import { vi } from "vite-plus/test";
 import { z } from "zod";
-import { unexpectedRequest } from "./msw.test-utils";
+import type { FakeRequest } from "./msw.test-utils";
+import {
+  readFakeRequest,
+  statusAnswer,
+  unexpectedRequest,
+} from "./msw.test-utils";
 
 export const BINGERS_API = "https://api.bingers.app/v1";
 
@@ -39,15 +44,6 @@ export interface FakeFollow {
   followed_at: string;
   last_watched_at?: string | null;
   furthest?: { season: number; number: number } | null;
-}
-
-/** One request that the fake Bingers API received. */
-export interface BingersRequest {
-  method: string;
-  path: string;
-  query: URLSearchParams;
-  token: string | null;
-  body: unknown;
 }
 
 interface RateLimit {
@@ -91,7 +87,7 @@ export class FakeBingers {
   readonly charts = new Map<string, string[]>();
   readonly scrobbles: unknown[] = [];
   readonly actions: unknown[] = [];
-  readonly requests: BingersRequest[] = [];
+  readonly requests: FakeRequest[] = [];
   readonly failures = new Map<string, { status: number; body?: unknown }>();
   handle: string | null = "leo";
   rateLimit: RateLimit | null = null;
@@ -208,18 +204,9 @@ export class FakeBingers {
   }
 
   async answer(request: Request) {
-    const url = new URL(request.url);
-    const path = url.pathname.replace(/^\/v1/, "");
-    const raw = request.method === "GET" ? "" : await request.text();
-    const body: unknown = raw ? JSON.parse(raw) : null;
-    this.requests.push({
-      method: request.method,
-      path,
-      query: url.searchParams,
-      token:
-        request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? null,
-      body,
-    });
+    const received = await readFakeRequest(request);
+    const path = received.path.replace(/^\/v1/, "");
+    this.requests.push({ ...received, path });
     this.inFlight += 1;
     this.maxInFlight = Math.max(this.maxInFlight, this.inFlight);
     try {
@@ -230,11 +217,9 @@ export class FakeBingers {
       if (throttled) return throttled;
       const failure = this.failures.get(`${request.method} ${path}`);
       if (failure) {
-        return failure.body === undefined
-          ? new HttpResponse(null, { status: failure.status })
-          : HttpResponse.json(failure.body, { status: failure.status });
+        return statusAnswer(failure);
       }
-      return this.route(request, path, url.searchParams, body);
+      return this.route(request, path, received.query, received.body);
     } finally {
       this.inFlight -= 1;
     }
