@@ -1,5 +1,6 @@
 import type { TitleType } from "@stremlist/shared/constants";
 import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
+import type { LookupPosterSource } from "@stremlist/shared/poster";
 import { z } from "zod";
 import { scheduleBackgroundTask } from "../lib/background";
 import { mapWithConcurrency } from "../lib/concurrency";
@@ -24,9 +25,6 @@ const MAX_LOOKUPS = 100;
 const CONCURRENCY = 6;
 const DB_CHUNK = 200;
 
-/** The poster sources that Stremlist looks up by IMDb ID. */
-export type LookupSource = "tmdb" | "tvdb";
-
 /** The poster for Stremio, or the smaller one for the configure page. */
 export type PosterSize = "preview" | "stremio";
 
@@ -43,7 +41,7 @@ interface SourceSpec {
   url(stored: string, size: PosterSize): string;
 }
 
-const SOURCES: Record<LookupSource, SourceSpec> = {
+const SOURCES: Record<LookupPosterSource, SourceSpec> = {
   tmdb: {
     name: "TMDB",
     configured: isTmdbConfigured,
@@ -64,10 +62,10 @@ const memory = new LruCache<string, string | null>({
   maxEntries: 40_000,
   ttlMs: MEMORY_TTL_MS,
 });
-const pausedUntil: Record<LookupSource, number> = { tmdb: 0, tvdb: 0 };
+const pausedUntil: Record<LookupPosterSource, number> = { tmdb: 0, tvdb: 0 };
 const running = new Map<string, Promise<void>>();
 
-const memoryKey = (source: LookupSource, id: string) => `${source}:${id}`;
+const memoryKey = (source: LookupPosterSource, id: string) => `${source}:${id}`;
 
 const storedRowSchema = z.object({
   imdb_id: z.string(),
@@ -76,7 +74,7 @@ const storedRowSchema = z.object({
 });
 
 async function readStored(
-  source: LookupSource,
+  source: LookupPosterSource,
   ids: string[],
   stale: Map<string, string>,
 ) {
@@ -110,7 +108,7 @@ async function readStored(
   return found;
 }
 
-async function fillPosters(source: LookupSource, titles: PosterTitle[]) {
+async function fillPosters(source: LookupPosterSource, titles: PosterTitle[]) {
   const spec = SOURCES[source];
   let throttled = false;
   const answered: { imdb_id: string; poster: string | null }[] = [];
@@ -180,7 +178,7 @@ async function fillPosters(source: LookupSource, titles: PosterTitle[]) {
  * down, not yet looked up) keeps its IMDb poster.
  */
 export async function findPosters(
-  source: LookupSource,
+  source: LookupPosterSource,
   titles: PosterTitle[],
   {
     budgetMs,

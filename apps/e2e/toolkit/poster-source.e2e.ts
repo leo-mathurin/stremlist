@@ -29,8 +29,10 @@ function previewWithPosters(request: PreviewRequest) {
     for (const title of row.titles) {
       const shawshank = title.id === "tt0111161";
       title.poster = shawshank ? IMDB_POSTER : GODFATHER;
-      title.tmdbPoster = shawshank ? TMDB_POSTER : null;
-      title.tvdbPoster = shawshank ? TVDB_POSTER : null;
+      if (request.posterLookup === "tmdb")
+        title.tmdbPoster = shawshank ? TMDB_POSTER : null;
+      if (request.posterLookup === "tvdb")
+        title.tvdbPoster = shawshank ? TVDB_POSTER : null;
     }
   }
   return preview;
@@ -98,7 +100,7 @@ async function choose(screen: Screen, source: RegExp) {
   await screen.getByRole("option", source).tap();
 }
 
-test("each poster source changes the preview at once, RPDB with its key", async ({
+test("each poster source changes the preview, RPDB with its key", async ({
   app,
   browser,
   screen,
@@ -140,7 +142,9 @@ test("each poster source changes the preview at once, RPDB with its key", async 
   await expect
     .poll(async () => (await tilePosters(browser))[0])
     .toBe(RPDB_POSTER);
-  expect(requests).toHaveLength(1);
+  await expect
+    .poll(() => requests.map((request) => request.posterLookup))
+    .toEqual([null, "tmdb", "tvdb", null]);
   await expect(
     screen.getByText("These changes need a reinstall."),
   ).not.toBeVisible();

@@ -7,10 +7,23 @@ const RUNS =
   "[.workflow_runs[] | {status, conclusion, created_at, updated_at, head_sha, html_url}]";
 const POLL_MS = 10_000;
 const REQUEST_TIMEOUT_MS = 20_000;
+const MAX_ATTEMPTS = 3;
 const START_TIMEOUT_MS = 2 * 60_000;
 const TIMEOUT_MS = 15 * 60_000;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function retry(read) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await read();
+    } catch (error) {
+      if (attempt === MAX_ATTEMPTS) throw error;
+      console.log(`Trying again: ${error.message}`);
+      await sleep(POLL_MS);
+    }
+  }
+}
 
 function api(path, jq) {
   const output = execFileSync("gh", ["api", `${REPO}/${path}`, "--jq", jq], {
@@ -70,7 +83,7 @@ async function waitForDeploy(sha) {
   let lastReason;
   let reasonStart = start;
   for (;;) {
-    const state = readState(sha);
+    const state = await retry(() => readState(sha));
     if (state.status === "deployed") return state.run;
     if (state.status === "failed") throw new Error(state.reason);
     if (state.reason !== lastReason) {
@@ -89,17 +102,21 @@ async function waitForDeploy(sha) {
 }
 
 async function checkVersion(head) {
-  const file = api(`contents/package.json?ref=${head}`, "{content}");
+  const file = await retry(() =>
+    api(`contents/package.json?ref=${head}`, "{content}"),
+  );
   const { version } = JSON.parse(
     Buffer.from(file.content, "base64").toString("utf8"),
   );
-  const response = await fetch(`${MANIFEST_URL}?verify=${Date.now()}`, {
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  const live = await retry(async () => {
+    const response = await fetch(`${MANIFEST_URL}?verify=${Date.now()}`, {
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      throw new Error(`${MANIFEST_URL}: HTTP ${response.status}`);
+    }
+    return response.json();
   });
-  if (!response.ok) {
-    throw new Error(`${MANIFEST_URL}: HTTP ${response.status}`);
-  }
-  const live = await response.json();
   if (live.version !== version) {
     throw new Error(
       `Production serves v${live.version}, but the deploy released v${version}`,
