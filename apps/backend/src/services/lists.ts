@@ -18,6 +18,7 @@ import {
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
 import type { ConfigList } from "@stremlist/shared/stremio.types";
 import { scheduleBackgroundTask } from "../lib/background";
+import { mapWithConcurrency } from "../lib/concurrency";
 import type {
   QueuePolicy,
   ReadPriority,
@@ -1557,23 +1558,32 @@ export async function disconnectProvider(
   }
 }
 
+const RECONNECT_READS = 10;
+
 /**
  * After a new authorization: read the Source lists of the Account's Lists on
  * that Provider again, so their Catalogs and sync statuses follow the new
- * Connection at once instead of at the next stale read.
+ * Connection at once instead of at the next stale read. The Provider's own
+ * rate limiter paces the reads.
  */
 export async function rereadConnectionLists(
   accountId: string,
   provider: ProviderId,
 ) {
-  for (const list of await getAccountLists(accountId)) {
-    for (const { source, cacheKey } of sourceCaches(list)) {
-      if (source.provider !== provider) continue;
+  const reads = (await getAccountLists(accountId)).flatMap((list) =>
+    sourceCaches(list)
+      .filter(({ source }) => source.provider === provider)
+      .map((read) => ({ ...read, listId: list.id })),
+  );
+  await mapWithConcurrency(
+    reads,
+    RECONNECT_READS,
+    async ({ source, cacheKey, listId }) => {
       try {
         await refreshList(
           {
             accountId,
-            listId: list.id,
+            listId,
             cacheKey,
             source: { provider: source.provider, sourceRef: source.sourceRef },
             allowConnection: true,
@@ -1587,6 +1597,6 @@ export async function rereadConnectionLists(
           error instanceof Error ? error.message : error,
         );
       }
-    }
-  }
+    },
+  );
 }

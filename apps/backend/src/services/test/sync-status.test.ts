@@ -408,6 +408,45 @@ describe("the read after a new authorization", () => {
     expect(cache.get(watchlistId)?.data.metas).toHaveLength(1);
   });
 
+  it("reads several Lists at once, at most 10, and one failure stops no other", async () => {
+    const listIds = Array.from(
+      { length: 12 },
+      (_, index) =>
+        seedList(accountId, {
+          provider: "trakt",
+          source_ref: `users/leo/lists/list-${index}`,
+          position: index + 1,
+        }).id,
+    );
+    const batchStarted = Promise.withResolvers<void>();
+    let active = 0;
+    let most = 0;
+    server.use(
+      http.get(HORROR_ITEMS, () => traktList("tt0000001")),
+      http.get(`${TRAKT_API}/users/leo/lists/:slug/items`, async (info) => {
+        if (!String(info.params.slug).startsWith("list-")) return;
+        active += 1;
+        most = Math.max(most, active);
+        if (active === 9) batchStarted.resolve();
+        await batchStarted.promise;
+        active -= 1;
+        return info.params.slug === "list-3"
+          ? traktStatus(500)
+          : traktList("tt0000001");
+      }),
+    );
+
+    await rereadConnectionLists(accountId, "trakt");
+
+    expect(most).toBeGreaterThanOrEqual(9);
+    expect(most).toBeLessThanOrEqual(10);
+    const statuses = await Promise.all(listIds.map((id) => statusOf(id)));
+    expect(statuses.filter((status) => status?.problem === null)).toHaveLength(
+      11,
+    );
+    expect(statuses[3]).toMatchObject({ problem: "unavailable" });
+  });
+
   it("does not record a late failure of the older read", async () => {
     const started = Promise.withResolvers<void>();
     const first = Promise.withResolvers<void>();
