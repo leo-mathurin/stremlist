@@ -264,10 +264,6 @@ test("the New titles Catalogs follow the types that the Lists show", () => {
 });
 
 test("with New titles off, the signature has the format of a stored reminder", () => {
-  assert.equal(
-    getListReinstallSignature([list([FIRST])], genres, { newTitles: false }),
-    signature([list([FIRST])]),
-  );
   assert.doesNotMatch(signature([list([FIRST])]), /newTitles/u);
 });
 

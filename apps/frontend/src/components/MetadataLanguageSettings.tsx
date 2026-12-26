@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   filterLanguageOptions,
   findLanguageOption,
@@ -33,8 +33,8 @@ interface SampleTitle {
   runtime: string;
   rating: string;
   poster: string;
-  fallback: SampleTranslation;
-  translations: Partial<Record<MetadataLanguageCode, SampleTranslation>>;
+  translations: Partial<Record<MetadataLanguageCode, SampleTranslation>> &
+    Record<"en-US", SampleTranslation>;
 }
 
 const SAMPLE_TITLES: readonly SampleTitle[] = [
@@ -45,11 +45,6 @@ const SAMPLE_TITLES: readonly SampleTitle[] = [
     runtime: "166m",
     rating: "8.5",
     poster: "https://image.tmdb.org/t/p/w342/6izwz7rsy95ARzTR3poZ8H6c5pp.jpg",
-    fallback: {
-      title: "Dune: Part Two",
-      description:
-        "Paul Atreides unites with Chani and the Fremen while seeking revenge against the conspirators who destroyed his family.",
-    },
     translations: {
       "en-US": {
         title: "Dune: Part Two",
@@ -125,11 +120,6 @@ const SAMPLE_TITLES: readonly SampleTitle[] = [
     runtime: "55m",
     rating: "8.7",
     poster: "https://image.tmdb.org/t/p/w342/pPHpeI2X1qEd1CS1SeyrdhZ4qnT.jpg",
-    fallback: {
-      title: "Severance",
-      description:
-        "Mark leads a team of office workers whose memories have been surgically divided between their work and personal lives.",
-    },
     translations: {
       "en-US": {
         title: "Severance",
@@ -190,11 +180,6 @@ const SAMPLE_TITLES: readonly SampleTitle[] = [
     runtime: "180m",
     rating: "8.3",
     poster: "https://image.tmdb.org/t/p/w342/8Gxv8gSFCU0XGDykEGv7zR1n2ua.jpg",
-    fallback: {
-      title: "Oppenheimer",
-      description:
-        "The story of American scientist J. Robert Oppenheimer and his role in the development of the atomic bomb.",
-    },
     translations: {
       "en-US": {
         title: "Oppenheimer",
@@ -242,7 +227,7 @@ const SAMPLE_TITLES: readonly SampleTitle[] = [
 
 function sampleMetaFor(title: SampleTitle, code: MetadataLanguageCode) {
   const exact = title.translations[code];
-  return exact ?? { ...title.fallback, fallback: true };
+  return exact ?? { ...title.translations["en-US"], fallback: true };
 }
 
 /**
@@ -274,19 +259,15 @@ export default function MetadataLanguageSettings({
   const [previewShown, setPreviewShown] = useState(false);
   const [sampleIndex, setSampleIndex] = useState(0);
 
-  const filtered = useMemo(() => filterLanguageOptions(query), [query]);
+  const filtered = filterLanguageOptions(query);
   const showStremioOption =
     !query.trim() ||
     "stremio cinemeta tmdb auto own metadata default".includes(
       query.trim().toLowerCase(),
     );
 
-  const flatOptions = useMemo<MetadataLanguage[]>(() => {
-    const items: MetadataLanguage[] = [];
-    if (showStremioOption) items.push("stremio");
-    for (const option of filtered) items.push(option.code);
-    return items;
-  }, [filtered, showStremioOption]);
+  const flatOptions: MetadataLanguage[] = filtered.map(({ code }) => code);
+  if (showStremioOption) flatOptions.unshift("stremio");
 
   const optionId = (option: MetadataLanguage) =>
     `${listboxId}-option-${option}`;
@@ -333,7 +314,7 @@ export default function MetadataLanguageSettings({
         : filterLanguageOptions("").findIndex(
             (option) => option.code === value,
           ) + 1;
-    setHighlightedIndex(currentIndex >= 0 ? currentIndex : 0);
+    setHighlightedIndex(currentIndex);
     setOpen(true);
   };
 
@@ -373,14 +354,7 @@ export default function MetadataLanguageSettings({
           ref={rootRef}
           className="relative"
           onBlur={(event) => {
-            if (
-              open &&
-              rootRef.current &&
-              !(
-                event.relatedTarget instanceof Node &&
-                rootRef.current.contains(event.relatedTarget)
-              )
-            ) {
+            if (!event.currentTarget.contains(event.relatedTarget)) {
               setOpen(false);
             }
           }}
@@ -696,53 +670,37 @@ export default function MetadataLanguageSettings({
                     key={`${value}-${activeSample.id}`}
                     className="metadata-text-fade min-w-0 flex-1 space-y-1.5"
                   >
+                    <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                      <p className="text-sm font-bold text-white">
+                        {sampleMeta.title}
+                      </p>
+                      {value !== "stremio" && (
+                        <span className="font-mono text-2xs text-white/45 tabular-nums">
+                          {value}
+                        </span>
+                      )}
+                    </div>
+                    <p className="flex items-center gap-2 text-2xs text-white/55 tabular-nums">
+                      <span>{activeSample.year}</span>
+                      <span>·</span>
+                      <span>{activeSample.runtime}</span>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-0.5 text-brand">
+                        <Star
+                          className="size-3 fill-current"
+                          aria-hidden="true"
+                        />
+                        {activeSample.rating}
+                      </span>
+                    </p>
                     {value === "stremio" ? (
-                      <>
-                        <p className="text-sm font-bold text-white">
-                          {activeSample.originalTitle}
-                        </p>
-                        <p className="flex items-center gap-2 text-2xs text-white/55 tabular-nums">
-                          <span>{activeSample.year}</span>
-                          <span>·</span>
-                          <span>{activeSample.runtime}</span>
-                          <span>·</span>
-                          <span className="inline-flex items-center gap-0.5 text-brand">
-                            <Star
-                              className="size-3 fill-current"
-                              aria-hidden="true"
-                            />
-                            {activeSample.rating}
-                          </span>
-                        </p>
-                        <div className="rounded-xl border border-dashed border-white/20 bg-white/5 px-3 py-2 text-xs text-pretty text-white/75">
-                          Catalog previews omit the plot in this mode. Opening
-                          the title uses an available metadata addon (such as
-                          Cinemeta or TMDB).
-                        </div>
-                      </>
+                      <div className="rounded-xl border border-dashed border-white/20 bg-white/5 px-3 py-2 text-xs text-pretty text-white/75">
+                        Catalog previews omit the plot in this mode. Opening the
+                        title uses an available metadata addon (such as Cinemeta
+                        or TMDB).
+                      </div>
                     ) : (
                       <>
-                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                          <p className="text-sm font-bold text-white">
-                            {sampleMeta.title}
-                          </p>
-                          <span className="font-mono text-2xs text-white/45 tabular-nums">
-                            {value}
-                          </span>
-                        </div>
-                        <p className="flex items-center gap-2 text-2xs text-white/55 tabular-nums">
-                          <span>{activeSample.year}</span>
-                          <span>·</span>
-                          <span>{activeSample.runtime}</span>
-                          <span>·</span>
-                          <span className="inline-flex items-center gap-0.5 text-brand">
-                            <Star
-                              className="size-3 fill-current"
-                              aria-hidden="true"
-                            />
-                            {activeSample.rating}
-                          </span>
-                        </p>
                         <p className="text-xs leading-relaxed text-pretty text-white/75">
                           {sampleMeta.description}
                         </p>
