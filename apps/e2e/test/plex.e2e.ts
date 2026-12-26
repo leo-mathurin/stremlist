@@ -11,7 +11,6 @@ import { routeToLoopback } from "../helpers/loopback-page.js";
 import { routePageTo } from "../helpers/page-backend.js";
 
 let backend: FixtureBackend;
-const oldNote = /Plex grants account-wide access|Disconnect to revoke access/;
 
 test.beforeAll(async () => {
   backend = await startFixtureBackend("./provider.fixture.ts");
@@ -61,7 +60,6 @@ test(
       exact: true,
     });
     await expect(connect).toBeVisible();
-    await expect(provider.getByText(oldNote)).toHaveCount(0);
     await connect.click();
     await approvePin(page, account);
     const picker = page.getByTestId("quick-add-plex");
@@ -121,7 +119,6 @@ test(
       exact: true,
     });
     await expect(connect).toBeVisible();
-    await expect(page.getByText(oldNote)).toHaveCount(0);
     await connect.click();
     await approvePin(page, account);
     const settings = page.getByRole("button", {

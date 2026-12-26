@@ -12,6 +12,26 @@ afterEach(() => {
 });
 
 describe("TmdbLimiter", () => {
+  it("enforces the 30/s window per instance", async () => {
+    vi.useFakeTimers();
+    const limiter = new TmdbLimiter({ limit: 30, windowMs: 1000 });
+
+    const grantedAt: number[] = [];
+    const pending = Promise.all(
+      Array.from({ length: 35 }, async () => {
+        await limiter.acquire();
+        grantedAt.push(Date.now());
+      }),
+    );
+
+    await vi.advanceTimersByTimeAsync(0);
+    expect(grantedAt).toHaveLength(30);
+    await vi.advanceTimersByTimeAsync(1001);
+    await pending;
+    expect(grantedAt).toHaveLength(35);
+    expect(grantedAt[30] - grantedAt[0]).toBeGreaterThanOrEqual(1000);
+  });
+
   it("enforces a strict rolling window across window boundaries without 2x bursts", async () => {
     vi.useFakeTimers();
     const limiter = new TmdbLimiter({ limit: 30, windowMs: 1000 });
@@ -112,6 +132,23 @@ describe("TmdbLimiter", () => {
     await vi.advanceTimersByTimeAsync(1001);
     await Promise.all([preparing, opening]);
     expect(granted).toHaveLength(31);
+  });
+
+  it("prioritizes interactive requests ahead of queued background reads", async () => {
+    vi.useFakeTimers();
+    const limiter = new TmdbLimiter({ limit: 1, windowMs: 1000 });
+
+    await limiter.acquire();
+
+    const order: string[] = [];
+    const bgPromise = withReadPriority("background", () =>
+      limiter.acquire(),
+    ).then(() => order.push("warm"));
+    const interactive = limiter.acquire().then(() => order.push("catalog"));
+
+    await vi.advanceTimersByTimeAsync(2002);
+    await Promise.all([bgPromise, interactive]);
+    expect(order).toEqual(["catalog", "warm"]);
   });
 
   it("suspends background requests immediately during a 429 Retry-After cooldown", async () => {

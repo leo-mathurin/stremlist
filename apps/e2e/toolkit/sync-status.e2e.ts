@@ -307,6 +307,36 @@ test(
   },
 );
 
+test("a List whose Provider is not connected offers to connect it", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await captureConfig(browser, {
+    ...configuration,
+    lists: [row, traktWatchlist],
+    syncStatus: {
+      ...configuration.syncStatus,
+      [ids.trakt]: [syncedStatus("me/watchlist", 3, undefined, "trakt")],
+    },
+  });
+  const starts = await routeConnectStart(browser);
+  await app.open(`/configure?account=${accountId}`);
+
+  await expectTexts(screen, [
+    "Not connected",
+    "Trakt is not connected, so this list does not show in Stremio.",
+    "1 list needs attention",
+  ]);
+
+  await screen
+    .getByRole("button", "Connect Trakt for Trakt Watchlist", { exact: true })
+    .tap();
+
+  await browser.waitForURL(`${backend}/authorize-fixture`);
+  expect(starts).toEqual(["POST"]);
+});
+
 test("a public Trakt profile List without a Trakt Connection says Trakt shows only part of it", async ({
   app,
   browser,

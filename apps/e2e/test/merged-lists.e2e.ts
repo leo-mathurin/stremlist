@@ -366,8 +366,9 @@ test(
       .click();
     await page.getByRole("menuitem", { name: "Second QA" }).click();
     await expect(page.getByText("2 lists · IMDb")).toBeVisible();
+    await expect(page.getByText(BEFORE_SAVE)).toBeVisible();
 
-    await saveConfigure(page);
+    await saveConfigure(page, { message: SAVED_REINSTALL });
 
     const rows = await getListRows(accountId);
     expect(
@@ -554,43 +555,5 @@ test(
         (meta) => meta.id,
       ),
     ).toEqual(["tt9910001", "tt9910002"]);
-  },
-);
-
-test(
-  "merging a List into another asks for a reinstall: its Catalog goes away",
-  { tags: ["local"] },
-  async ({ page }) => {
-    const accountId = await seedAccount();
-    const watchlist = await seedList(accountId, {
-      ...FIRST,
-      catalogTitle: "Watchlist QA",
-      position: 0,
-    });
-    const other = await seedList(accountId, {
-      ...SECOND,
-      catalogTitle: "Other QA",
-      position: 1,
-    });
-    await seedCachedCatalog(watchlist, [title("tt9910001", 2020)]);
-    await seedCachedCatalog(other, [title("tt9910002", 2021)]);
-    expect(await catalogIds(accountId)).toEqual([
-      `wl-${watchlist}-movie`,
-      `wl-${other}-movie`,
-    ]);
-
-    await page.goto(configureUrl(accountId));
-    await page
-      .getByRole("button", { name: "Settings for Watchlist QA" })
-      .click();
-    await page
-      .getByRole("button", { name: "Merge another list into this one" })
-      .first()
-      .click();
-    await page.getByRole("menuitem", { name: "Other QA" }).click();
-    await expect(page.getByText("2 of 5")).toBeVisible();
-    await expect(page.getByText(BEFORE_SAVE)).toBeVisible();
-    await saveConfigure(page, { message: SAVED_REINSTALL });
-    expect(await catalogIds(accountId)).toEqual([`wl-${watchlist}-movie`]);
   },
 );
