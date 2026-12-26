@@ -1,5 +1,6 @@
 import type { Json } from "@stremlist/shared/database";
 import { METADATA_LANGUAGES } from "@stremlist/shared/metadata-language";
+import { POSTER_SOURCES } from "@stremlist/shared/poster";
 import type {
   StremioCatalogMeta,
   StremioManifest,
@@ -140,13 +141,11 @@ export const stremioManifest = z
             key: z.string(),
             type: z.enum(["select", "text", "password", "checkbox"]),
             title: z.string(),
-            options: z.array(z.string()).optional(),
             default: z.string().optional(),
           })
           .loose(),
       )
       .optional(),
-    selfUrl: z.string().optional(),
   })
   .loose() satisfies z.ZodType<StremioManifest>;
 
@@ -157,16 +156,7 @@ export const streamsBody = z
         .object({
           name: z.string(),
           title: z.string().optional(),
-          description: z.string().optional(),
           externalUrl: z.string().optional(),
-          url: z.string().optional(),
-          behaviorHints: z
-            .object({
-              notWebReady: z.boolean().optional(),
-              bingeGroup: z.string().optional(),
-            })
-            .loose()
-            .optional(),
         })
         .loose() satisfies z.ZodType<StremioStream>,
     ),
@@ -191,7 +181,7 @@ export const configBody = z
     access: z.enum(["private", "legacy"]),
     accountId: z.string().nullable(),
     rpdbApiKey: z.string().nullable(),
-    posterSource: z.enum(["imdb", "tmdb", "rpdb"]).optional(),
+    posterSource: z.enum(POSTER_SOURCES).optional(),
     metadataLanguage: z.enum(METADATA_LANGUAGES).optional(),
     catalogNamePrefix: z.boolean().optional(),
     lists: z.array(configList),

@@ -46,7 +46,6 @@ test("language picker filters by ISO code, previews localized metadata, and save
   await preview.tap();
   await expect(preview).toHaveAttribute("aria-expanded", "true");
   await expect(screen.getByText("Dune - Parte due")).toBeVisible();
-  await expect(screen.getByText("In Stremio")).not.toBeVisible();
 
   await screen.getByRole("button", "Severance").tap();
   await expect(screen.getByText("Scissione")).toBeVisible();

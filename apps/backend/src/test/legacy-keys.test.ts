@@ -6,7 +6,7 @@ import {
   seedList,
 } from "./helpers/account.fixture.js";
 import { cache } from "./helpers/list-cache.test-utils.js";
-import { db, resetRpc } from "./helpers/mock-supabase.js";
+import { db, postgrestRequests, resetRpc } from "./helpers/mock-supabase.js";
 import { useMswServer } from "./helpers/msw.test-utils.js";
 import { resetR2 } from "./helpers/r2.test-utils.js";
 import {
@@ -17,23 +17,7 @@ import {
   stremioManifest,
 } from "./helpers/json.js";
 
-const server = useMswServer();
-
-function tableRequests() {
-  const tables: string[] = [];
-  const supabaseRest = new URL("/rest/v1/", process.env.SUPABASE_URL).href;
-  const record = ({ request }: { request: Request }) => {
-    const url = request.url;
-    if (
-      url.startsWith(supabaseRest) &&
-      !url.startsWith(`${supabaseRest}rpc/`)
-    ) {
-      tables.push(url);
-    }
-  };
-  server.events.on("request:start", record);
-  return tables;
-}
+useMswServer();
 
 const LEGACY_KEYS = [
   ["an IMDb user ID", "ur12345678"],
@@ -60,7 +44,6 @@ beforeEach(() => {
   resetRpc();
   resetR2();
   cache.reset();
-  server.events.removeAllListeners("request:start");
 });
 
 function seedInstall(key: string) {
@@ -177,20 +160,18 @@ describe.each(JUNK_KEYS)("the junk key %j", (key) => {
 
   it("is not found as a manifest and reaches no table", async () => {
     seedLegacyAccount(key);
-    const tables = tableRequests();
 
     const res = await app.request(path("/manifest.json"));
 
     expect(res.status).toBe(404);
     const value = await readJson(res, stremioManifest);
     expect(value.behaviorHints.configurationRequired).toBe(true);
-    expect(tables).toEqual([]);
+    expect(postgrestRequests).toEqual([]);
     expect(db.getTable("accounts")).toHaveLength(1);
   });
 
   it("answers catalog, meta and stream requests empty, without a lookup", async () => {
     seedLegacyAccount(key);
-    const tables = tableRequests();
 
     const answers = await Promise.all(
       [
@@ -208,16 +189,15 @@ describe.each(JUNK_KEYS)("the junk key %j", (key) => {
       [200, { meta: null }],
       [200, { streams: [], cacheMaxAge: 0 }],
     ]);
-    expect(tables).toEqual([]);
+    expect(postgrestRequests).toEqual([]);
   });
 
   it("is refused by the configuration API", async () => {
     seedLegacyAccount(key);
-    const tables = tableRequests();
 
     const res = await app.request(path("/config"));
 
     expect(res.status).toBe(400);
-    expect(tables).toEqual([]);
+    expect(postgrestRequests).toEqual([]);
   });
 });
