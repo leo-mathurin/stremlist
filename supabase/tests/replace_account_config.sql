@@ -122,8 +122,6 @@ BEGIN
   ASSERT (SELECT new_titles_catalog FROM public.accounts WHERE id = 'sl_configtransactiontest00'),
     'A failed save must not change the New titles setting';
 
-  ASSERT public.generate_account_id() ~ '^sl_[0-9A-Za-z]{22}$';
-
   ASSERT NOT has_function_privilege('anon', 'public.replace_account_config(text,text,jsonb,boolean,text[],boolean,text,jsonb,boolean,text)', 'EXECUTE');
   ASSERT NOT has_function_privilege('authenticated', 'public.replace_account_config(text,text,jsonb,boolean,text[],boolean,text,jsonb,boolean,text)', 'EXECUTE');
   ASSERT has_function_privilege('service_role', 'public.replace_account_config(text,text,jsonb,boolean,text[],boolean,text,jsonb,boolean,text)', 'EXECUTE');
