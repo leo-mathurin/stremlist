@@ -1,5 +1,26 @@
 [
   {
+    "version": "v2.31.23",
+    "date": "December 26, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "List previews show their first titles much sooner, even for very long lists."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Charts such as Trakt Trending or IMDb Top 250 appear up to 10x sooner when you add them."
+      },
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "Previews of long IMDb lists show their first titles up to 3x sooner."
+      }
+    ]
+  },
+  {
     "version": "v2.31.22",
     "date": "December 26, 2026",
     "changes": [
