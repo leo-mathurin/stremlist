@@ -12,6 +12,10 @@ When a change makes a toolkit recording stale (`REPLAY_STALE` or a missing recor
 
 The Mac, oracle-dev and tour each have the ChatGPT login for recording. If the login is missing or expired on the machine you use, run `bun run --cwd apps/e2e e2e login openai --device` and give Léo the URL and code. Read [the E2E README](apps/e2e/README.md) for the cache rules.
 
+# After a merge
+
+To check that production serves a merged pull request, run `bun run verify:production <PR number or merge SHA>`. It waits for CI and the deploy, stops at once when either fails, then compares the live version. Do not write your own polling loop: the deploy runs on the `chore(release)` commit, and a failed CI run on `main` never creates a deployment.
+
 # Changelog
 
 Each release adds one entry to `apps/frontend/src/content/changelog.json`. The CI `version-bump` job writes it: one line for each `feat`, `fix` and `perf` commit of the merge, taken from the commit subject. Users read these lines on `/changelog`, so do not add release entries by hand.
