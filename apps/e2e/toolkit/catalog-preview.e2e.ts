@@ -147,6 +147,7 @@ test("a setting updates the preview at once, and quick changes ask only for the 
     choose("TV shows only");
     await pause(50);
     choose("Together");
+    return null;
   });
   await expect.poll(() => requests.at(-1)?.displayMode).toBe("mixed");
   expect(requests.map((request) => request.displayMode)).toEqual([
