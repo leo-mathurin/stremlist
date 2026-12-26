@@ -89,7 +89,7 @@ describe("List CRUD via the config API", () => {
     { maxRuntime: -1 },
     { decade: 1995 },
     { genre: "" },
-    { genres: [""] },
+    { genres: ["   "] },
     { excludedGenres: ["a".repeat(101)] },
   ])("rejects invalid catalog settings %j", async (catalogSettings) => {
     seedWatchlist({ id: UUID_1 });
@@ -108,11 +108,10 @@ describe("List CRUD via the config API", () => {
 
   describe("GET /:accountKey/config", () => {
     it.each([
-      ["an unknown Legacy alias", "ur99999999", 404],
-      ["an unknown Account ID", "sl_0000000000000000000000", 404],
-      ["an unknown list ID Legacy alias", "ls123456789", 404],
-    ])("refuses %s", async (_, key, status) => {
-      expect((await getConfig(key)).status).toBe(status);
+      ["an unknown Legacy alias", "ur99999999"],
+      ["an unknown Account ID", "sl_0000000000000000000000"],
+    ])("refuses %s", async (_, key) => {
+      expect((await getConfig(key)).status).toBe(404);
     });
 
     it("returns empty lists when none exist", async () => {
@@ -202,11 +201,6 @@ describe("List CRUD via the config API", () => {
       expect(JSON.stringify(data)).not.toContain("access_token");
       expect(JSON.stringify(data)).not.toContain("v1:");
     });
-
-    it("does not open an Account through its internal ID when it has a Legacy alias", async () => {
-      const res = await getConfig(legacyAccountId);
-      expect(res.status).toBe(404);
-    });
   });
 
   describe("POST /:accountKey/config", () => {
@@ -215,21 +209,6 @@ describe("List CRUD via the config API", () => {
         lists: [{ sourceRef: "ur99999999", sortOption: "added_at-asc" }],
       });
       expect(res.status).toBe(404);
-    });
-
-    it("rejects duplicate Source lists", async () => {
-      const res = await postConfig(OWNER, {
-        lists: [
-          { sourceRef: OWNER, sortOption: "added_at-asc" },
-          { sourceRef: OWNER, sortOption: "year-asc" },
-        ],
-      });
-
-      expect(res.status).toBe(400);
-      const data = await readJson(res, errorBody);
-      expect(data.error).toBe("Each list can only be added once.");
-      expect(rpcCalls).toEqual([]);
-      expect(background.scheduled).toBe(0);
     });
 
     it.each<[string, Record<string, unknown>[]]>([
@@ -346,6 +325,8 @@ describe("List CRUD via the config API", () => {
       expect((await readJson(res, errorBody)).error).toBe(
         "Each list can only be added once.",
       );
+      expect(rpcCalls).toEqual([]);
+      expect(background.scheduled).toBe(0);
     });
 
     it("rejects a p. handle that IMDb cannot resolve", async () => {

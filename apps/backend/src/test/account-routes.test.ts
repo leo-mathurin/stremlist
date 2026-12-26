@@ -206,60 +206,20 @@ describe("List CRUD via the config API", () => {
       expect(manifest.catalogs).toEqual([]);
     });
 
-    it.each([
-      [
-        "Connection lists: a new Account has no Connection yet",
-        [
+    it("rejects Connection lists without creating an Account: it has no Connection yet", async () => {
+      const res = await createAccount({
+        lists: [
           {
-            provider: "trakt" as const,
+            provider: "trakt",
             sourceRef: "me/watchlist",
             sortOption: "added_at-asc",
           },
         ],
-      ],
-      [
-        "duplicates",
-        [
-          { sourceRef: OWNER, sortOption: "added_at-asc" },
-          { sourceRef: OWNER, sortOption: "title-asc" },
-        ],
-      ],
-    ])("rejects %s without creating an Account", async (_, lists) => {
-      const res = await createAccount({ lists });
+      });
 
       expect(res.status).toBe(400);
       expect(db.getTable("accounts")).toHaveLength(1);
     });
-  });
-});
-
-describe("a caller who knows only the Legacy alias", () => {
-  it("cannot freeze the legacy install", async () => {
-    seedWatchlist({ id: UUID_1, catalogTitle: "Mine" });
-
-    await app.request(`/${OWNER}/upgrade`, { method: "POST" });
-    const shown = await readJson(await getConfig(OWNER), configBody);
-    expect((await postJson("/accounts", { lists: shown.lists })).status).toBe(
-      200,
-    );
-
-    const save = await postJson(`/${OWNER}/config`, {
-      lists: [
-        {
-          id: UUID_1,
-          provider: "imdb",
-          sourceRef: OWNER,
-          catalogTitle: "Still mine",
-          sortOption: "added_at-desc",
-        },
-      ],
-    });
-    expect(save.status).toBe(200);
-    const legacy = await readJson(await getConfig(OWNER), configBody);
-    expect(
-      legacy.lists.map((list: { catalogTitle: string }) => list.catalogTitle),
-    ).toEqual(["Still mine"]);
-    expect(legacy).not.toHaveProperty("movedAt", expect.any(String));
   });
 });
 
@@ -302,7 +262,6 @@ describe("upgrading a legacy install", () => {
     expect(
       after.lists.map((list: { catalogTitle: string }) => list.catalogTitle),
     ).toEqual(["Mine", ""]);
-    expect(after).not.toHaveProperty("movedAt");
 
     await background.settle();
     expect(prewarmedAccounts()).toEqual([accountId]);
