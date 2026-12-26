@@ -85,11 +85,13 @@ function posterUrl(imdbId: string) {
 
 /**
  * Stremio, drawn in its own style, whose catalog rows fill up
- * with posters one List at a time once it scrolls into view.
+ * with posters one List at a time once it scrolls into view. The posters
+ * download when it is half a screen away, so they do not slow down the start.
  */
 export default function StremioPreview() {
   const ref = useRef<HTMLDivElement>(null);
   const inView = useInView(ref, { once: true, amount: 0.35 });
+  const near = useInView(ref, { once: true, margin: "50% 0px" });
   const reduceMotion = useReducedMotion();
 
   return (
@@ -156,7 +158,7 @@ export default function StremioPreview() {
                     <div key={imdbId} className="w-[72px] shrink-0 sm:w-[84px]">
                       <div className="relative aspect-[2/3] overflow-hidden rounded-lg bg-white/[0.06]">
                         <motion.img
-                          src={posterUrl(imdbId)}
+                          src={near ? posterUrl(imdbId) : undefined}
                           alt=""
                           width={84}
                           height={126}

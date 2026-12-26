@@ -266,12 +266,13 @@ export async function withLetterboxdPermit<T>(
   const target = letterboxdTargetRate();
   const lane =
     priority === "background" ? "background" : first ? "first" : "later";
+  const signal = queue.refreshSignal ?? queue.cancelSignal;
   const askedAt = Date.now();
   const waiting = paceRefresh(lane, queue, restMs, target);
   if (waiting) await waiting;
   let slot: z.infer<typeof takeSchema>;
   for (;;) {
-    queue.refreshSignal?.throwIfAborted();
+    signal?.throwIfAborted();
     const { data, error } = await supabase.rpc("letterboxd_take_turn", {
       p_target: target,
       p_priority: lane,
@@ -308,7 +309,7 @@ export async function withLetterboxdPermit<T>(
     }
   }
   const waitMs = Date.now() - askedAt;
-  queue.refreshSignal?.throwIfAborted();
+  signal?.throwIfAborted();
   let result: LetterboxdOutcome = "failed";
   let retryAfterMs = 0;
   let details: LetterboxdRequestDetails | undefined;

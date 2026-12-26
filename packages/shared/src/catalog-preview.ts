@@ -13,9 +13,8 @@ export interface PreviewTitle {
   /** The IMDb poster (Cinemeta's when IMDb has none). */
   poster: string | null;
   /**
-   * The TMDB poster, so the page can show either source without a new
-   * preview. Null when TMDB has none or did not answer in time; absent from
-   * an older backend.
+   * The TMDB poster. Null when TMDB has none or did not answer in time;
+   * absent when the page did not ask for it.
    */
   tmdbPoster?: string | null;
   /** The TheTVDB poster, with the same rules as `tmdbPoster`. */
@@ -73,6 +72,17 @@ export interface CatalogPreview {
    * were read.
    */
   sourceProblems?: PreviewSourceProblem[];
+}
+
+/**
+ * The first Titles of a List, sent before the whole preview when the request
+ * has `firstTitles`. The answer is then one JSON value per line, and the last
+ * line is the `CatalogPreviewResponse`. A Catalog without Titles here may
+ * still have some later in the list.
+ */
+export interface FirstTitlesPreview {
+  partial: true;
+  catalogs: (ListCatalog & Pick<CatalogPreviewRow, "titles">)[];
 }
 
 /** A Source list of a merged List that the preview could not read. */

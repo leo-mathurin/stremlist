@@ -6,12 +6,15 @@ import {
 import { CATALOG_PRESETS } from "@stremlist/shared/catalog-settings";
 import { METADATA_LANGUAGES } from "@stremlist/shared/metadata-language";
 import { MAX_SOURCES_PER_ACCOUNT } from "@stremlist/shared/list-merge";
+import { LOOKUP_POSTER_SOURCES } from "@stremlist/shared/poster";
 import { Hono } from "hono";
+import { stream } from "hono/streaming";
 import { z } from "zod";
 import { listBody } from "../../services/account-config";
 import type { AccountAccess } from "../../services/accounts";
 import { resolveAccountKey } from "../../services/accounts";
 import { newTitlesSettingsSchema } from "../../services/catalog-settings";
+import { canShowFirstTitles } from "../../services/first-titles";
 import {
   previewCatalogTitles,
   previewDetectedCatalogTitles,
@@ -24,6 +27,7 @@ import { accountKeyParam } from "./access";
 const previewAccessFields = {
   accountKey: accountKeyParam.shape.accountKey.optional(),
   ticket: z.guid().optional(),
+  posterLookup: z.enum(LOOKUP_POSTER_SOURCES).nullable().optional(),
 };
 const sourcePreviewBody = listBody
   .pick({
@@ -49,6 +53,7 @@ const newTitlesPreviewBody = newTitlesSettingsSchema
 const previewBody = z.union([
   sourcePreviewBody.extend({
     metadataLanguage: z.enum(METADATA_LANGUAGES).optional(),
+    firstTitles: z.boolean().optional(),
   }),
   newTitlesPreviewBody,
 ]);
@@ -105,16 +110,27 @@ const lists = new Hono()
     if (list.kind === "new-titles") {
       return c.json(await previewDetectedList(list, access));
     }
-    return c.json(
-      await previewList({
-        ...list,
-        connectionAccountId:
-          access?.via === "private" ? access.account.id : null,
-        accountId: access?.account.id ?? null,
-        ticket: ticket ?? null,
-        minFetchedAt: lastFetchedTimestamp(access),
-      }),
-    );
+    const { firstTitles, ...source } = list;
+    const request = {
+      ...source,
+      connectionAccountId: access?.via === "private" ? access.account.id : null,
+      accountId: access?.account.id ?? null,
+      ticket: ticket ?? null,
+      minFetchedAt: lastFetchedTimestamp(access),
+    };
+    if (!firstTitles || !canShowFirstTitles(request)) {
+      return c.json(await previewList(request));
+    }
+    c.header("Content-Type", "application/x-ndjson");
+    c.header("Cache-Control", "no-store");
+    return stream(c, async (body) => {
+      let finished = false;
+      const preview = await previewList(request, (first) => {
+        if (!finished) void body.writeln(JSON.stringify(first));
+      });
+      finished = true;
+      await body.writeln(JSON.stringify(preview));
+    });
   })
 
   .post(
