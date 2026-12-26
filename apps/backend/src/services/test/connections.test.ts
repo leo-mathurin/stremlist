@@ -17,6 +17,7 @@ import {
 } from "../../test/helpers/account.fixture";
 import {
   db,
+  postgrestRequests,
   resetRpc,
   rpcCallsOf,
   rpcHandlers,
@@ -570,6 +571,35 @@ describe("Connections that need renewal", () => {
     await access?.reportRefused();
 
     expect(connectionRow().needs_renewal_since).toBe(first);
+  });
+
+  it("sends no write for a working read when the Connection is not marked", async () => {
+    seedConnection(accountId, "trakt");
+    const access = await getConnectionAccess(accountId, "trakt");
+    postgrestRequests.length = 0;
+
+    await access?.reportWorking();
+
+    expect(postgrestRequests).toEqual([]);
+  });
+
+  it("clears the mark once, and again only after a failed clear", async () => {
+    seedConnection(accountId, "trakt");
+    connectionRow().needs_renewal_since = new Date().toISOString();
+    const access = await getConnectionAccess(accountId, "trakt");
+    postgrestRequests.length = 0;
+
+    db.tableErrors.set("connections", "ECONNRESET");
+    await access?.reportWorking();
+    expect(connectionRow().needs_renewal_since).not.toBeNull();
+
+    db.tableErrors.delete("connections");
+    const failedRequests = postgrestRequests.length;
+    await access?.reportWorking();
+    await access?.reportWorking();
+
+    expect(connectionRow().needs_renewal_since).toBeNull();
+    expect(postgrestRequests).toHaveLength(failedRequests + 1);
   });
 
   it("clears the mark for the tokens that worked only", async () => {

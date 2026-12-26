@@ -22,6 +22,7 @@ import {
 } from "../../test/helpers/imdb.test-utils";
 import {
   db,
+  postgrestRequests,
   resetRpc,
   rpcCallsOf,
   rpcHandlers,
@@ -506,6 +507,47 @@ describe("Connections that need to be renewed", () => {
     await read(watchlist);
 
     expect(await needsRenewalSince()).toBeNull();
+  });
+
+  it.each([
+    ["works", undefined],
+    ["fails", { message: "database is down" }],
+  ])("clears the mark when the grouped status write %s", async (_, error) => {
+    serving(WATCHLIST_PATH, "tt0000001");
+    const watchlistId = seedWatchlist();
+    db.getTable("connections")[0].needs_renewal_since =
+      new Date().toISOString();
+    if (error)
+      rpcHandlers.set("record_catalog_refresh", () => ({
+        data: null,
+        error,
+      }));
+
+    await read({ listId: watchlistId, ...WATCHLIST_READ });
+
+    expect(rpcCallsOf("record_catalog_refresh")).toHaveLength(1);
+    expect(await needsRenewalSince()).toBeNull();
+  });
+
+  it("records a good private read in one write, activity included", async () => {
+    serving(WATCHLIST_PATH, "tt0000001");
+    const watchlistId = seedWatchlist();
+    const account = db.getTable("accounts")[0];
+    account.last_fetched_at = new Date(0).toISOString();
+    postgrestRequests.length = 0;
+
+    await read({ listId: watchlistId, ...WATCHLIST_READ });
+
+    expect(
+      postgrestRequests
+        .filter(({ method, rpc }) => method === "PATCH" || rpc)
+        .map(({ method, table, rpc }) => rpc ?? `${method} ${table}`),
+    ).toEqual(["record_catalog_refresh"]);
+    expect(account.last_fetched_at).not.toBe(new Date(0).toISOString());
+    expect(await statusOf(watchlistId)).toMatchObject({
+      problem: null,
+      titleCount: 1,
+    });
   });
 
   it("clears the mark after a private read whose Catalog could not be saved", async () => {
