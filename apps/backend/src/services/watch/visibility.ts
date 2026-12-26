@@ -12,9 +12,11 @@ import { supabase } from "../../lib/supabase";
 import type { LibraryItem } from "../stremio";
 import type { SeriesVideo } from "./bitfield";
 import { watchedVideos } from "./bitfield";
-import { movieWatched, seriesVideos } from "./library";
+import { catalogSeriesVideos, movieWatched } from "./library";
 import { readLibraryItems, readLibraryMeta } from "./pace";
 import { linkOf } from "./state";
+
+const EPISODE_READS = 20;
 
 type Title = Pick<StremioMeta, "id" | "type">;
 type Status = NonNullable<CatalogPreview["watched"]>["status"];
@@ -56,7 +58,7 @@ const libraryItems = new LruCache<string, LibraryItem>({
 export async function fromLibrary(
   titles: Title[],
   items: LibraryItem[],
-  episodes = seriesVideos,
+  episodes = catalogSeriesVideos,
   now = Date.now(),
   signal?: AbortSignal,
   history?: { watched: Set<string>; episodes: Set<string> },
@@ -81,7 +83,7 @@ export async function fromLibrary(
     new Promise<SeriesVideo[]>((resolve) => {
       signal.addEventListener("abort", () => resolve([]), { once: true });
     });
-  await mapWithConcurrency(shows, 5, async (title) => {
+  await mapWithConcurrency(shows, EPISODE_READS, async (title) => {
     const item = byId.get(title.id);
     const marked = history?.watched.has(title.id);
     const field = item?.type === "series" ? item.state?.watched : undefined;
@@ -230,7 +232,7 @@ async function current(
   const result = await fromLibrary(
     titles,
     items,
-    seriesVideos,
+    catalogSeriesVideos,
     Date.now(),
     signal,
     history,
