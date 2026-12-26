@@ -1,6 +1,8 @@
 import type { DisplayMode } from "@stremlist/shared/constants";
 import {
   sourceRequiresConnection,
+  sourceTitle,
+  staticSource,
   TRAKT_CHARTS,
   TRAKT_WEEKLY_CHARTS,
 } from "@stremlist/shared/providers";
@@ -66,25 +68,6 @@ export type TraktSource =
   | { kind: "history"; user: string }
   | { kind: "collection"; user: string };
 
-const CHARTS: Record<TraktChart, string> = {
-  trending: "Trakt Trending",
-  popular: "Trakt Popular",
-  anticipated: "Trakt Anticipated",
-  boxoffice: "Trakt Box Office",
-  watched: "Trakt Most Watched",
-  played: "Trakt Most Played",
-  collected: "Trakt Most Collected",
-  favorited: "Trakt Most Favorited",
-  recommended: "Trakt Most Recommended",
-};
-
-const CALENDARS: Record<TraktCalendar, string> = {
-  "shows/new": "Trakt New Shows",
-  "shows/premieres": "Trakt Season Premieres",
-  movies: "Trakt Upcoming Movies",
-  dvd: "Trakt DVD Releases",
-};
-
 const USER_SOURCES = [
   "watchlist",
   "favorites",
@@ -92,7 +75,6 @@ const USER_SOURCES = [
   "history",
   "collection",
 ] as const;
-type UserSourceKind = (typeof USER_SOURCES)[number];
 
 function userSourceKind(segment: string | undefined) {
   return USER_SOURCES.find((kind) => kind === segment) ?? null;
@@ -636,35 +618,6 @@ const traktUserSchema = z.object({
   ids: z.object({ slug: z.string().nullish() }).nullish(),
 });
 
-const PERSONAL_TITLES = {
-  watchlist: "Trakt Watchlist",
-  favorites: "Trakt Favorites",
-  ratings: "Trakt Ratings",
-  recommendations: "Trakt Recommendations",
-  up_next: "Trakt Up Next",
-  continue_watching: "Trakt Continue Watching",
-  my_calendar: "Trakt Calendar",
-  history: "Trakt History",
-  collection: "Trakt Collection",
-} satisfies Partial<Record<TraktSource["kind"], string>>;
-
-const USER_PROBES: Record<UserSourceKind, string> = {
-  watchlist: "watchlist",
-  favorites: "favorites",
-  ratings: "ratings",
-  history: "history",
-  collection: "collection/movies",
-};
-
-function defaultDisplayMode(source: TraktSource) {
-  if (source.kind === "up_next") return "series";
-  if (source.kind === "chart" && source.chart === "boxoffice") return "movie";
-  if (source.kind === "calendar") {
-    return source.calendar.startsWith("shows/") ? "series" : "movie";
-  }
-  return "split";
-}
-
 /**
  * Check that a Source list exists and can be read, and normalize its ref.
  * Costs one or two small GETs.
@@ -676,24 +629,20 @@ export async function validateTraktSource(
   const source = parseTraktRef(ref);
   if (!source)
     return { ok: false, reason: "not_found" } satisfies SourceValidation;
-  const displayMode = defaultDisplayMode(source);
+  const fixedRef = sourceToRef(source);
+  const displayMode =
+    staticSource("trakt", fixedRef)?.defaultDisplayMode ?? "split";
 
   try {
     const connection = requireConnection(source, ctx.connection);
     const options = { publicFallback: !isPersonal(source) };
     switch (source.kind) {
       case "chart":
-        return {
-          ok: true,
-          ref: sourceToRef(source),
-          suggestedTitle: CHARTS[source.chart],
-          defaultDisplayMode: displayMode,
-        } satisfies SourceValidation;
       case "calendar":
         return {
           ok: true,
-          ref: sourceToRef(source),
-          suggestedTitle: CALENDARS[source.calendar],
+          ref: fixedRef,
+          suggestedTitle: sourceTitle("trakt", fixedRef),
           defaultDisplayMode: displayMode,
         } satisfies SourceValidation;
       case "watchlist":
@@ -710,8 +659,10 @@ export async function validateTraktSource(
         );
         if (!user)
           return { ok: false, reason: "not_found" } satisfies SourceValidation;
+        const probe =
+          source.kind === "collection" ? "collection/movies" : source.kind;
         await traktGetJson(
-          `${userPath(source.user)}/${USER_PROBES[source.kind]}?limit=1`,
+          `${userPath(source.user)}/${probe}?limit=1`,
           connection,
           options,
         );
@@ -770,8 +721,8 @@ export async function validateTraktSource(
     await traktGetJson("/users/settings", connection);
     return {
       ok: true,
-      ref: sourceToRef(source),
-      suggestedTitle: PERSONAL_TITLES[source.kind],
+      ref: fixedRef,
+      suggestedTitle: sourceTitle("trakt", fixedRef),
       defaultDisplayMode: displayMode,
     } satisfies SourceValidation;
   } catch (error) {
