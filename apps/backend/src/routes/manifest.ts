@@ -7,6 +7,7 @@ import { Hono } from "hono";
 import { getAccountContext } from "../services/account-context";
 import { ensureLegacyAccount } from "../services/accounts";
 import { buildAccountManifest } from "../services/addon-manifest";
+import { refreshImdbListsEarly } from "../services/imdb-early-refresh";
 
 const manifest = new Hono();
 
@@ -33,7 +34,9 @@ manifest.get("/:accountKey/manifest.json", async (c) => {
     }
     if (!context) return c.json(configurationRequired());
 
-    return c.json(await buildAccountManifest(context.access, key, context));
+    const built = await buildAccountManifest(context.access, key, context);
+    refreshImdbListsEarly(context);
+    return c.json(built);
   } catch (error) {
     console.error(
       `Error serving manifest for ${key}:`,

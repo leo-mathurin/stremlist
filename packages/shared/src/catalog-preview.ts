@@ -13,9 +13,8 @@ export interface PreviewTitle {
   /** The IMDb poster (Cinemeta's when IMDb has none). */
   poster: string | null;
   /**
-   * The TMDB poster, so the page can show either source without a new
-   * preview. Null when TMDB has none or did not answer in time; absent from
-   * an older backend.
+   * The TMDB poster. Null when TMDB has none or did not answer in time;
+   * absent when the page did not ask for it.
    */
   tmdbPoster?: string | null;
   /** The TheTVDB poster, with the same rules as `tmdbPoster`. */

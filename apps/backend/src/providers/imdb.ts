@@ -39,9 +39,14 @@ function toEntries(data: ListData) {
   });
 }
 
-async function offerFirstEntries(
+/** Offers a few titles from one end of a list, read beside the whole list. */
+export async function offerFirstEntries(
   ref: string,
-  { onFirstEntries, firstEnd = "oldest", firstPage }: ProviderContext,
+  {
+    onFirstEntries,
+    firstEnd = "oldest",
+    firstPage,
+  }: Pick<ProviderContext, "onFirstEntries" | "firstEnd" | "firstPage">,
 ) {
   if (!onFirstEntries || firstPage) return;
   if (isChartId(ref) || IMDB_RATINGS_REF_PATTERN.test(ref)) return;

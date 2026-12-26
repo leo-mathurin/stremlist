@@ -18,6 +18,8 @@ import {
 } from "@stremlist/shared/metadata-language";
 import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import { listSourcesKey } from "@stremlist/shared/list-merge";
+import { posterLookup } from "@stremlist/shared/poster";
+import type { PosterSource } from "@stremlist/shared/poster";
 import type { SourceId } from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
 import type {
@@ -63,7 +65,7 @@ type CatalogPreviewState =
     }
   | { status: "error" };
 
-const SETTINGS_DEBOUNCE_MS = 300;
+const QUICK_CHANGES_MS = 300;
 
 function withoutDiscoverOnly(settings: CatalogSettings = {}) {
   const { discoverOnly: _discoverOnly, ...rest } = settings;
@@ -73,12 +75,14 @@ function withoutDiscoverOnly(settings: CatalogSettings = {}) {
 export function previewBody(
   subject: PreviewSubject,
   accountKey: string | null,
+  posterSource: PosterSource,
 ) {
   if (subject.kind === "new-titles") {
     const { sortOption, displayMode, catalogSettings } = subject.settings;
     return {
       kind: "new-titles",
       accountKey: accountKey ?? undefined,
+      posterLookup: posterLookup(posterSource),
       sortOption: newTitlesSort(sortOption),
       displayMode,
       catalogSettings: withoutDiscoverOnly(catalogSettings),
@@ -88,6 +92,7 @@ export function previewBody(
   const { list } = subject;
   return {
     accountKey: accountKey ?? undefined,
+    posterLookup: posterLookup(posterSource),
     metadataLanguage:
       subject.metadataLanguage && isLocalizedLanguage(subject.metadataLanguage)
         ? subject.metadataLanguage
@@ -165,15 +170,19 @@ function subjectSource(subject: PreviewSubject) {
 }
 
 /**
- * The preview of a List, or of "New titles", while `enabled`. A change of sort or filters keeps
- * the current preview on screen (marked `updating`) until the new one comes;
- * a change of Source lists starts again from the loading state. A change of
- * the Account's Connection to a Provider of the List (see
- * `previewConnectionKey`) reads the preview again.
+ * The preview of a List, or of "New titles", while `enabled`. A change of sort
+ * or filters keeps the current preview on screen (marked `updating`) until the
+ * new one comes. It asks at once, because every setting is one click; only
+ * changes that quickly follow another one wait for the last of them. A change
+ * of Source lists starts again from the loading state. A change of the
+ * Account's Connection to a Provider of the List (see `previewConnectionKey`)
+ * reads the preview again. So does a poster source that the backend has to
+ * look up.
  */
 export function useCatalogPreview({
   subject,
   accountKey,
+  posterSource,
   enabled,
   stremioLinked,
   refreshRevision = 0,
@@ -181,6 +190,7 @@ export function useCatalogPreview({
 }: {
   subject: PreviewSubject;
   accountKey: string | null;
+  posterSource: PosterSource;
   enabled: boolean;
   stremioLinked: boolean;
   refreshRevision?: number;
@@ -193,12 +203,13 @@ export function useCatalogPreview({
   const [attempt, setAttempt] = useState(0);
   const source = subjectSource(subject);
   const shownSource = useRef<string | null>(null);
+  const changedAt = useRef(-Infinity);
   const connections = use(ConnectionsContext);
   const listConnectionKey =
     subject.kind === "list"
       ? previewConnectionKey(subject.list, connections)
       : "";
-  const nextBody = previewBody(subject, accountKey);
+  const nextBody = previewBody(subject, accountKey, posterSource);
   const histories = nextBody.catalogSettings.hideWatched;
   const connectionKey = Array.isArray(histories)
     ? JSON.stringify([
@@ -221,6 +232,9 @@ export function useCatalogPreview({
     if (!enabled) return;
     let cancelled = false;
     const sameSource = shownSource.current === source;
+    const now = performance.now();
+    const quick = sameSource && now - changedAt.current < QUICK_CHANGES_MS;
+    if (sameSource) changedAt.current = now;
     setState((current) =>
       sameSource && current.status === "ready"
         ? { ...current, updating: true }
@@ -265,7 +279,7 @@ export function useCatalogPreview({
           if (!cancelled) setState({ status: "error" });
         });
     };
-    let timer = setTimeout(() => ask(), sameSource ? SETTINGS_DEBOUNCE_MS : 0);
+    let timer = setTimeout(() => ask(), quick ? QUICK_CHANGES_MS : 0);
     return () => {
       cancelled = true;
       clearTimeout(timer);

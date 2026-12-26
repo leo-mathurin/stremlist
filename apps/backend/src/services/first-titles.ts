@@ -21,6 +21,8 @@ const RESOLVE_BUDGET_MS = 3_000;
 
 export type FirstTitlesRow = ListCatalog & { titles: StremioMeta[] };
 
+type SavedMetas = Promise<NonNullable<Parameters<typeof enrichTitles>[1]>>;
+
 interface FirstTitlesList extends MergeableList {
   sortOption: string;
   displayMode?: DisplayMode;
@@ -73,6 +75,7 @@ export function firstTitlesFinder(
   async function show(
     entries: SourceEntry[],
     resolution: ReturnType<typeof resolveEntries>,
+    savedMetas?: SavedMetas,
   ) {
     const { resolved } = await resolution;
     const wanted = new Set(entries);
@@ -80,6 +83,7 @@ export function firstTitlesFinder(
       resolved
         .filter(({ entry }) => !entry.meta && wanted.has(entry))
         .map(({ imdbId, entry }) => ({ imdbId, type: entry.type })),
+      await savedMetas,
     );
     const imdbIds = new Map(
       resolved.map(({ entry, imdbId }) => [entry, imdbId]),
@@ -103,6 +107,7 @@ export function firstTitlesFinder(
       adapter: ProviderAdapter,
       entries: SourceEntry[],
       offered: EntriesEnd | "all",
+      savedMetas?: SavedMetas,
     ) {
       if (resolving || (offered !== "all" && offered !== end)) return;
       const first = firstEntries(entries);
@@ -116,7 +121,7 @@ export function firstTitlesFinder(
         needed: first.length,
       });
       resolving = resolution.catch(() => undefined);
-      const shown = show(first, resolution).then(
+      const shown = show(first, resolution, savedMetas).then(
         (rows) => {
           if (rows.some(({ titles }) => titles.length > 0)) emit(rows);
         },

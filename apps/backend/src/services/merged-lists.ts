@@ -149,9 +149,14 @@ export function mergeListCatalogs(
     : catalogs[0];
 }
 
-const SOURCE_DATES = ["addedAt", "latestEpisodeAt", "enrichedAt"] as const;
+const SOURCE_ONLY = [
+  "addedAt",
+  "latestEpisodeAt",
+  "enrichedAt",
+  "fallbackDetails",
+] as const;
 const CACHE_ONLY = [
-  ...SOURCE_DATES,
+  ...SOURCE_ONLY,
   "nextEpisodeRuntimeMinutes",
   "digitalReleased",
   "digitalCheckedAt",
@@ -177,5 +182,5 @@ export function toStremioMeta(meta: SourceMeta) {
  * with its digital release. Strip it with `toStremioMeta` before serving.
  */
 export function toFilterableMeta(meta: SourceMeta) {
-  return without(meta, SOURCE_DATES);
+  return without(meta, SOURCE_ONLY);
 }

@@ -158,12 +158,12 @@ export default function CatalogFilterSettings({
           </button>
         </CollapsibleTrigger>
 
-        <CollapsibleContent>
+        <CollapsibleContent lazy>
           <div
             className={cn(
               "pt-2 pb-1 transition-[opacity,translate] ease-out-quint motion-reduce:transition-none",
               open
-                ? "translate-y-0 opacity-100 delay-50 duration-250"
+                ? "translate-y-0 opacity-100 delay-50 duration-250 starting:-translate-y-1 starting:opacity-0"
                 : "-translate-y-1 opacity-0 duration-150",
             )}
           >

@@ -20,7 +20,7 @@ import { db, resetRpc } from "./helpers/mock-supabase.js";
 import { useMswServer } from "./helpers/msw.test-utils.js";
 import { resetR2 } from "./helpers/r2.test-utils.js";
 import { FakeTrakt, useTraktApp } from "./helpers/trakt.test-utils.js";
-import { resetPreviewReadings } from "../services/list-preview.js";
+import { resetPreviewReadings, warmPreview } from "../services/list-preview.js";
 import { forgetResolvedIds } from "../titles/resolver.js";
 import { forgetEnrichedTitles } from "../titles/enrich.js";
 
@@ -217,6 +217,31 @@ describe("first titles of a preview", () => {
       expect(sizes).toHaveLength(2);
     },
   );
+
+  it("sends them when the check of the link already reads the IMDb list", async () => {
+    imdb.lists.set("ls123456789", TITLES);
+    const rest = Promise.withResolvers<void>();
+    let wholeReads = 0;
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        const { variables } = imdbRequest.parse(await request.clone().json());
+        if (Number(variables.first) > 24) {
+          wholeReads += 1;
+          await rest.promise;
+        }
+        return imdb.answer(request);
+      }),
+    );
+    const source = { provider: "imdb", sourceRef: "ls123456789" } as const;
+    const warm = warmPreview(source);
+    const { first, last } = await firstLine(await preview(source));
+    expect(first.partial).toBe(true);
+    expect(shown(first)).toEqual(ids(0, 12));
+    rest.resolve();
+    expect(await last()).toMatchObject({ ok: true, titleCount: 40 });
+    await warm;
+    expect(wholeReads).toBe(1);
+  });
 
   it("still sends the whole IMDb list when the request for a few titles fails", async () => {
     imdb.lists.set("ls123456789", TITLES);
