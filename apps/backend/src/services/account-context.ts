@@ -178,7 +178,9 @@ async function fetchAccountContext(
  * cached etag against Postgres (zero staleness). Public-only accounts may
  * reuse a validated context for 1.5 s on catalog/meta bursts unless
  * `revalidate` is true (e.g. `/manifest.json`, `/stream`) or `revalidateIf`
- * requests a refresh on a cached miss. Never caches null results, and
+ * requests a refresh on a cached miss. While Postgres validates a held context,
+ * `whileValidating` receives it: it may be out of date, so use it only to warm
+ * caches, never to authorize or answer. Never caches null results, and
  * coalesces requests for the same key only with an RPC started < 50 ms ago.
  */
 export function getAccountContext(
@@ -186,9 +188,11 @@ export function getAccountContext(
   {
     revalidate = false,
     revalidateIf,
+    whileValidating,
   }: {
     revalidate?: boolean;
     revalidateIf?: (context: AccountContext) => boolean;
+    whileValidating?: (held: AccountContext) => void;
   } = {},
 ) {
   const via: AddonAccess | null = ACCOUNT_ID_PATTERN.test(key)
@@ -209,6 +213,7 @@ export function getAccountContext(
   ) {
     return Promise.resolve(cached.context);
   }
+  if (cached) whileValidating?.(cached.context);
 
   const running = inFlight.get(key);
   if (

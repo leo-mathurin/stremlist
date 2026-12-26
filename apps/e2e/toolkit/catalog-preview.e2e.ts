@@ -7,6 +7,7 @@ import type {
 import {
   type PreviewRequest,
   accountId,
+  ago,
   backend,
   baseRoutes,
   captureConfig,
@@ -16,12 +17,14 @@ import {
   fitConfigurePage,
   imdbUser,
   legacyConfiguration,
+  MINUTE,
   openFilters,
   parseBody,
   isPreviewRequest,
   previewOf,
   resolved,
   routeResolve,
+  row,
   SAVED_REINSTALL,
   toJson,
   routeConnectionSources,
@@ -558,4 +561,93 @@ test("a mixed list shows the visible counts and a single more tile as watched ti
     screen.getByRole("heading", "12 movies · 14 TV shows"),
   ).toBeVisible();
   await expect(hidden).toHaveCount(0);
+});
+
+test("clicking Refresh reloads an open list preview without closing it, and ignores closed or throttled refreshes", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  const secondList = {
+    ...row,
+    id: "00000000-0000-4000-8000-000000000009",
+    sourceRef: "ls99887766",
+    catalogTitle: "Closed list",
+    position: 1,
+  };
+  const lists = [row, secondList];
+  await captureConfig(browser, {
+    ...configuration,
+    lastFetchedAt: ago(10 * MINUTE),
+    lists,
+  });
+  const addedMovie: PreviewTitle = {
+    id: "tt0468569",
+    type: "movie",
+    name: "The Dark Knight",
+    poster: null,
+    releaseInfo: "2008",
+  };
+  const requests = await routePreview(browser, (request, index) => {
+    const base = previewOf(request);
+    if (index === 0) return base;
+    const movies = [...base.catalogs[0].titles, addedMovie];
+    return {
+      ...base,
+      titleCount: movies.length,
+      typeCounts: { movie: movies.length, series: 0 },
+      catalogs: [
+        { type: "movie", preset: null, total: movies.length, titles: movies },
+        { type: "series", preset: null, total: 0, titles: [] },
+      ],
+    };
+  });
+  let refreshes = 0;
+  await browser.route(`${backend}/${accountId}/refresh`, async (route) => {
+    refreshes += 1;
+    const now = new Date().toISOString();
+    await route.fulfill({
+      json:
+        refreshes === 1
+          ? {
+              ok: true,
+              refreshed: 2,
+              failed: 0,
+              total: 2,
+              lastFetchedAt: now,
+              cooldownSeconds: 2,
+              lists: toJson(lists),
+            }
+          : {
+              ok: true,
+              throttled: true,
+              refreshed: 0,
+              failed: 0,
+              total: 0,
+              lastFetchedAt: now,
+              cooldownSeconds: 60,
+            },
+    });
+  });
+
+  await app.open(`/configure?account=${accountId}`);
+  await screen.getByRole("button", "Preview Test catalog").tap();
+  await expect(screen.getByText("The Shawshank Redemption")).toBeVisible();
+  await expect(screen.getByText("The Dark Knight")).not.toBeVisible();
+  expect(requests).toHaveLength(1);
+
+  await screen.getByRole("button", "Refresh now").tap();
+  await expect(screen.getByText("The Dark Knight")).toBeVisible();
+  expect(requests).toHaveLength(2);
+  expect(requests.map((entry) => entry.sourceRef)).toEqual([
+    imdbUser,
+    imdbUser,
+  ]);
+
+  await expect(screen.getByRole("button", "Refresh now")).toBeEnabled();
+  await screen.getByRole("button", "Refresh now").tap();
+  await expect(screen.getByRole("button", /Refresh in \d+s/)).toBeDisabled();
+  expect(refreshes).toBe(2);
+  expect(requests).toHaveLength(2);
+  await expect(screen.getByText("The Dark Knight")).toBeVisible();
 });

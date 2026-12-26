@@ -14,14 +14,21 @@ import {
   seedAccount,
   seedConnection,
   seedLegacyAccount,
+  seedList,
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
-import { cinemetaWithoutTitles, FakeImdb } from "./helpers/imdb.test-utils.js";
+import {
+  cinemetaWithoutTitles,
+  FakeImdb,
+  IMDB_GRAPHQL,
+} from "./helpers/imdb.test-utils.js";
 import { readJson } from "./helpers/json.js";
 import { cache } from "./helpers/list-cache.test-utils.js";
 import { db, resetRpc, rpcCallsOf } from "./helpers/mock-supabase.js";
 import { useMswServer } from "./helpers/msw.test-utils.js";
 import { resetR2 } from "./helpers/r2.test-utils.js";
+import { clearTrendingReads } from "../providers/simkl/trending.js";
+import { resetPreviewReadings } from "../services/list-preview.js";
 import { FakeTrakt, useTraktApp } from "./helpers/trakt.test-utils.js";
 
 const server = useMswServer();
@@ -64,6 +71,8 @@ beforeEach(() => {
   resetRpc();
   resetR2();
   cache.reset();
+  resetPreviewReadings();
+  clearTrendingReads();
   imdb.reset();
   trakt.reset();
   server.use(imdb.handler, trakt.handler, cinemetaWithoutTitles);
@@ -495,6 +504,383 @@ describe("POST /lists/preview", () => {
     expect(unknownProvider.status).toBe(400);
     expect(badSort.status).toBe(400);
     expect(badKey.status).toBe(400);
+  });
+
+  it("shows newly added titles right after a manual refresh without re-reading the Provider", async () => {
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+    const account = seedAccount({ last_fetched_at: tenMinutesAgo });
+    seedList(account.id, { provider: "imdb", source_ref: "ur1000001" });
+    imdb.watchlists.set("ur1000001", [TITLE]);
+
+    const first = await preview({
+      accountKey: account.id,
+      provider: "imdb",
+      sourceRef: "ur1000001",
+    });
+    expect(await first.json()).toMatchObject({
+      ok: true,
+      titleCount: 1,
+      catalogs: [{ titles: [{ id: TITLE.id }] }, { titles: [] }],
+    });
+    expect(imdb.requests).toHaveLength(1);
+
+    imdb.watchlists.set("ur1000001", [TITLE, GODFATHER]);
+    const refreshRes = await app.request(`/${account.id}/refresh`, {
+      method: "POST",
+    });
+    expect(refreshRes.status).toBe(200);
+    expect(await refreshRes.json()).toMatchObject({
+      ok: true,
+      refreshed: 1,
+      failed: 0,
+    });
+    expect(imdb.requests).toHaveLength(2);
+
+    const second = await preview({
+      accountKey: account.id,
+      provider: "imdb",
+      sourceRef: "ur1000001",
+    });
+    expect(await second.json()).toMatchObject({
+      ok: true,
+      titleCount: 2,
+      catalogs: [
+        { titles: [{ id: TITLE.id }, { id: GODFATHER.id }] },
+        { titles: [] },
+      ],
+    });
+    expect(imdb.requests).toHaveLength(2);
+  });
+
+  it("shows newly added titles for a connected list right after a manual refresh", async () => {
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+    const account = seedAccount({ last_fetched_at: tenMinutesAgo });
+    seedConnection(account.id, "trakt", { accessToken: "token-of-account" });
+    seedList(account.id, { provider: "trakt", source_ref: "me/watchlist" });
+
+    const first = await preview({
+      accountKey: account.id,
+      provider: "trakt",
+      sourceRef: "me/watchlist",
+    });
+    expect(await first.json()).toMatchObject({
+      ok: true,
+      titleCount: 1,
+    });
+    expect(trakt.requestsOf("/users/me/watchlist")).toHaveLength(1);
+
+    trakt.serve("/users/me/watchlist", [TITLE, GODFATHER]);
+    const refreshRes = await app.request(`/${account.id}/refresh`, {
+      method: "POST",
+    });
+    expect(refreshRes.status).toBe(200);
+    expect(await refreshRes.json()).toMatchObject({
+      ok: true,
+      refreshed: 1,
+      failed: 0,
+    });
+    expect(trakt.requestsOf("/users/me/watchlist")).toHaveLength(2);
+
+    const second = await preview({
+      accountKey: account.id,
+      provider: "trakt",
+      sourceRef: "me/watchlist",
+    });
+    expect(await second.json()).toMatchObject({
+      ok: true,
+      titleCount: 2,
+      catalogs: [
+        { titles: [{ id: TITLE.id }, { id: GODFATHER.id }] },
+        { titles: [] },
+      ],
+    });
+    expect(trakt.requestsOf("/users/me/watchlist")).toHaveLength(2);
+  });
+
+  it("forgets a cached preview reading when a manual refresh fails", async () => {
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+    const account = seedAccount({ last_fetched_at: tenMinutesAgo });
+    seedList(account.id, { provider: "imdb", source_ref: "ur1000001" });
+    imdb.watchlists.set("ur1000001", [TITLE]);
+
+    const first = await preview({
+      accountKey: account.id,
+      provider: "imdb",
+      sourceRef: "ur1000001",
+    });
+    expect(await first.json()).toMatchObject({ ok: true, titleCount: 1 });
+
+    imdb.watchlists.set("ur1000001", "private");
+    const refreshRes = await app.request(`/${account.id}/refresh`, {
+      method: "POST",
+    });
+    expect(refreshRes.status).toBe(200);
+    expect(await refreshRes.json()).toMatchObject({
+      ok: true,
+      refreshed: 0,
+      failed: 1,
+    });
+
+    const second = await preview({
+      accountKey: account.id,
+      provider: "imdb",
+      sourceRef: "ur1000001",
+    });
+    expect(await second.json()).toEqual({ ok: false, reason: "private" });
+  });
+
+  it("bypasses a stale preview cached during a refresh on another instance", async () => {
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+    const account = seedAccount({ last_fetched_at: tenMinutesAgo });
+    seedList(account.id, { provider: "imdb", source_ref: "ur1000001" });
+    imdb.watchlists.set("ur1000001", [TITLE]);
+
+    const refreshStarted = Promise.withResolvers<void>();
+    const releaseRefresh = Promise.withResolvers<void>();
+    let refreshFetches = 0;
+    server.use(
+      http.post(IMDB_GRAPHQL, async ({ request }) => {
+        refreshFetches += 1;
+        if (refreshFetches === 1) {
+          refreshStarted.resolve();
+          await releaseRefresh.promise;
+          imdb.watchlists.set("ur1000001", [TITLE, GODFATHER]);
+        }
+        return imdb.answer(request);
+      }),
+    );
+
+    const refreshPending = app.request(`/${account.id}/refresh`, {
+      method: "POST",
+    });
+    await refreshStarted.promise;
+
+    vi.setSystemTime(Date.now() + 2_000);
+    const duringAt = Date.now();
+    const duringRefresh = await preview({
+      accountKey: account.id,
+      provider: "imdb",
+      sourceRef: "ur1000001",
+    });
+    expect(await duringRefresh.json()).toMatchObject({
+      ok: true,
+      titleCount: 1,
+    });
+
+    vi.setSystemTime(Date.now() + 2_000);
+    releaseRefresh.resolve();
+    const refreshRes = await refreshPending;
+    expect(refreshRes.status).toBe(200);
+    const accountRow = db
+      .getTable("accounts")
+      .find((entry) => entry.id === account.id);
+    if (!accountRow || typeof accountRow.last_fetched_at !== "string") {
+      throw new Error("Account refresh timestamp missing");
+    }
+    const completedAt = Date.parse(accountRow.last_fetched_at);
+    expect(completedAt).toBeGreaterThan(duringAt);
+
+    resetPreviewReadings();
+    imdb.watchlists.set("ur1000001", [TITLE]);
+    vi.setSystemTime(duringAt);
+    accountRow.last_fetched_at = tenMinutesAgo;
+    expect(
+      await (
+        await preview({
+          accountKey: account.id,
+          provider: "imdb",
+          sourceRef: "ur1000001",
+        })
+      ).json(),
+    ).toMatchObject({ ok: true, titleCount: 1 });
+
+    vi.setSystemTime(completedAt + 500);
+    accountRow.last_fetched_at = new Date(completedAt).toISOString();
+    imdb.watchlists.set("ur1000001", [TITLE, GODFATHER]);
+
+    const afterRefresh = await preview({
+      accountKey: account.id,
+      provider: "imdb",
+      sourceRef: "ur1000001",
+    });
+    expect(await afterRefresh.json()).toMatchObject({
+      ok: true,
+      titleCount: 2,
+      catalogs: [
+        { titles: [{ id: TITLE.id }, { id: GODFATHER.id }] },
+        { titles: [] },
+      ],
+    });
+
+    const fetchesBeforeReuse = refreshFetches;
+    const reused = await preview({
+      accountKey: account.id,
+      provider: "imdb",
+      sourceRef: "ur1000001",
+    });
+    expect(await reused.json()).toMatchObject({ ok: true, titleCount: 2 });
+    expect(refreshFetches).toBe(fetchesBeforeReuse);
+  });
+
+  it("evicts a stale preview on another instance when every list failed to refresh", async () => {
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+    const account = seedAccount({ last_fetched_at: tenMinutesAgo });
+    const list = seedList(account.id, {
+      provider: "imdb",
+      source_ref: "ur1000001",
+    });
+    imdb.watchlists.set("ur1000001", [TITLE]);
+
+    expect(
+      await (
+        await preview({
+          accountKey: account.id,
+          provider: "imdb",
+          sourceRef: "ur1000001",
+        })
+      ).json(),
+    ).toMatchObject({ ok: true, titleCount: 1 });
+
+    vi.setSystemTime(Date.now() + 10_000);
+    db.insert("list_sync_status", {
+      list_id: list.id,
+      provider: "imdb",
+      source_ref: "ur1000001",
+      last_attempt_at: new Date().toISOString(),
+      last_success_at: tenMinutesAgo,
+      failure_reason: "private",
+      failing_since: new Date().toISOString(),
+    });
+    imdb.watchlists.set("ur1000001", "private");
+
+    const afterFailure = await preview({
+      accountKey: account.id,
+      provider: "imdb",
+      sourceRef: "ur1000001",
+    });
+    expect(await afterFailure.json()).toEqual({ ok: false, reason: "private" });
+  });
+
+  it("passes forceRefresh to the Provider adapter when replacing a reading past the refresh cutoff", async () => {
+    vi.stubEnv("SIMKL_CLIENT_ID", "test-simkl-client");
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+    const account = seedAccount({ last_fetched_at: tenMinutesAgo });
+    seedList(account.id, {
+      provider: "simkl",
+      source_ref: "trending/movies",
+    });
+    let simklFetches = 0;
+    let items = [{ title: TITLE.name, ids: { simkl_id: 1, imdb: TITLE.id } }];
+    server.use(
+      http.get(
+        "https://data.simkl.in/discover/trending/movies/week_100.json",
+        () => {
+          simklFetches += 1;
+          return HttpResponse.json(items);
+        },
+      ),
+    );
+
+    const first = await preview({
+      accountKey: account.id,
+      provider: "simkl",
+      sourceRef: "trending/movies",
+    });
+    expect(await first.json()).toMatchObject({ ok: true, titleCount: 1 });
+    expect(simklFetches).toBe(1);
+
+    vi.setSystemTime(Date.now() + 10_000);
+    items = [
+      { title: TITLE.name, ids: { simkl_id: 1, imdb: TITLE.id } },
+      { title: GODFATHER.name, ids: { simkl_id: 2, imdb: GODFATHER.id } },
+    ];
+    const accountRow = db
+      .getTable("accounts")
+      .find((entry) => entry.id === account.id);
+    if (!accountRow) throw new Error("Account missing");
+    accountRow.last_fetched_at = new Date().toISOString();
+
+    const second = await preview({
+      accountKey: account.id,
+      provider: "simkl",
+      sourceRef: "trending/movies",
+    });
+    expect(await second.json()).toMatchObject({
+      ok: true,
+      titleCount: 2,
+      catalogs: [
+        { titles: [{ id: TITLE.id }, { id: GODFATHER.id }] },
+        { titles: [] },
+      ],
+    });
+    expect(simklFetches).toBe(2);
+  });
+
+  it("applies the refresh cutoff to Simkl's cached chart even after the preview reading expires", async () => {
+    vi.stubEnv("SIMKL_CLIENT_ID", "test-simkl-client");
+    const tenMinutesAgo = new Date(Date.now() - 10 * 60_000).toISOString();
+    const account = seedAccount({ last_fetched_at: tenMinutesAgo });
+    seedList(account.id, {
+      provider: "simkl",
+      source_ref: "trending/movies",
+    });
+    let simklFetches = 0;
+    let items = [{ title: TITLE.name, ids: { simkl_id: 1, imdb: TITLE.id } }];
+    server.use(
+      http.get(
+        "https://data.simkl.in/discover/trending/movies/week_100.json",
+        () => {
+          simklFetches += 1;
+          return HttpResponse.json(items);
+        },
+      ),
+    );
+
+    const first = await preview({
+      accountKey: account.id,
+      provider: "simkl",
+      sourceRef: "trending/movies",
+    });
+    expect(await first.json()).toMatchObject({ ok: true, titleCount: 1 });
+    expect(simklFetches).toBe(1);
+
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    items = [
+      { title: TITLE.name, ids: { simkl_id: 1, imdb: TITLE.id } },
+      { title: GODFATHER.name, ids: { simkl_id: 2, imdb: GODFATHER.id } },
+    ];
+    const accountRow = db
+      .getTable("accounts")
+      .find((entry) => entry.id === account.id);
+    if (!accountRow) throw new Error("Account missing");
+    accountRow.last_fetched_at = new Date().toISOString();
+
+    const afterExpiry = await preview({
+      accountKey: account.id,
+      provider: "simkl",
+      sourceRef: "trending/movies",
+    });
+    expect(await afterExpiry.json()).toMatchObject({
+      ok: true,
+      titleCount: 2,
+      catalogs: [
+        { titles: [{ id: TITLE.id }, { id: GODFATHER.id }] },
+        { titles: [] },
+      ],
+    });
+    expect(simklFetches).toBe(2);
+
+    vi.setSystemTime(Date.now() + 6 * 60_000);
+    const reusedSimklCache = await preview({
+      accountKey: account.id,
+      provider: "simkl",
+      sourceRef: "trending/movies",
+    });
+    expect(await reusedSimklCache.json()).toMatchObject({
+      ok: true,
+      titleCount: 2,
+    });
+    expect(simklFetches).toBe(2);
   });
 });
 
