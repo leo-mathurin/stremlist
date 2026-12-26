@@ -1,4 +1,5 @@
 import { addonCatalogEntries } from "@stremlist/shared/manifest-catalogs";
+import { http, HttpResponse } from "msw";
 import {
   afterEach,
   beforeEach,
@@ -8,6 +9,7 @@ import {
   vi,
 } from "vite-plus/test";
 import app from "../index.js";
+import { forgetAccountContextCache } from "../services/account-context";
 import { historyKey } from "../services/title-history";
 import {
   LIST_IDS,
@@ -506,5 +508,32 @@ describe("manifest", () => {
 
     const metas = await newTitles("series");
     expect(ids(metas)).toEqual(["tt0000010"]);
+  });
+
+  it("hides a movie that is only in cinemas when New titles waits for the digital release", async () => {
+    vi.stubEnv("TMDB_API_KEY", "test-tmdb-key");
+    vi.stubEnv("TMDB_READ_ACCESS_TOKEN", "");
+    server.use(
+      http.get("https://api.themoviedb.org/3/movie/:id/release_dates", () =>
+        HttpResponse.json({ id: 1, results: [] }),
+      ),
+    );
+    seedImdbList();
+    const inCinemas = movie("tt9200001", {
+      released: new Date(Date.now() - 10 * DAY_MS).toISOString(),
+    });
+    cache.seed(LIST_IDS[0], [inCinemas]);
+    seedHistory("imdb", "ur1", inCinemas.id);
+    expect(ids(await newTitles())).toEqual([inCinemas.id]);
+
+    db.getTable("accounts")[0].new_titles_settings = {
+      catalogTitle: "Stremlist New titles",
+      sortOption: "detected_at-desc",
+      displayMode: "split",
+      position: 0,
+      catalogSettings: { hideUnreleased: "digital" },
+    };
+    forgetAccountContextCache();
+    expect(await newTitles()).toEqual([]);
   });
 });

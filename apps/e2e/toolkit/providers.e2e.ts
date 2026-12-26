@@ -25,6 +25,7 @@ import {
   routeOAuth,
   routeConnectionSources,
   PASTE,
+  openQuickAdd,
 } from "./config.fixture";
 
 test("stopping sharing keeps focus on a control chosen while saving", async ({
@@ -690,4 +691,63 @@ test("a public Letterboxd link becomes a List without connecting an account", as
   await expect(screen.getByText(/^2 of 50 lists/)).toBeVisible();
   expect(inputs).toEqual([{ input: link, accountKey: accountId }]);
   await app.screenshot("Letterboxd public watchlist added");
+});
+
+test("a Provider that answers late does not hold back the lists of the others", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await baseRoutes(browser);
+  await captureConfig(browser, {
+    ...configuration,
+    connections: [
+      { ...connected("trakt"), connectedAt: "2026-10-01T00:00:00.000Z" },
+      { ...connected("mdblist"), connectedAt: "2026-10-02T00:00:00.000Z" },
+    ],
+  });
+  await routeConnectionSources(browser, "trakt", [
+    {
+      ref: "me/lists/quiet",
+      kind: "list",
+      label: "Quiet films",
+      defaultDisplayMode: "movie",
+    },
+  ]);
+  const late = Promise.withResolvers<void>();
+  await browser.route(
+    `${backend}/${accountId}/connections/mdblist/sources`,
+    async (route) => {
+      await late.promise;
+      await route.fulfill({
+        json: {
+          sources: [
+            {
+              ref: "me/lists/77",
+              kind: "list",
+              label: "Horror nights",
+              defaultDisplayMode: "movie",
+            },
+          ],
+        },
+      });
+    },
+  );
+  try {
+    await app.open(`/configure?account=${accountId}`);
+    const mine = screen.getByRole("button", "Quiet films", { exact: true });
+    await openQuickAdd(screen, "trakt");
+    await expect(mine).toBeVisible();
+    await mine.tap();
+    await expect(mine).toBeDisabled();
+  } finally {
+    late.resolve();
+  }
+
+  await expect(screen.getByTestId("quick-add-mdblist")).toBeVisible();
+  await expect(screen.getByText(/Horror nights/)).toHaveCount(1);
+  await expect(screen.getByTestId("quick-add-trakt")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
 });

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  BurstLimiter,
   ensureOk,
   limitersPerUser,
   providerFetch,
@@ -15,8 +16,9 @@ export const TRAKT_AUTH = "https://auth.trakt.tv";
 
 const TRAKT_PAGE_SIZE = 250;
 const MAX_UNCOUNTED_PAGES = 40;
+const PAGES_AT_ONCE = 4;
 
-const publicReadLimiter = new RateLimiter(15, 10_000);
+const publicReadLimiter = new BurstLimiter(150, 1);
 const USER_WINDOW_MS = 5 * 60_000;
 const USER_READS_PER_WINDOW = 450;
 const limitersFor = limitersPerUser(() => ({
@@ -137,7 +139,7 @@ function parseJsonText(text: string) {
   return parsed;
 }
 
-interface PaginateOptions extends TraktReadOptions {
+interface PaginateOptions<T> extends TraktReadOptions {
   maxItems: number;
   /**
    * For endpoints whose pagination headers are placeholders: ignore the page
@@ -145,6 +147,8 @@ interface PaginateOptions extends TraktReadOptions {
    * https://developer.trakt.tv/docs/pagination#placeholder-counts
    */
   placeholderCounts?: boolean;
+  /** Called with the first page when more pages follow, all within `maxItems`. */
+  onFirstPage?: (items: T[]) => void;
 }
 
 function cutAtVisitorDepth(response: Response, pageItems: number) {
@@ -163,16 +167,17 @@ function cutAtVisitorDepth(response: Response, pageItems: number) {
  * watched and collection): the pagination headers then describe the cut
  * answer, the read is not complete, and a read with a token gives the whole
  * set. With `placeholderCounts`, only an empty page proves that the read is
- * complete.
+ * complete, so pages are read one by one. Otherwise the first page tells how
+ * many there are, and the others are read a few at a time, each with its body
+ * at once: the timeout of a request also covers its body.
  */
 export async function traktGetAll<T>(
   path: string,
   schema: z.ZodType<T>,
   connection: ConnectionAccess | null,
-  options: PaginateOptions,
+  options: PaginateOptions<T>,
 ) {
-  const items: T[] = [];
-  for (let page = 1; ; page++) {
+  const readPage = async (page: number) => {
     const response = await traktGet(path, connection, {
       ...options,
       query: {
@@ -181,8 +186,14 @@ export async function traktGetAll<T>(
         limit: String(TRAKT_PAGE_SIZE),
       },
     });
-    if (response.status === 204) break;
-    const data: unknown = await response.json();
+    const data: unknown =
+      response.status === 204 ? null : await response.json();
+    return { response, data };
+  };
+  const items: T[] = [];
+  let ahead: Awaited<ReturnType<typeof readPage>>[] = [];
+  for (let page = 1; ; page++) {
+    const { response, data } = ahead.shift() ?? (await readPage(page));
     if (!Array.isArray(data) || data.length === 0) break;
     items.push(...z.array(schema).parse(data));
     if (cutAtVisitorDepth(response, data.length)) {
@@ -204,8 +215,22 @@ export async function traktGetAll<T>(
       };
     }
     if (lastPage) break;
+    if (page === 1 && pageCount * TRAKT_PAGE_SIZE <= options.maxItems)
+      options.onFirstPage?.(items);
     if (options.placeholderCounts && page >= MAX_UNCOUNTED_PAGES) {
       return { items, complete: false, visitorCapped: false };
+    }
+    if (!options.placeholderCounts && ahead.length === 0) {
+      const wanted = Math.min(
+        PAGES_AT_ONCE,
+        pageCount - page,
+        Math.ceil((options.maxItems - items.length) / TRAKT_PAGE_SIZE),
+      );
+      ahead = await Promise.all(
+        Array.from({ length: wanted }, (_, index) =>
+          readPage(page + 1 + index),
+        ),
+      );
     }
   }
   return { items, complete: true, visitorCapped: false };

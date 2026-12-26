@@ -39,10 +39,7 @@ const LEASE_WAIT_MS = 16_000;
 export async function letterboxdSnapshot(
   key: string,
   read: () => Promise<z.infer<typeof letterboxdSnapshotSchema>>,
-  {
-    forceRefresh = false,
-    legacyKey,
-  }: { forceRefresh?: boolean; legacyKey?: string } = {},
+  { forceRefresh = false }: { forceRefresh?: boolean } = {},
 ) {
   const requestedAt = Date.now();
   const id = randomUUID();
@@ -62,21 +59,6 @@ export async function letterboxdSnapshot(
   for (;;) {
     state = await load();
     if (
-      legacyKey &&
-      !forceRefresh &&
-      !state.value.snapshot &&
-      !state.value.sourceGone
-    ) {
-      const previous = await readJsonVersion(legacyKey).catch(() => null);
-      const legacy = cacheSchema.safeParse(previous?.value);
-      if (
-        legacy.success &&
-        legacy.data.snapshot &&
-        Date.now() - legacy.data.fetchedAt < SHARED_LIST_FRESHNESS_MS
-      )
-        return legacy.data.snapshot;
-    }
-    if (
       state.value.snapshot &&
       Date.now() - state.value.fetchedAt < SHARED_LIST_FRESHNESS_MS &&
       (!forceRefresh || state.value.fetchedAt >= requestedAt)
@@ -90,12 +72,13 @@ export async function letterboxdSnapshot(
       continue;
     }
     try {
-      await writeJson(
-        key,
-        { ...state.value, leaseId: id, leaseUntil: Date.now() + 10 * 60_000 },
-        { etag: state.etag },
-      );
-      state = await load();
+      const leased = {
+        ...state.value,
+        leaseId: id,
+        leaseUntil: Date.now() + 10 * 60_000,
+      };
+      const etag = await writeJson(key, leased, { etag: state.etag });
+      state = etag ? { value: leased, etag } : await load();
       if (state.value.leaseId !== id) throw unreadable();
       break;
     } catch (error) {

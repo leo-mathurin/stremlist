@@ -555,7 +555,7 @@ test("a merged Source list without its Connection says so and offers to connect"
   await expect(
     screen.getByRole("button", "Connect Trakt for IMDb Watchlist"),
   ).toBeVisible();
-  await expect(notConnected).toHaveCount(2);
+  await expect(notConnected).toHaveCount(1);
   await openSettings(screen, "IMDb Watchlist");
   await expect(notConnected).toHaveCount(2);
 
@@ -633,7 +633,9 @@ test("a merged List previews all its Source lists and names the one it cannot re
   await expect(screen.getByText("The Godfather")).toBeVisible();
   expect(requests).toEqual([
     {
+      firstTitles: true,
       accountKey: accountId,
+      posterLookup: null,
       provider: "imdb",
       sourceRef: imdbUser,
       mergedSources: [{ provider: "imdb", sourceRef: "ls99123456" }],

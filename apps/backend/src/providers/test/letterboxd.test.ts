@@ -120,7 +120,7 @@ describe("Letterboxd public reads", () => {
   });
 
   it.each([0, 1])(
-    "defers a failed film and unread films without negative cache rows (failure at %i)",
+    "a background read defers a failed film and unread films without negative cache rows (failure at %i)",
     async (failedAt) => {
       const entries = Array.from({ length: 3 }, (_, index) => ({
         externalIds: {
@@ -136,7 +136,9 @@ describe("Letterboxd public reads", () => {
         if (!id) throw new Error("Unexpected film URL");
         return new HttpResponse(letterboxdFilmPage(`tt${id}`));
       });
-      const pending = resolveEntries(letterboxdProvider, entries);
+      const pending = withReadPriority("background", () =>
+        resolveEntries(letterboxdProvider, entries),
+      );
       const result = await untilSettled(pending);
       expect(result.resolved).toHaveLength(failedAt);
       expect(result.deferred).toBe(3 - failedAt);
@@ -325,14 +327,14 @@ describe("Letterboxd public reads", () => {
     const path = "/alice/watchlist/";
     const url = `${LETTERBOXD}${path}`;
     const pageKey = `${createHash("sha256").update(path).digest("hex")}.json`;
-    const legacyKey = `providers/letterboxd/pages-v1/${pageKey}`;
+    const storedKey = `providers/letterboxd/pages-v2/${pageKey}`;
     const oldSnapshot = {
       films: [{ uid: "film:1", slug: "film-1", title: "Film 1" }],
       complete: true,
       title: "A list",
     };
     r2Objects.set(
-      legacyKey,
+      storedKey,
       JSON.stringify({
         snapshot: oldSnapshot,
         fetchedAt: Date.now(),
@@ -343,6 +345,7 @@ describe("Letterboxd public reads", () => {
     const cached = await letterboxdProvider.fetchSource(ref, context);
     expect(cached.entries.map((entry) => entry.title)).toEqual(["Film 1"]);
     expect(letterboxd.urls).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
 
     letterboxd.fail(url, 503);
     const forceRefresh = { ...context, forceRefresh: true };
@@ -373,10 +376,10 @@ describe("Letterboxd public reads", () => {
       `${LETTERBOXD}/film/film:2/`,
     ]);
     expect(letterboxd.urls).toEqual([url, url, url, url]);
-    expect(stored(legacyKey).snapshot).toEqual(oldSnapshot);
-    expect(
-      stored(`providers/letterboxd/pages-v2/${pageKey}`).snapshot?.films[0],
-    ).toMatchObject({ uid: "film:2", slug: "film:2" });
+    expect(stored(storedKey).snapshot?.films[0]).toMatchObject({
+      uid: "film:2",
+      slug: "film:2",
+    });
   });
 
   it.each([200, 503])(

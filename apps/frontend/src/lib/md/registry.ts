@@ -11,6 +11,8 @@ import {
   TROUBLESHOOTING,
 } from "../../content/home";
 import { LEGAL_SECTIONS, LEGAL_UPDATED } from "../../content/terms";
+import { PAGE_HEADS, normalizedPath } from "../../content/page-heads";
+import type { PageHead } from "../../content/page-heads";
 import { SITE, absoluteUrl } from "../../content/site";
 import { date, heading, link, list, table, text } from "./format";
 
@@ -18,12 +20,9 @@ interface RenderContext {
   userCount: number | null;
 }
 
-interface MarkdownPage {
+interface MarkdownPage extends PageHead {
   path: string;
   title: string;
-  seoTitle: string;
-  description: string;
-  summary: string;
   updated: string;
   section: "Core pages" | "Optional";
   render: (context: RenderContext) => string;
@@ -146,35 +145,25 @@ function changelog() {
 
 const pages: readonly MarkdownPage[] = [
   {
+    ...PAGE_HEADS["/"],
     path: "/",
     title: HOME.title,
-    seoTitle: SITE.title,
-    description: SITE.description,
-    summary: `${SITE.description} Paste public list links or connect a Trakt, Simkl, MDBList, Bingers or Plex account to create catalogs in Stremio.`,
     updated: "2026-11-09",
     section: "Core pages",
     render: home,
   },
   {
+    ...PAGE_HEADS["/changelog"],
     path: "/changelog",
     title: "Changelog",
-    seoTitle: `Changelog - ${SITE.name}`,
-    description:
-      "See what's new in Stremlist. A history of updates and improvements to the Stremio addon for your watchlists and lists.",
-    summary:
-      "A dated history of Stremlist releases, features, fixes and performance improvements.",
     updated: date(VERSIONS[0].date),
     section: "Core pages",
     render: changelog,
   },
   {
+    ...PAGE_HEADS["/terms"],
     path: "/terms",
     title: "Terms and privacy",
-    seoTitle: `Terms & Privacy - ${SITE.name}`,
-    description:
-      "Terms of service and privacy policy for Stremlist, the free Stremio addon for your watchlists and lists.",
-    summary:
-      "Terms of service and privacy policy for Stremlist, the free Stremio addon for your watchlists and lists.",
     updated: LEGAL_UPDATED,
     section: "Optional",
     render: terms,
@@ -185,12 +174,8 @@ export function listMarkdownRoutes() {
   return pages;
 }
 
-export function markdownPath(path: string) {
-  return path === "/" ? "/index.md" : `${path}.md`;
-}
-
 export function getMarkdownPage(path: string) {
-  const normalized = path === "/" ? path : path.replace(/\/$/, "");
+  const normalized = normalizedPath(path);
   return pages.find((page) => page.path === normalized);
 }
 

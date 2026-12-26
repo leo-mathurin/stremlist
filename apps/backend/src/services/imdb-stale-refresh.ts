@@ -2,6 +2,7 @@ import type { SourceId } from "@stremlist/shared/providers";
 import PQueue from "p-queue";
 import { scheduleBackgroundTask } from "../lib/background";
 import { isProviderEnabled } from "../providers/kill-switch";
+import { readQueue, withReadPriority } from "../providers/read-priority";
 import type { ProviderAdapter } from "../providers/types";
 import { SourceUnavailableError } from "../providers/types";
 
@@ -23,7 +24,16 @@ export const IMDB_BACKGROUND_REFRESH_CONCURRENCY = 2;
 /** Maximum distinct IMDb refreshes queued in the background per instance. */
 export const IMDB_BACKGROUND_REFRESH_MAX_PENDING = 16;
 
-type PublicImdbValidation =
+/**
+ * How long a visit waits for the visibility check when its saved copy may be
+ * served without the answer. A later visit starts its own check instead of
+ * joining one this old.
+ */
+export const IMDB_VISIBILITY_WAIT_MS = 2_500;
+
+const VALIDATION_TIMEOUT_MS = 15_000;
+
+export type PublicImdbValidation =
   | { status: "public" }
   | { status: "revoked"; reason: "private" | "not_found" }
   | { status: "unavailable"; error: unknown };
@@ -41,7 +51,10 @@ interface ScheduledRefresh {
   runController: AbortController;
 }
 
-const inFlightValidations = new Map<string, Promise<PublicImdbValidation>>();
+const inFlightValidations = new Map<
+  string,
+  { check: Promise<PublicImdbValidation>; startedAt: number }
+>();
 const scheduled = new Map<string, ScheduledRefresh>();
 let queue = new PQueue({ concurrency: IMDB_BACKGROUND_REFRESH_CONCURRENCY });
 
@@ -78,13 +91,20 @@ export function revalidatePublicImdbSource(
   sourceRef: string,
 ) {
   const existing = inFlightValidations.get(sourceRef);
-  if (existing) return existing;
+  if (existing && Date.now() - existing.startedAt < IMDB_VISIBILITY_WAIT_MS) {
+    return existing.check;
+  }
 
   const pending = (async () => {
     try {
-      const validation = await adapter.validateSource(sourceRef, {
-        connection: null,
-      });
+      const validation = await withReadPriority(
+        "interactive",
+        () => adapter.validateSource(sourceRef, { connection: null }),
+        readQueue(
+          { maxWaitMs: VALIDATION_TIMEOUT_MS },
+          AbortSignal.timeout(VALIDATION_TIMEOUT_MS),
+        ),
+      );
       if (validation.ok)
         return { status: "public" } satisfies PublicImdbValidation;
       if (
@@ -116,12 +136,15 @@ export function revalidatePublicImdbSource(
       return { status: "unavailable", error } satisfies PublicImdbValidation;
     }
   })().finally(() => {
-    if (inFlightValidations.get(sourceRef) === pending) {
+    if (inFlightValidations.get(sourceRef)?.check === pending) {
       inFlightValidations.delete(sourceRef);
     }
   });
 
-  inFlightValidations.set(sourceRef, pending);
+  inFlightValidations.set(sourceRef, {
+    check: pending,
+    startedAt: Date.now(),
+  });
   return pending;
 }
 

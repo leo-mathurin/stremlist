@@ -9,6 +9,7 @@ import { HttpError } from "../http";
 import { oldestFirst } from "../listing";
 import type {
   ConnectionAccess,
+  ProviderContext,
   SourceSnapshot,
   SourceValidation,
 } from "../types";
@@ -244,12 +245,22 @@ async function listedEntries(
   path: string,
   connection: ConnectionAccess | null,
   options: TraktReadOptions,
+  onFirstEntries?: ProviderContext["onFirstEntries"],
 ) {
   const { items, complete, visitorCapped } = await traktGetAll(
     path,
     traktItemSchema,
     connection,
-    { ...options, maxItems: MAX_SOURCE_ITEMS },
+    {
+      ...options,
+      maxItems: MAX_SOURCE_ITEMS,
+      onFirstPage: (page) => {
+        onFirstEntries?.(
+          uniqueEntries(newestRows(page, (item) => item.listed_at).entries),
+          "oldest",
+        );
+      },
+    },
   );
   return newestRows(items, (item) => item.listed_at, complete, visitorCapped);
 }
@@ -530,7 +541,7 @@ function ratingsEntries(
 
 export async function readSource(
   source: TraktSource,
-  ctx: { connection: ConnectionAccess | null },
+  ctx: Pick<ProviderContext, "connection" | "onFirstEntries">,
 ) {
   const connection = requireConnection(source, ctx.connection);
   const options = { publicFallback: !isPersonal(source) };
@@ -542,6 +553,7 @@ export async function readSource(
           `${userPath(source.user)}/watchlist?sort_by=added&sort_how=asc`,
           connection,
           options,
+          ctx.onFirstEntries,
         );
         break;
       case "favorites":
@@ -549,6 +561,7 @@ export async function readSource(
           `${userPath(source.user)}/favorites?sort_by=added&sort_how=asc`,
           connection,
           options,
+          ctx.onFirstEntries,
         );
         break;
       case "ratings":
@@ -560,6 +573,7 @@ export async function readSource(
           `${listPath(source)}/items?sort_by=added&sort_how=asc`,
           connection,
           options,
+          ctx.onFirstEntries,
         );
         break;
       case "smart_list":

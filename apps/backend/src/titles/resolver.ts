@@ -1,17 +1,21 @@
 import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
+import { shareBatchSlots } from "../lib/concurrency";
 import { LruCache } from "../lib/lru";
 import { supabase } from "../lib/supabase";
 import { isProviderEnabled } from "../providers/kill-switch";
+import { currentReadPriority, withFreeSlots } from "../providers/read-priority";
 import type {
   ProviderAdapter,
   ResolutionKey,
   SourceEntry,
 } from "../providers/types";
+import { SourceBusyError } from "../providers/types";
 
 const UNRESOLVED_RETRY_MS = 24 * 60 * 60_000;
 const MAX_STRATEGY_ENTRIES_PER_REFRESH = 300;
 const CACHE_QUERY_CHUNK = 200;
-const STRATEGY_CHUNK = 50;
+export const STRATEGY_CHUNK = 50;
+const cacheBatches = shareBatchSlots({ perRead: 6, extraSlots: 10 });
 
 const resolvedIds = new LruCache<string, string>({
   maxEntries: 100_000,
@@ -33,6 +37,12 @@ interface ResolvedEntry {
 interface ResolveOptions {
   /** Stop starting new chunks after this long; the rest waits for a refresh. */
   budgetMs: number;
+  /**
+   * Only this many first entries must be resolved. The others share their
+   * requests to the ID services, never cause one, and stay open for a later
+   * read otherwise.
+   */
+  needed?: number;
 }
 
 interface ResolutionResult {
@@ -59,33 +69,48 @@ async function readCache(keys: ResolutionKey[]) {
     else byNamespace.set(key.namespace, [key.externalId]);
   }
 
-  const rows = new Map<string, CacheRow>();
+  const batches: { namespace: string; externalIds: string[] }[] = [];
   for (const [namespace, externalIds] of byNamespace) {
     const unique = [...new Set(externalIds)];
     if (unique.length > CACHE_QUERY_CHUNK) unique.sort();
-    let size = Math.min(CACHE_QUERY_CHUNK, unique.length);
-    for (let start = 0; start < unique.length;) {
-      const { data, error, status } = await supabase
-        .from("title_id_map")
-        .select("external_id, imdb_id, retry_after")
-        .eq("namespace", namespace)
-        .in("external_id", unique.slice(start, start + size));
-      if (status === 414 && size > 1) {
-        size = Math.floor(size / 2);
-        continue;
-      }
-      if (error) {
-        console.error("Failed to read the title ID cache:", error.message);
-      } else {
-        for (const row of data) {
-          const id = cacheKey({ namespace, externalId: row.external_id });
-          rows.set(id, row);
-          if (row.imdb_id) resolvedIds.set(id, row.imdb_id);
-        }
-      }
-      start += size;
+    for (let start = 0; start < unique.length; start += CACHE_QUERY_CHUNK) {
+      batches.push({
+        namespace,
+        externalIds: unique.slice(start, start + CACHE_QUERY_CHUNK),
+      });
     }
   }
+
+  const rows = new Map<string, CacheRow>();
+  let acceptedSize = CACHE_QUERY_CHUNK;
+  await cacheBatches.run(
+    batches,
+    async ([{ namespace, externalIds }]) => {
+      for (let start = 0; start < externalIds.length;) {
+        const ids = externalIds.slice(start, start + acceptedSize);
+        const { data, error, status } = await supabase
+          .from("title_id_map")
+          .select("external_id, imdb_id, retry_after")
+          .eq("namespace", namespace)
+          .in("external_id", ids);
+        if (status === 414 && ids.length > 1) {
+          acceptedSize = Math.min(acceptedSize, Math.floor(ids.length / 2));
+          continue;
+        }
+        if (error) {
+          console.error("Failed to read the title ID cache:", error.message);
+        } else {
+          for (const row of data) {
+            const id = cacheKey({ namespace, externalId: row.external_id });
+            rows.set(id, row);
+            if (row.imdb_id) resolvedIds.set(id, row.imdb_id);
+          }
+        }
+        start += ids.length;
+      }
+    },
+    { priority: currentReadPriority() },
+  );
   return rows;
 }
 
@@ -168,6 +193,7 @@ export async function resolveEntries(
     }
   }
 
+  const needed = options.needed ?? entries.length;
   const startedAt = Date.now();
   const capped =
     options.budgetMs <= 0
@@ -189,30 +215,56 @@ export async function resolveEntries(
         1,
         Math.min(STRATEGY_CHUNK, strategy.batchSize ?? STRATEGY_CHUNK),
       );
-      for (let offset = 0; offset < remaining.length; offset += chunkSize) {
-        if (Date.now() - startedAt > options.budgetMs) {
-          for (const { index } of remaining.slice(offset)) retry.add(index);
+      let parallel =
+        currentReadPriority() === "interactive"
+          ? (strategy.parallelBatches ?? 1)
+          : 1;
+      let waiting = remaining;
+      while (waiting.length > 0) {
+        const outOfTime = Date.now() - startedAt > options.budgetMs;
+        if (outOfTime || waiting[0].index >= needed) {
+          for (const { index } of waiting) retry.add(index);
           break;
         }
-        const chunk = remaining.slice(offset, offset + chunkSize);
-        try {
-          const found = await strategy.resolve(
-            chunk.map(({ index }) => entries[index]),
-          );
-          for (const [position, imdbId] of found) {
-            const item = position >= 0 ? chunk.at(position) : undefined;
-            if (!item) continue;
-            if (imdbId === null) retry.add(item.index);
-            else if (IMDB_TITLE_ID_PATTERN.test(imdbId)) {
-              results.set(item.index, { imdbId, strategy: strategy.name });
+        const chunks = Array.from({ length: parallel }, (_, position) =>
+          waiting.slice(position * chunkSize, (position + 1) * chunkSize),
+        ).filter((chunk) => chunk.length > 0 && chunk[0].index < needed);
+        waiting = waiting.slice(chunks.length * chunkSize);
+        const reads = await Promise.allSettled(
+          chunks.map((chunk, position) => {
+            const read = async () =>
+              strategy.resolve(chunk.map(({ index }) => entries[index]));
+            return position === 0 ? read() : withFreeSlots(read);
+          }),
+        );
+        const noSlot: typeof remaining = [];
+        let failed = false;
+        for (const [position, chunk] of chunks.entries()) {
+          const read = reads[position];
+          if (read.status === "fulfilled") {
+            for (const [offset, imdbId] of read.value) {
+              const item = offset >= 0 ? chunk.at(offset) : undefined;
+              if (!item) continue;
+              if (imdbId === null) retry.add(item.index);
+              else if (IMDB_TITLE_ID_PATTERN.test(imdbId)) {
+                results.set(item.index, { imdbId, strategy: strategy.name });
+              }
             }
+          } else if (position > 0 && read.reason instanceof SourceBusyError) {
+            noSlot.push(...chunk);
+          } else {
+            failed = true;
+            console.error(
+              `ID resolver strategy ${strategy.name} failed:`,
+              read.reason instanceof Error ? read.reason.message : read.reason,
+            );
+            for (const { index } of chunk) retry.add(index);
           }
-        } catch (error) {
-          console.error(
-            `ID resolver strategy ${strategy.name} failed:`,
-            error instanceof Error ? error.message : error,
-          );
-          for (const { index } of remaining.slice(offset)) retry.add(index);
+        }
+        waiting = [...noSlot, ...waiting];
+        if (noSlot.length > 0) parallel = 1;
+        if (failed) {
+          for (const { index } of waiting) retry.add(index);
           break;
         }
       }

@@ -1,3 +1,4 @@
+import { scheduleBackgroundTask } from "../lib/background";
 import { parseSourceLink } from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
 import { createHash } from "node:crypto";
@@ -28,7 +29,11 @@ import {
   requestDetails,
 } from "./letterboxd-request-log";
 import type { LetterboxdRequestDetails } from "./letterboxd-request-log";
-import { currentReadQueue } from "./read-priority";
+import {
+  currentReadPriority,
+  currentReadQueue,
+  withFreeSlots,
+} from "./read-priority";
 import type {
   ProviderAdapter,
   ProviderContext,
@@ -44,6 +49,7 @@ const MEMBER_PAGE =
   /^https:\/\/letterboxd\.com\/[a-z0-9_]{1,40}\/(?:films|diary|likes\/films|list\/[^/]+\/share)\//;
 const MAX_PAGES = 100;
 const PAGE_ESTIMATE_MS = 400;
+const PARALLEL_READS = 6;
 type PageRead =
   | { ok: true; html: string; parsed: ReturnType<typeof parseLetterboxdPage> }
   | {
@@ -420,10 +426,49 @@ async function readPage(
         ...(parsed.pages ? { pages: parsed.pages } : {}),
       };
     },
-    { forceRefresh, legacyKey: `providers/letterboxd/pages-v1/${pageKey}` },
+    { forceRefresh },
   );
   if (firstRequest && !tookTurn) await assertLetterboxdNotHalted();
   return snapshot;
+}
+
+function pagesAhead(base: string, lastPage: number, forceRefresh?: boolean) {
+  const signal = currentReadQueue().refreshSignal;
+  const started = new Map<number, ReturnType<typeof readWithFreeSlot>>();
+  let next = 2;
+  let stopped = currentReadPriority() === "background";
+
+  async function readWithFreeSlot(page: number) {
+    try {
+      const snapshot = await withFreeSlots(() =>
+        readPage(base, page, { forceRefresh }),
+      );
+      return { snapshot };
+    } catch (error) {
+      stopped = true;
+      return { error };
+    }
+  }
+
+  return async (page: number) => {
+    signal?.throwIfAborted();
+    while (
+      !stopped &&
+      next <= lastPage &&
+      next < page + PARALLEL_READS &&
+      next >= page
+    ) {
+      const read = readWithFreeSlot(next);
+      scheduleBackgroundTask(() => read);
+      started.set(next, read);
+      next += 1;
+    }
+    const read = await started.get(page);
+    started.delete(page);
+    if (!read || read.error instanceof LetterboxdBusyError) return null;
+    if (read.snapshot) return read.snapshot;
+    throw read.error;
+  };
 }
 
 async function readFirstPage(ref: string, forceRefresh = false) {
@@ -462,6 +507,7 @@ async function fetchSource(ref: string, ctx: ProviderContext) {
   let complete = false;
   let interrupted = false;
   let pages: number | null = null;
+  let readAhead: ReturnType<typeof pagesAhead> | undefined;
   for (let page = 1; page <= MAX_PAGES; page++) {
     const rest =
       pages === null ? 0 : Math.max(0, Math.min(pages, MAX_PAGES) - page);
@@ -471,11 +517,19 @@ async function fetchSource(ref: string, ctx: ProviderContext) {
         const first = await readFirstPage(ref, ctx.forceRefresh);
         base = sourcePath(first.ref);
         result = first.page;
+        if (result.pages && !result.complete)
+          readAhead = pagesAhead(
+            base,
+            Math.min(result.pages, MAX_PAGES),
+            ctx.forceRefresh,
+          );
       } else
-        result = await readPage(base, page, {
-          forceRefresh: ctx.forceRefresh,
-          restMs: rest * PAGE_ESTIMATE_MS,
-        });
+        result =
+          (await readAhead?.(page)) ??
+          (await readPage(base, page, {
+            forceRefresh: ctx.forceRefresh,
+            restMs: rest * PAGE_ESTIMATE_MS,
+          }));
     } catch (error) {
       if (
         page > 1 &&
@@ -511,6 +565,12 @@ async function fetchSource(ref: string, ctx: ProviderContext) {
       complete = true;
       break;
     }
+    if (page === 1 && !diary) {
+      const first = [...films.values()].map(toEntry);
+      if (ref.endsWith("/watchlist"))
+        ctx.onFirstEntries?.(first.reverse(), "newest");
+      else ctx.onFirstEntries?.(first, "oldest");
+    }
   }
   const ordered = [...films.values()];
   if (diary)
@@ -529,6 +589,7 @@ const filmLinksStrategy: ResolverStrategy = {
   name: "letterboxd-film-links",
   provider: "letterboxd",
   batchSize: 1,
+  parallelBatches: PARALLEL_READS,
   async resolve(entries) {
     const found = new Map<number, string>();
     for (const [index, entry] of entries.entries()) {
