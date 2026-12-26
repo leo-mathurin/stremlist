@@ -1,9 +1,6 @@
 -- Run with psql -v ON_ERROR_STOP=1 against a migrated local database.
 BEGIN;
 
-INSERT INTO public.accounts (id, legacy_imdb_user_id)
-VALUES ('sl_oauthlegacy000000000000', 'ur7100001');
-
 DO $$
 BEGIN
   -- A pending authorization needs the hash of its browser key.

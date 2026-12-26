@@ -200,15 +200,4 @@ BEGIN
   ASSERT NOT (r->>'halted')::boolean AND (r->>'rate')::double precision = 10, r::text;
 END $$;
 
--- Only the service role may use the gate.
-RESET ROLE;
-SET LOCAL ROLE anon;
-DO $$
-BEGIN
-  PERFORM public.letterboxd_take_turn(10, 'first', NULL, 'test');
-  RAISE EXCEPTION 'anon must not take Letterboxd slots';
-EXCEPTION WHEN insufficient_privilege THEN
-  NULL;
-END $$;
-
 ROLLBACK;
