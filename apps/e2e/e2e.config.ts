@@ -8,7 +8,11 @@ const replayOnly = !!process.env.CI;
 export default {
   projectId: "stremlist-ui",
   tests: "toolkit/**/*.e2e.ts",
-  workers: 1,
+  /**
+   * Each test has its own browser context and answers its own API requests,
+   * so tests can run in parallel. Four workers overload a 4-core CI runner.
+   */
+  workers: 2,
   retries: 0,
   timeout: 180_000,
   agents: {
@@ -36,7 +40,7 @@ export default {
           executable: "bun",
           args: [
             "run",
-            "dev:app",
+            "preview:toolkit",
             "--host",
             "127.0.0.1",
             "--port",
@@ -44,6 +48,7 @@ export default {
             "--strictPort",
           ],
           cwd: "../frontend",
+          startupTimeout: 60_000,
           env: { VITE_BACKEND_URL: "http://127.0.0.1:4314" },
         },
       },

@@ -38,6 +38,7 @@ export const SAVE_NEW = "Save";
 /** Open the Quick add row of `provider`, unless it is already open. */
 export async function openQuickAdd(screen: Screen, provider: ProviderId) {
   const row = screen.getByTestId(`quick-add-${provider}`);
+  await expect(row).toBeVisible();
   if ((await row.getAttribute("aria-expanded")) !== "true") await row.tap();
 }
 
