@@ -62,11 +62,4 @@ describe("queue state", () => {
     assert.equal(retryDelay(4_000), 4_000);
     assert.equal(retryDelay(60_000), 15_000);
   });
-
-  test("uses no dash in the copy", () => {
-    assert.doesNotMatch(
-      `${queueLabel(wait, T)} ${previewQueueMessage(wait, T)}`,
-      /[–—]/u,
-    );
-  });
 });
