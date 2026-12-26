@@ -42,12 +42,19 @@ export async function installAddon(page: Page, manifestUrl: string) {
   ).toBeVisible();
 }
 
-/** Uninstall the addon from the Addons page, confirming in the modal. */
+/**
+ * Uninstall the addon from the Addons page, confirming in the modal.
+ * Stremio adds a Configure button when the manifest arrives, which moves
+ * Uninstall: a click at its old position opens the configure page instead.
+ * So send the click to the button itself. Resolves once Stremio no longer
+ * lists the addon.
+ */
 export async function uninstallAddon(page: Page, manifestUrl: string) {
   await page.goto(addonsDeepLink(manifestUrl));
   const uninstallButton = addonDialogButton(page, "Uninstall");
   await expect(uninstallButton).toBeVisible();
-  await uninstallButton.click();
+  await uninstallButton.dispatchEvent("click");
+  await expect(page.getByText("Stremlist", { exact: true })).toHaveCount(0);
 }
 
 /**

@@ -8,6 +8,7 @@ import {
   addonDialogButton,
   addonsDeepLink,
   installAddon,
+  uninstallAddon,
 } from "../helpers/stremio.js";
 import { PUBLIC_USER } from "../helpers/test-data.js";
 
@@ -23,9 +24,7 @@ test(
 
     await page.goto(addonsDeepLink(manifestUrl));
     await page.reload();
-    const uninstall = addonDialogButton(page, "Uninstall");
-    await expect(uninstall).toBeVisible();
-    await uninstall.click();
+    await uninstallAddon(page, manifestUrl);
 
     await page.goto(addonsDeepLink(manifestUrl));
     await page.reload();
