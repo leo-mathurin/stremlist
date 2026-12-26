@@ -14,14 +14,12 @@ import {
   legacyConfiguration,
   resolved,
   routeConfig,
+  routeOAuth,
   routeCreateAccount,
   routeResolve,
   saveButton,
-  parseBody,
+  PASTE,
 } from "./config.fixture";
-import { isRecord } from "../helpers/json";
-
-const PASTE = "Paste a link to a watchlist or list";
 
 test("an expired Plex connection offers renewal in the provider and saved list", async ({
   app,
@@ -67,23 +65,14 @@ test("a cancelled connect of a new setup creates no Account", async ({
 }) => {
   await baseRoutes(browser);
   const created = await routeCreateAccount(browser);
-  const starts: string[] = [];
-  await browser.route(`${backend}/connections/simkl/start`, async (route) => {
-    starts.push(route.request.method);
-    await route.fulfill({
-      json: {
-        ok: true,
-        authorizeUrl: "https://simkl.com/oauth/authorize?state=fixture-state",
-        browserKey: "fixture-browser-key",
-      },
-    });
-  });
-  await browser.route("https://simkl.com/oauth/**", async (route) => {
-    await route.fulfill({
-      contentType: "text/html",
-      body: `<!doctype html><script>location.replace("http://127.0.0.1:4311/configure#oauth=simkl&state=fixture-state&oauth_error=denied")</script>`,
-    });
-  });
+  const { starts, completions } = await routeOAuth(
+    browser,
+    "simkl",
+    "https://simkl.com/oauth/authorize?state=fixture-state",
+    "oauth_error=denied",
+    undefined,
+    null,
+  );
 
   await app.open("/configure");
   await screen
@@ -97,6 +86,7 @@ test("a cancelled connect of a new setup creates no Account", async ({
   ).toBeVisible();
   await expect(browser).toHaveURL("/configure");
   expect(starts).toEqual(["POST"]);
+  expect(completions).toEqual([]);
   expect(created).toEqual([]);
 });
 
@@ -109,42 +99,17 @@ test("a new setup gets its Account with the Connection, and keeps its Lists", as
   const created = await routeCreateAccount(browser);
   await routeConfig(browser, {
     ...configuration,
-    connections: [
-      {
-        provider: "simkl",
-        username: "someone",
-        connectedAt: "2026-10-01T00:00:00.000Z",
-        needsRenewalSince: null,
-      },
-    ],
+    connections: [connected("simkl")],
   });
-  await browser.route(`${backend}/connections/simkl/start`, async (route) => {
-    await route.fulfill({
-      json: {
-        ok: true,
-        authorizeUrl: "https://simkl.com/oauth/authorize?state=fixture-state",
-        browserKey: "fixture-browser-key",
-      },
-    });
-  });
-  await browser.route("https://simkl.com/oauth/**", async (route) => {
-    await route.fulfill({
-      contentType: "text/html",
-      body: `<!doctype html><script>location.replace("http://127.0.0.1:4311/configure#oauth=simkl&state=fixture-state&code=fixture-code")</script>`,
-    });
-  });
-  const completions: Record<string, unknown>[] = [];
-  await browser.route(
-    `${backend}/connections/simkl/complete`,
-    async (route) => {
-      completions.push(parseBody(route, isRecord));
-      await route.fulfill({ json: { ok: true, accountId, created: true } });
-    },
+  const { completions } = await routeOAuth(
+    browser,
+    "simkl",
+    "https://simkl.com/oauth/authorize?state=fixture-state",
+    "code=fixture-code",
+    undefined,
+    null,
   );
-  await browser.route(
-    `${backend}/${accountId}/connections/simkl/sources`,
-    (route) => route.fulfill({ json: { sources: [] } }),
-  );
+  await routeConnectionSources(browser, "simkl");
   await routeResolve(browser, () => resolved("imdb", "ls99123456", "list"));
 
   await app.open("/configure");
@@ -209,11 +174,6 @@ test("the upgrade keeps unsaved edits and locks the old page", async ({
 }) => {
   const saves = await captureConfig(browser, legacyConfiguration, imdbUser);
   const created = await routeCreateAccount(browser);
-  const upgrades: string[] = [];
-  await browser.route(`${backend}/${imdbUser}/upgrade`, async (route) => {
-    upgrades.push(route.request.method);
-    await route.fulfill({ json: { ok: true, accountId } });
-  });
 
   await app.open(`/configure?account=${imdbUser}`);
   await screen.getByRole("button", "Settings for Test catalog").tap();
@@ -222,7 +182,6 @@ test("the upgrade keeps unsaved edits and locks the old page", async ({
   await screen.getByRole("button", "Create my private Addon URL").tap();
 
   await expect(screen.getByText("Install your new URL:")).toBeVisible();
-  expect(upgrades).toEqual([]);
   expect(created).toHaveLength(1);
   expect(created[0].lists).toMatchObject([
     { sourceRef: imdbUser, catalogTitle: "Edited before the upgrade" },

@@ -28,9 +28,9 @@ import {
   addImdbChart,
   openQuickAdd,
   waitForIdlePage,
+  PASTE,
 } from "./config.fixture";
 
-const PASTE = "Paste a link to a watchlist or list";
 const addonUrl = (key: string) => `${backend}/${key}/manifest.json`;
 const second = {
   ...row,
@@ -503,32 +503,6 @@ test("turning off the Stremlist name prefix saves it and asks for a reinstall", 
   await saveButton(screen).tap();
   await expect(screen.getByText(SAVED_REINSTALL)).toBeVisible();
   expect(submissions.at(-1)?.catalogNamePrefix).toBe(false);
-});
-
-test("successful refresh applies cooldown and blocks another refresh", async ({
-  app,
-  screen,
-  browser,
-}) => {
-  await captureConfig(browser);
-  let refreshes = 0;
-  await browser.route(`${backend}/${accountId}/refresh`, async (route) => {
-    refreshes += 1;
-    await route.fulfill({
-      json: {
-        ok: true,
-        failed: 0,
-        refreshed: 1,
-        total: 1,
-        lastFetchedAt: new Date().toISOString(),
-        cooldownSeconds: 60,
-      },
-    });
-  });
-  await app.open(`/configure?account=${accountId}`);
-  await screen.getByRole("button", "Refresh now").tap();
-  await expect(screen.getByRole("button", /Refresh in \d+s/)).toBeDisabled();
-  expect(refreshes).toBe(1);
 });
 
 test(

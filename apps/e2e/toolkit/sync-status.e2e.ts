@@ -19,8 +19,6 @@ import {
   fitConfigurePage,
   imdbUser,
   legacyConfiguration,
-  parseBody,
-  isPreviewRequest,
   previewOf,
   row,
   saveButton,
@@ -30,9 +28,9 @@ import {
   ago,
   routeConnectStart,
   routeConnectionSources,
+  routePreview,
   addImdbChart,
 } from "./config.fixture";
-import type { PreviewRequest } from "./config.fixture";
 
 const ids = {
   synced: row.id,
@@ -378,26 +376,16 @@ test("a Connection that works again clears the renewal state after a poll", asyn
   browser,
   screen,
 }) => {
-  await baseRoutes(browser);
-  await browser.route(`${backend}/${accountId}/config`, async (route) => {
-    await route.fulfill({
-      json: toJson({
-        ...configuration,
-        lists: [row, traktWatchlist],
-        syncStatus: {
-          ...configuration.syncStatus,
-          [ids.trakt]: [
-            failing(
-              "trakt",
-              "me/watchlist",
-              "needs_connection",
-              ago(2 * MINUTE),
-            ),
-          ],
-        },
-        connections: [traktConnection],
-      }),
-    });
+  await captureConfig(browser, {
+    ...configuration,
+    lists: [row, traktWatchlist],
+    syncStatus: {
+      ...configuration.syncStatus,
+      [ids.trakt]: [
+        failing("trakt", "me/watchlist", "needs_connection", ago(2 * MINUTE)),
+      ],
+    },
+    connections: [traktConnection],
   });
   await routeSyncStatus(browser, () => ({
     syncStatus: {
@@ -658,19 +646,10 @@ test("an open preview is read again when a refresh finds its Connection refused"
     connections: [traktConnection],
   });
   await routeConnectionSources(browser);
-  const previews: PreviewRequest[] = [];
   let refused = false;
-  await browser.route(`${backend}/lists/preview`, async (route) => {
-    const request = parseBody(route, isPreviewRequest);
-    previews.push(request);
-    await route.fulfill({
-      json: toJson(
-        refused
-          ? { ok: false, reason: "needs_connection" }
-          : previewOf(request),
-      ),
-    });
-  });
+  const previews = await routePreview(browser, (request) =>
+    refused ? { ok: false, reason: "needs_connection" } : previewOf(request),
+  );
   const polls = await routeSyncStatus(browser, () => {
     refused = true;
     return {

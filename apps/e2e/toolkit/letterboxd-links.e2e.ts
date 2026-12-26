@@ -6,9 +6,8 @@ import {
   routeResolve,
   saveButton,
   SAVE_NEW,
+  PASTE,
 } from "./config.fixture";
-
-const PASTE = "Paste a link to a watchlist or list";
 
 const missing = [
   {

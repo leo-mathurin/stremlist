@@ -37,9 +37,9 @@ import {
   routePreview,
   addImdbChart,
   openQuickAdd,
+  PASTE,
 } from "./config.fixture";
 
-const PASTE = "Paste a link to a watchlist or list";
 const MERGE = "Merge another list into this one";
 const NO_DATES =
   "Date added sorting is off: Top 250 Movies does not give the date when each title was added.";

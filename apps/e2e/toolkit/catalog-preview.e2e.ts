@@ -29,9 +29,9 @@ import {
   toJson,
   routeConnectionSources,
   routePreview,
+  PASTE,
 } from "./config.fixture";
 
-const PASTE = "Paste a link to a watchlist or list";
 const NEEDS_REINSTALL = "These changes need a reinstall.";
 const LIST_LINK = "https://www.imdb.com/list/ls99887766/";
 const IMDB_REQUEST = {
@@ -314,15 +314,12 @@ test("the preview shows a loading state, then every Catalog with its empty hints
   screen,
 }) => {
   const submissions = await captureConfig(browser);
-  let release = () => {};
-  const firstAnswer = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const firstAnswer = Promise.withResolvers<void>();
   const requests: PreviewRequest[] = [];
   await browser.route(`${backend}/lists/preview`, async (route) => {
     const request = parseBody(route, isPreviewRequest);
     requests.push(request);
-    if (requests.length === 1) await firstAnswer;
+    if (requests.length === 1) await firstAnswer.promise;
     const filtered = request.catalogSettings?.decade !== undefined;
     await route.fulfill({
       json: toJson(
@@ -342,7 +339,7 @@ test("the preview shows a loading state, then every Catalog with its empty hints
   await screen.getByRole("button", "Preview Test catalog").tap();
   await expect(screen.getByText(LOADING)).toBeVisible();
   await expect(screen.getByText("The Godfather")).not.toBeVisible();
-  release();
+  firstAnswer.resolve();
 
   await expect(
     screen.getByRole("heading", /^Movies\s*30 titles$/),
