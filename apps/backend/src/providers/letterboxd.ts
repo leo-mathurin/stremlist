@@ -513,6 +513,12 @@ async function fetchSource(ref: string, ctx: ProviderContext) {
       complete = true;
       break;
     }
+    if (page === 1 && !diary) {
+      const first = [...films.values()].map(toEntry);
+      if (ref.endsWith("/watchlist"))
+        ctx.onFirstEntries?.(first.reverse(), "newest");
+      else ctx.onFirstEntries?.(first, "oldest");
+    }
   }
   const ordered = [...films.values()];
   if (diary)

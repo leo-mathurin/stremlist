@@ -7,7 +7,11 @@ import {
   useState,
 } from "react";
 import type { InferRequestType } from "hono/client";
-import type { CatalogPreview } from "@stremlist/shared/catalog-preview";
+import type {
+  CatalogPreview,
+  CatalogPreviewResponse,
+  FirstTitlesPreview,
+} from "@stremlist/shared/catalog-preview";
 import {
   isLocalizedLanguage,
   type MetadataLanguage,
@@ -46,7 +50,12 @@ export type PreviewSubject =
 type CatalogPreviewState =
   | { status: "loading" }
   | { status: "queued"; wait: QueueWait }
-  | { status: "ready"; preview: CatalogPreview; updating: boolean }
+  | {
+      status: "ready";
+      preview: CatalogPreview;
+      updating: boolean;
+      partial?: true;
+    }
   | {
       status: "problem";
       reason: SourceProblemReason;
@@ -98,6 +107,59 @@ export function previewBody(
   } satisfies PreviewBody;
 }
 
+function firstTitlesOnly({ catalogs }: FirstTitlesPreview) {
+  const rows = catalogs.map((row) => ({ ...row, total: row.titles.length }));
+  const typeCounts = { movie: 0, series: 0 };
+  for (const row of rows)
+    for (const title of row.titles) typeCounts[title.type] += 1;
+  return {
+    ok: true,
+    titleCount: typeCounts.movie + typeCounts.series,
+    typeCounts,
+    catalogs: rows,
+    unresolved: { count: 0, notCheckedYet: 0, entries: [] },
+    withoutDetails: 0,
+  } satisfies CatalogPreview;
+}
+
+type PreviewLine = CatalogPreviewResponse | FirstTitlesPreview;
+
+function isPreviewLine(value: unknown): value is PreviewLine {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    ("ok" in value || "partial" in value)
+  );
+}
+
+async function readPreview(
+  res: Response,
+  onFirst: (first: FirstTitlesPreview) => void,
+) {
+  if (!res.body) throw new Error("preview has no body");
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let text = "";
+  const answers: CatalogPreviewResponse[] = [];
+  const take = (line: string) => {
+    if (!line.trim()) return;
+    const value: unknown = JSON.parse(line);
+    if (!isPreviewLine(value)) throw new Error("unknown preview answer");
+    if ("partial" in value) onFirst(value);
+    else answers.push(value);
+  };
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const lines = (text + value).split("\n");
+    text = lines.pop() ?? "";
+    lines.forEach(take);
+  }
+  take(text);
+  const answer = answers.at(-1);
+  if (!answer) throw new Error("preview ended early");
+  return answer;
+}
+
 function subjectSource(subject: PreviewSubject) {
   return subject.kind === "list" ? listSourcesKey(subject.list) : "new-titles";
 }
@@ -115,12 +177,15 @@ export function useCatalogPreview({
   enabled,
   stremioLinked,
   refreshRevision = 0,
+  firstTitles,
 }: {
   subject: PreviewSubject;
   accountKey: string | null;
   enabled: boolean;
   stremioLinked: boolean;
   refreshRevision?: number;
+  /** Show the first Titles before the whole List is read. */
+  firstTitles: boolean;
 }) {
   const [state, setState] = useState<CatalogPreviewState>({
     status: "loading",
@@ -143,7 +208,13 @@ export function useCatalogPreview({
     : listConnectionKey;
   const bodyKey = JSON.stringify({ ...nextBody, metadataLanguage: undefined });
   const requestPreview = useEffectEvent((ticket?: string) =>
-    api.lists.preview.$post({ json: { ...nextBody, ticket } }),
+    api.lists.preview.$post({
+      json: {
+        ...nextBody,
+        ticket,
+        ...(firstTitles && !("kind" in nextBody) ? { firstTitles } : {}),
+      },
+    }),
   );
 
   useEffect(() => {
@@ -160,7 +231,15 @@ export function useCatalogPreview({
       requestPreview(ticket)
         .then(async (res) => {
           if (!res.ok) throw new Error("preview failed");
-          const preview = await res.json();
+          const preview = await readPreview(res, (first) => {
+            if (cancelled || sameSource) return;
+            setState({
+              status: "ready",
+              preview: firstTitlesOnly(first),
+              updating: false,
+              partial: true,
+            });
+          });
           if (cancelled) return;
           if (!preview.ok && preview.reason === "queued") {
             wait = queueWait(preview, Date.now(), wait);

@@ -56,6 +56,7 @@ import { isCurrentConnection } from "./connection-identity";
 import { deleteConnection, getConnectionAccess } from "./connections";
 import type { OwnedConnectionAccess } from "./connections";
 import { recordSynchronization } from "./detections";
+import type { FirstTitlesFinder } from "./first-titles";
 import { FIRST_CATALOG_PAGE_SIZE } from "./imdb-scraper";
 import {
   cancelImdbBackgroundRefresh,
@@ -362,12 +363,26 @@ export async function buildCatalog(
     cacheKey?: string;
     /** Time the ID resolver may spend on entries without an IMDb ID. */
     resolveBudgetMs?: number;
+    /** Finds the first Titles before the rest (a preview). */
+    firstTitles?: FirstTitlesFinder;
   },
   ctx: ProviderContext,
 ) {
+  const { firstTitles } = config;
   const snapshot = config.cacheKey
     ? await readCatalogSource(adapter, config.sourceRef, ctx)
-    : await adapter.fetchSource(config.sourceRef, ctx);
+    : await adapter.fetchSource(
+        config.sourceRef,
+        firstTitles
+          ? {
+              ...ctx,
+              onFirstEntries: (entries, end) =>
+                firstTitles.offer(adapter, entries, end),
+            }
+          : ctx,
+      );
+  firstTitles?.offer(adapter, snapshot.entries, "all");
+  await firstTitles?.resolved();
   if (snapshot.entries.every((entry) => entry.meta)) {
     const metas = snapshot.entries.flatMap((entry) =>
       entry.meta ? [toSourceMeta(entry.meta, entry, config.provider)] : [],

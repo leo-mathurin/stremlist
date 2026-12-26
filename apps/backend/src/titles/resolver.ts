@@ -11,7 +11,7 @@ import type {
 const UNRESOLVED_RETRY_MS = 24 * 60 * 60_000;
 const MAX_STRATEGY_ENTRIES_PER_REFRESH = 300;
 const CACHE_QUERY_CHUNK = 200;
-const STRATEGY_CHUNK = 50;
+export const STRATEGY_CHUNK = 50;
 
 const resolvedIds = new LruCache<string, string>({
   maxEntries: 100_000,
@@ -33,6 +33,12 @@ interface ResolvedEntry {
 interface ResolveOptions {
   /** Stop starting new chunks after this long; the rest waits for a refresh. */
   budgetMs: number;
+  /**
+   * Only this many first entries must be resolved. The others share their
+   * requests to the ID services, never cause one, and stay open for a later
+   * read otherwise.
+   */
+  needed?: number;
 }
 
 interface ResolutionResult {
@@ -168,6 +174,7 @@ export async function resolveEntries(
     }
   }
 
+  const needed = options.needed ?? entries.length;
   const startedAt = Date.now();
   const capped =
     options.budgetMs <= 0
@@ -190,7 +197,8 @@ export async function resolveEntries(
         Math.min(STRATEGY_CHUNK, strategy.batchSize ?? STRATEGY_CHUNK),
       );
       for (let offset = 0; offset < remaining.length; offset += chunkSize) {
-        if (Date.now() - startedAt > options.budgetMs) {
+        const outOfTime = Date.now() - startedAt > options.budgetMs;
+        if (outOfTime || remaining[offset].index >= needed) {
           for (const { index } of remaining.slice(offset)) retry.add(index);
           break;
         }
