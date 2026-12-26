@@ -113,6 +113,7 @@ export default function CatalogPreview({
   rpdbApiKey,
   posterSource,
   open,
+  refreshRevision = 0,
 }: {
   subject: PreviewSubject;
   /** The title of the row, for the "Show all" dialog. */
@@ -123,6 +124,8 @@ export default function CatalogPreview({
   posterSource: PosterSource;
   /** The panel is visible: only then the preview is read. */
   open: boolean;
+  /** Increments after a manual refresh so an open preview reloads. */
+  refreshRevision?: number;
 }) {
   const { linked } = use(WatchStatusContext);
   const unsavedNewTitles = subject.kind === "new-titles" && !accountKey;
@@ -131,6 +134,7 @@ export default function CatalogPreview({
     accountKey,
     enabled: open && !unsavedNewTitles,
     stremioLinked: linked,
+    refreshRevision,
   });
   const [allTitlesOf, setAllTitlesOf] = useState<CatalogPreviewRow | null>(
     null,

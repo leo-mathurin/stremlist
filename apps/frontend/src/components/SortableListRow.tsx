@@ -65,10 +65,13 @@ export default function SortableListRow({
   onConnect,
   onConnectTrakt,
   merge,
+  previewRevision = 0,
   justAdded = false,
 }: {
   list: ListFormRow;
   index: number;
+  /** Bumps after a manual refresh so an open preview reads again. */
+  previewRevision?: number;
   /** Added by the user a moment ago: the row eases in at the top. */
   justAdded?: boolean;
   /** Providers whose Connection the List reads through and the Account lacks. */
@@ -389,6 +392,7 @@ export default function SortableListRow({
             rpdbApiKey={rpdbApiKey}
             posterSource={posterSource}
             open={previewOpen}
+            refreshRevision={previewRevision}
           />
         </CollapsibleContent>
       </Collapsible>
