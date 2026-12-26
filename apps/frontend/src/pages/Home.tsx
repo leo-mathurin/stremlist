@@ -47,7 +47,6 @@ import {
 } from "../components/brand";
 import StremioPreview from "../components/StremioPreview";
 import { AnimatedBeam } from "@/components/ui/animated-beam";
-import { ADDON_MANAGER_URL } from "../lib/list-sources";
 import { useSEO } from "../hooks/useSEO";
 import { cn } from "@/lib/utils";
 import {
@@ -327,7 +326,6 @@ export default function Home() {
     <div className="space-y-10">
       <Wordmark />
       <div>
-        {}
         <h1 className="text-hero font-bold tracking-tight text-balance lg:text-hero-wide">
           Your lists,{" "}
           <span className="whitespace-nowrap">
@@ -451,7 +449,7 @@ export default function Home() {
           <p className="text-sm text-pretty text-black/55">
             {HOME.addonManager}{" "}
             <a
-              href={ADDON_MANAGER_URL}
+              href={SITE.addonManager}
               target="_blank"
               rel="noopener noreferrer"
               className="font-semibold text-stremlist hover:underline"
