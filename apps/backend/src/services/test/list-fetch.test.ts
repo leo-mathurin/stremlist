@@ -12,6 +12,7 @@ import {
   vi,
 } from "vite-plus/test";
 import {
+  movie as meta,
   seedAccount,
   seedConnection,
   seedList,
@@ -101,25 +102,7 @@ function serveTrakt(path: string, metas: StremioMeta[]) {
   for (const item of metas) imdb.titles.set(item.id, item);
 }
 
-const MOVIE: StremioMeta = {
-  id: "tt0111161",
-  type: "movie",
-  name: "The Shawshank Redemption",
-  poster: null,
-  posterShape: "poster",
-  genres: [],
-  description: "",
-};
-
-function meta(id: string, overrides: Partial<StremioMeta> = {}) {
-  const value: StremioMeta = {
-    ...MOVIE,
-    id,
-    name: `Title ${id}`,
-    ...overrides,
-  };
-  return value;
-}
+const MOVIE = meta("tt0111161", { name: "The Shawshank Redemption" });
 
 interface TestRead extends ListRead {
   listId: string;
@@ -806,7 +789,7 @@ describe("Provider pipeline: resolve, enrich, cache", () => {
 
     expect(result.metas.map((item) => item.name)).toEqual([
       "Cached",
-      "Title tt0000002",
+      "Movie tt0000002",
     ]);
     expect(titleBatches()).toEqual([["tt0000002"]]);
   });
@@ -1034,47 +1017,86 @@ it("limits R2 PutObject and DeleteObject calls across unchanged and changed IMDb
   const movieC = meta("tt0071562", { name: "The Godfather Part II" });
   imdb.lists.set(SOURCE_REF, [movieA]);
 
-  r2Puts.count = 0;
-  r2Deletes.count = 0;
-  await readList(config());
-  await background.settle();
-  expect(r2Puts.count).toBe(3);
-  expect(r2Deletes.count).toBe(0);
+  const openAt = async (minutes: number) => {
+    vi.setSystemTime(origin + minutes * 60_000);
+    listCache.forgetMemoryCache();
+    r2Puts.count = 0;
+    r2Deletes.count = 0;
+    await readList(config());
+    await background.settle();
+    return { puts: r2Puts.count, deletes: r2Deletes.count };
+  };
 
-  vi.setSystemTime(origin + 15 * 60_000);
-  listCache.forgetMemoryCache();
-  r2Puts.count = 0;
-  r2Deletes.count = 0;
-  await readList(config());
-  await background.settle();
-  expect(r2Puts.count).toBe(1);
-  expect(r2Deletes.count).toBe(0);
+  expect(await openAt(0)).toEqual({ puts: 3, deletes: 0 });
+  expect(await openAt(15)).toEqual({ puts: 1, deletes: 0 });
 
   imdb.lists.set(SOURCE_REF, [movieA, movieB]);
-  vi.setSystemTime(origin + 30 * 60_000);
-  listCache.forgetMemoryCache();
-  r2Puts.count = 0;
-  r2Deletes.count = 0;
-  await readList(config());
-  await background.settle();
-  expect(r2Puts.count).toBe(3);
-  expect(r2Deletes.count).toBe(0);
+  expect(await openAt(30)).toEqual({ puts: 3, deletes: 0 });
 
   imdb.lists.set(SOURCE_REF, [movieA, movieB, movieC]);
-  vi.setSystemTime(origin + 45 * 60_000);
-  listCache.forgetMemoryCache();
-  r2Puts.count = 0;
-  r2Deletes.count = 0;
-  await readList(config());
-  await background.settle();
-  expect(r2Puts.count).toBe(3);
-  expect(r2Deletes.count).toBe(1);
+  expect(await openAt(45)).toEqual({ puts: 3, deletes: 1 });
 
   const generations = [...r2Objects.keys()].filter((key) =>
     key.startsWith(`watchlists/${LIST_ID}/generations/`),
   );
   expect(generations).toHaveLength(2);
 });
+
+function serveImdbPages(items: StremioMeta[], { rejectReverse = false } = {}) {
+  const calls: { first: number; reverse: boolean }[] = [];
+  server.use(
+    http.post(IMDB_GRAPHQL, async ({ request }) => {
+      const { variables } = z
+        .object({
+          variables: z.object({
+            first: z.number(),
+            after: z.string().nullable(),
+            sort: z
+              .object({
+                by: z.literal("LIST_ORDER"),
+                order: z.literal("DESC"),
+              })
+              .optional(),
+          }),
+        })
+        .parse(await request.json());
+      const reverse = Boolean(variables.sort);
+      calls.push({ first: variables.first, reverse });
+      if (reverse && rejectReverse) {
+        return HttpResponse.json({
+          errors: [
+            {
+              message: "Unsupported sort",
+              extensions: { code: "BAD_USER_INPUT" },
+            },
+          ],
+        });
+      }
+      const offset = Number(variables.after ?? 0);
+      const ordered = reverse ? items.toReversed() : items;
+      const page = ordered.slice(offset, offset + variables.first);
+      const end = offset + page.length;
+      const hasNextPage = end < items.length;
+      return HttpResponse.json({
+        data: {
+          list: {
+            id: SOURCE_REF,
+            visibility: { id: "PUBLIC" },
+            titleListItemSearch: {
+              total: items.length,
+              pageInfo: {
+                hasNextPage,
+                endCursor: hasNextPage ? String(end) : null,
+              },
+              edges: page.map((item) => ({ listItem: imdbTitle(item) })),
+            },
+          },
+        },
+      });
+    }),
+  );
+  return calls;
+}
 
 describe("early first-page response and large IMDb prefix", () => {
   it("returns early before R2 publication finishes and serves meta immediately, without resurrecting a deleted list", async () => {
@@ -1117,59 +1139,27 @@ describe("early first-page response and large IMDb prefix", () => {
     expect(cache.get(LIST_ID)).toBeNull();
   });
 
-  it.each(["asc", "desc"] as const)(
-    "serves page 1 of a large cold IMDb list in added_at-%s from a single 400-item GraphQL read and syncs the rest in background",
-    async (order) => {
+  it.each([
+    ["movie", "asc"],
+    ["movie", "desc"],
+    ["mixed", "asc"],
+    ["mixed", "desc"],
+  ] as const)(
+    "serves page 1 of a large cold %s IMDb list in added_at-%s from a single 400-item GraphQL read and syncs the rest in background",
+    async (type, order) => {
       const total = 450;
       const items = Array.from({ length: total }, (_, i) =>
-        meta(`tt${2000000 + i}`, { name: `Movie ${i}` }),
-      );
-      const calls: Array<{ first: number; reverse: boolean }> = [];
-      server.use(
-        http.post(IMDB_GRAPHQL, async ({ request }) => {
-          const { variables } = z
-            .object({
-              variables: z.object({
-                first: z.number(),
-                after: z.string().nullable(),
-                sort: z
-                  .object({
-                    by: z.literal("LIST_ORDER"),
-                    order: z.literal("DESC"),
-                  })
-                  .optional(),
-              }),
-            })
-            .parse(await request.json());
-          const reverse = Boolean(variables.sort);
-          calls.push({ first: variables.first, reverse });
-          const offset = Number(variables.after ?? 0);
-          const ordered = reverse ? items.toReversed() : items;
-          const page = ordered.slice(offset, offset + variables.first);
-          const end = offset + page.length;
-          return HttpResponse.json({
-            data: {
-              list: {
-                id: SOURCE_REF,
-                visibility: { id: "PUBLIC" },
-                titleListItemSearch: {
-                  total,
-                  pageInfo: {
-                    hasNextPage: end < total,
-                    endCursor: end < total ? String(end) : null,
-                  },
-                  edges: page.map((item) => ({ listItem: imdbTitle(item) })),
-                },
-              },
-            },
-          });
+        meta(`tt${2000000 + i}`, {
+          type: type === "mixed" && i % 2 === 1 ? "series" : "movie",
+          name: `Title ${i}`,
         }),
       );
+      const calls = serveImdbPages(items);
 
       const first = await readList(
         config({
           sort: { by: "added_at", order },
-          earlyPage: { type: "movie", reverse: order === "desc" },
+          earlyPage: { type, reverse: order === "desc" },
         }),
       );
       expect(calls).toEqual([{ first: 400, reverse: order === "desc" }]);
@@ -1178,10 +1168,15 @@ describe("early first-page response and large IMDb prefix", () => {
         expected.slice(0, 100).map((item) => item.id),
       );
       expect(
-        await listCache.findCachedMeta(LIST_ID, "movie", expected[0].id, {
-          provider: "imdb",
-          sourceRef: SOURCE_REF,
-        }),
+        await listCache.findCachedMeta(
+          LIST_ID,
+          expected[0].type,
+          expected[0].id,
+          {
+            provider: "imdb",
+            sourceRef: SOURCE_REF,
+          },
+        ),
       ).toMatchObject({ id: expected[0].id });
 
       await background.settle();
@@ -1197,55 +1192,7 @@ describe("early first-page response and large IMDb prefix", () => {
         name: `Title ${i}`,
       }),
     );
-    let reverseAttempts = 0;
-    server.use(
-      http.post(IMDB_GRAPHQL, async ({ request }) => {
-        const { variables } = z
-          .object({
-            variables: z.object({
-              first: z.number(),
-              after: z.string().nullable(),
-              sort: z
-                .object({
-                  by: z.literal("LIST_ORDER"),
-                  order: z.literal("DESC"),
-                })
-                .optional(),
-            }),
-          })
-          .parse(await request.json());
-        if (variables.sort) {
-          reverseAttempts++;
-          return HttpResponse.json({
-            errors: [
-              {
-                message: "Unsupported sort",
-                extensions: { code: "BAD_USER_INPUT" },
-              },
-            ],
-          });
-        }
-        const offset = Number(variables.after ?? 0);
-        const page = items.slice(offset, offset + variables.first);
-        const end = offset + page.length;
-        return HttpResponse.json({
-          data: {
-            list: {
-              id: SOURCE_REF,
-              visibility: { id: "PUBLIC" },
-              titleListItemSearch: {
-                total,
-                pageInfo: {
-                  hasNextPage: end < total,
-                  endCursor: end < total ? String(end) : null,
-                },
-                edges: page.map((item) => ({ listItem: imdbTitle(item) })),
-              },
-            },
-          },
-        });
-      }),
-    );
+    const calls = serveImdbPages(items, { rejectReverse: true });
 
     const descResult = await readList(
       config({
@@ -1253,7 +1200,7 @@ describe("early first-page response and large IMDb prefix", () => {
         earlyPage: { type: "movie", reverse: true },
       }),
     );
-    expect(reverseAttempts).toBe(1);
+    expect(calls.filter((call) => call.reverse)).toHaveLength(1);
     expect(descResult.metas).toHaveLength(total);
     expect(descResult.metas[0].id).toBe(items[total - 1].id);
 
@@ -1269,72 +1216,4 @@ describe("early first-page response and large IMDb prefix", () => {
       40,
     );
   });
-
-  it.each(["asc", "desc"] as const)(
-    "serves page 1 of a mixed large cold IMDb list in added_at-%s from a single 400-item GraphQL read",
-    async (order) => {
-      const total = 450;
-      const items = Array.from({ length: total }, (_, i) =>
-        meta(`tt${4000000 + i}`, {
-          type: i % 2 === 0 ? "movie" : "series",
-          name: `Mixed ${i}`,
-        }),
-      );
-      const calls: { first: number; reverse: boolean }[] = [];
-      server.use(
-        http.post(IMDB_GRAPHQL, async ({ request }) => {
-          const { variables } = z
-            .object({
-              variables: z.object({
-                first: z.number(),
-                after: z.string().nullable(),
-                sort: z
-                  .object({
-                    by: z.literal("LIST_ORDER"),
-                    order: z.literal("DESC"),
-                  })
-                  .optional(),
-              }),
-            })
-            .parse(await request.json());
-          calls.push({ first: variables.first, reverse: !!variables.sort });
-          const ordered = variables.sort ? items.toReversed() : items;
-          const offset = Number(variables.after ?? 0);
-          const page = ordered.slice(offset, offset + variables.first);
-          const end = offset + page.length;
-          return HttpResponse.json({
-            data: {
-              list: {
-                id: SOURCE_REF,
-                visibility: { id: "PUBLIC" },
-                titleListItemSearch: {
-                  total,
-                  pageInfo: {
-                    hasNextPage: end < total,
-                    endCursor: end < total ? String(end) : null,
-                  },
-                  edges: page.map((item) => ({ listItem: imdbTitle(item) })),
-                },
-              },
-            },
-          });
-        }),
-      );
-
-      const first = await readList(
-        config({
-          sort: { by: "added_at", order },
-          earlyPage: { type: "mixed", reverse: order === "desc" },
-        }),
-      );
-      expect(calls).toEqual([{ first: 400, reverse: order === "desc" }]);
-      const expected = order === "desc" ? items.toReversed() : items;
-      expect(first.metas.slice(0, 100).map((item) => item.id)).toEqual(
-        expected.slice(0, 100).map((item) => item.id),
-      );
-
-      await background.settle();
-      expect(cache.get(LIST_ID)?.data.metas).toHaveLength(total);
-    },
-  );
 });
