@@ -95,6 +95,17 @@ new Baseline. Removed entries are forgotten after
 other histories use `history/<account>/`. Disconnect and Account deletion clean
 up the relevant R2 prefixes.
 
+## Instances share cached Catalogs through the Vercel Runtime Cache
+
+R2 stays the source of truth. The Runtime Cache keeps copies in the function's
+region, so an instance can open a List that another instance read or wrote
+without two R2 reads (`apps/backend/src/lib/shared-cache.ts`). A Catalog blob
+never changes under its key and is shared for 24 hours. A manifest decides
+deletion and freshness, so instances trust it for at most 60 seconds after it
+was read from R2, the same limit as in memory. Writes and deletions replace the
+shared manifest. When the Runtime Cache is slow, down or absent (local runs and
+tests), reads go to R2.
+
 ## Provider constraints
 
 Adapters live in `apps/backend/src/providers/`. Prefer anonymous public reads;

@@ -12,6 +12,8 @@ import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { gunzip, gzip } from "node:zlib";
+import { scheduleBackgroundTask } from "../lib/background";
+import { deleteShared, readShared, writeShared } from "../lib/shared-cache";
 import { supabase } from "../lib/supabase";
 import { LruCache } from "../lib/lru";
 import type { DigitalRelease } from "../titles/digital-release";
@@ -43,6 +45,7 @@ const ESTIMATED_META_BYTES = 1_200;
  * manifest that points to it.
  */
 export const GENERATION_MAX_REUSE_AGE_MS = 24 * 60 * 60_000;
+const SHARED_CATALOG_TTL_MS = GENERATION_MAX_REUSE_AGE_MS;
 const MAX_MANIFEST_WRITE_ATTEMPTS = 4;
 
 /**
@@ -169,6 +172,16 @@ const storedManifestSchema = z.union([
 ]);
 
 type CacheManifest = z.infer<typeof cacheManifestSchema>;
+
+const sharedManifestSchema = z.object({
+  readAt: z.number(),
+  manifest: cacheManifestSchema.nullable(),
+});
+
+const sharedCatalogSchema = z.object({
+  catalogKey: z.string(),
+  gzip: z.string(),
+});
 
 interface ManifestRead {
   manifest: CacheManifest | null;
@@ -327,13 +340,73 @@ function setMemoryManifest(
   listId: string,
   value: CacheManifest | null,
   missing = false,
+  ttlMs = MEMORY_CACHE_TTL_MS,
 ) {
   invalidateInFlightManifestRead(listId);
   manifestMemoryCache.set(
     listId,
     { value, missing },
-    { weight: manifestWeight(value) },
+    { weight: manifestWeight(value), ttlMs },
   );
+}
+
+async function shareManifest(
+  listId: string,
+  manifest: CacheManifest | null,
+  readAt = Date.now(),
+) {
+  await writeShared(
+    manifestKey(listId),
+    { readAt, manifest },
+    { ttlMs: MEMORY_CACHE_TTL_MS, length: manifestWeight(manifest) },
+  );
+}
+
+async function readSharedManifest(listId: string) {
+  const parsed = sharedManifestSchema.safeParse(
+    await readShared(manifestKey(listId)),
+  );
+  if (!parsed.success) return null;
+  const { manifest, readAt } = parsed.data;
+  const ttlMs = MEMORY_CACHE_TTL_MS - Math.max(0, Date.now() - readAt);
+  if (
+    ttlMs <= 0 ||
+    (manifest &&
+      manifest.catalogKey !== catalogKey(listId, manifest.generation))
+  ) {
+    return null;
+  }
+  return { manifest, ttlMs };
+}
+
+async function readSharedCatalog(key: string) {
+  const parsed = sharedCatalogSchema.safeParse(await readShared(key));
+  if (!parsed.success || parsed.data.catalogKey !== key) return null;
+  try {
+    return await parseCatalog(Buffer.from(parsed.data.gzip, "base64"));
+  } catch (error) {
+    console.error(`Invalid shared catalog ${key}:`, error);
+    return null;
+  }
+}
+
+function shareCatalog(key: string, compressed: Buffer) {
+  scheduleBackgroundTask(() => {
+    const gzip = compressed.toString("base64");
+    return writeShared(
+      key,
+      { catalogKey: key, gzip },
+      { ttlMs: SHARED_CATALOG_TTL_MS, length: gzip.length },
+    );
+  });
+}
+
+async function parseCatalog(compressed: Buffer) {
+  const text = (await gunzipAsync(compressed)).toString("utf8");
+  return {
+    catalog: catalogObjectSchema.parse(JSON.parse(text)),
+    weight: text.length,
+  };
 }
 
 function cacheDeletedManifest(listId: string, deletedGeneration: string) {
@@ -376,7 +449,10 @@ async function readManifestFromR2(listId: string) {
   }
 }
 
-async function readManifest(listId: string) {
+async function readManifest(
+  listId: string,
+  { fromR2 = false }: { fromR2?: boolean } = {},
+) {
   const cached = getMemoryManifest(listId);
   if (cached !== undefined) return cached;
 
@@ -388,7 +464,11 @@ async function readManifest(listId: string) {
     stale = true;
   };
   const promise = (async () => {
-    const { manifest, etag } = await readManifestFromR2(listId);
+    const shared = fromR2 ? null : await readSharedManifest(listId);
+    const readAt = Date.now();
+    const { manifest, etag } = shared
+      ? { manifest: shared.manifest, etag: undefined }
+      : await readManifestFromR2(listId);
     if (stale) {
       const concurrentValue = getMemoryManifest(listId);
       if (concurrentValue !== undefined) return concurrentValue;
@@ -397,7 +477,14 @@ async function readManifest(listId: string) {
     if (inFlightManifestReads.get(listId)?.invalidate === invalidate) {
       inFlightManifestReads.delete(listId);
     }
+    if (shared) {
+      setMemoryManifest(listId, manifest, false, shared.ttlMs);
+      return manifest;
+    }
     setMemoryManifest(listId, manifest, !manifest && !etag);
+    if (manifest) {
+      scheduleBackgroundTask(() => shareManifest(listId, manifest, readAt));
+    }
     return manifest;
   })().finally(() => {
     if (inFlightManifestReads.get(listId)?.invalidate === invalidate) {
@@ -425,6 +512,13 @@ async function readCatalog(manifest: CacheManifest) {
 
   const pending = (async () => {
     try {
+      const shared = await readSharedCatalog(manifest.catalogKey);
+      if (shared) {
+        catalogMemoryCache.set(manifest.catalogKey, shared.catalog, {
+          weight: shared.weight,
+        });
+        return shared.catalog;
+      }
       const response = await getR2Client().send(
         new GetObjectCommand({
           Bucket: getR2Bucket(),
@@ -436,11 +530,9 @@ async function readCatalog(manifest: CacheManifest) {
       const compressed = Buffer.from(
         await response.Body.transformToByteArray(),
       );
-      const text = (await gunzipAsync(compressed)).toString("utf8");
-      const catalog = catalogObjectSchema.parse(JSON.parse(text));
-      catalogMemoryCache.set(manifest.catalogKey, catalog, {
-        weight: text.length,
-      });
+      const { catalog, weight } = await parseCatalog(compressed);
+      catalogMemoryCache.set(manifest.catalogKey, catalog, { weight });
+      shareCatalog(manifest.catalogKey, compressed);
       return catalog;
     } catch (error) {
       if (!isNotFound(error)) throw error;
@@ -463,7 +555,7 @@ async function readCatalogWithManifestRefresh(
   if (catalog) return { manifest, catalog } satisfies CatalogRead;
 
   evictManifestGeneration(listId, manifest.generation);
-  const refreshedManifest = await readManifest(listId);
+  const refreshedManifest = await readManifest(listId, { fromR2: true });
   if (
     !refreshedManifest ||
     refreshedManifest.generation === manifest.generation
@@ -640,6 +732,7 @@ function canReuseGeneration(
 }
 
 async function deleteObsoleteGeneration(listId: string, key: string) {
+  await deleteShared(key);
   try {
     await getR2Client().send(
       new DeleteObjectCommand({
@@ -846,6 +939,7 @@ export async function writeCachedList(
     });
     pageMetas.delete(listId);
     setMemoryManifest(listId, manifest);
+    await shareManifest(listId, manifest);
 
     if (
       uploaded &&
@@ -947,6 +1041,7 @@ async function removeCachedList(listId: string, checked?: ManifestRead) {
 
   if (!current.manifest) {
     setMemoryManifest(listId, null);
+    await shareManifest(listId, null);
     if (current.etag) return false;
     try {
       await writeJson(
@@ -985,6 +1080,10 @@ async function removeCachedList(listId: string, checked?: ManifestRead) {
   }
 
   cacheDeletedManifest(listId, current.manifest.generation);
+  await Promise.all([
+    shareManifest(listId, null),
+    deleteShared(current.manifest.catalogKey),
+  ]);
 
   await getR2Client().send(
     new DeleteObjectCommand({
@@ -1026,6 +1125,7 @@ export async function markCachedListStale(listId: string) {
         entry.value.generation === current.manifest.generation
       ) {
         setMemoryManifest(listId, current.manifest);
+        await shareManifest(listId, current.manifest);
       }
       return;
     }
@@ -1053,6 +1153,7 @@ export async function markCachedListStale(listId: string) {
         entryAfter.value.cachedAt === current.manifest.cachedAt)
     ) {
       setMemoryManifest(listId, stale);
+      await shareManifest(listId, stale);
     } else {
       invalidateInFlightManifestRead(listId);
     }
