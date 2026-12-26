@@ -20,7 +20,7 @@ test(
     await installAddon(page, manifestUrl);
     await page.goto(discoverUrl(manifestUrl, "movie", catalogId));
 
-    const firstItem = page.locator('a[href^="#/detail/"]').first();
+    const firstItem = page.locator('a[href^="#/detail/"]:visible').first();
     await expect(firstItem).toBeVisible();
     await firstItem.click();
 
