@@ -87,27 +87,33 @@ const TEST_BROWSER_KEY = "browser-key-1";
 /** A pending authorization that the test browser started. */
 export function seedOAuthState(
   accountId: string | null,
-  provider = "trakt",
-  state = "state-abc",
+  overrides: { state?: string; expiresAt?: Date; provider?: string } = {},
 ) {
   return db.insert("oauth_states", {
-    state,
+    state: overrides.state ?? "state-abc",
     account_id: accountId,
-    provider,
+    provider: overrides.provider ?? "trakt",
     code_verifier: "verifier-xyz",
     browser_key_hash: createHash("sha256")
       .update(TEST_BROWSER_KEY)
       .digest("base64url"),
-    expires_at: new Date(Date.now() + 10 * 60_000).toISOString(),
+    expires_at: (
+      overrides.expiresAt ?? new Date(Date.now() + 10 * 60_000)
+    ).toISOString(),
   });
 }
 
-/** The configure page completing that authorization with `code`. */
-export function completeOAuthBody(code = "code-1", state = "state-abc") {
+/** The configure page completing that authorization. */
+export function completeOAuthBody(body: Record<string, unknown> = {}) {
   return {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ state, code, browserKey: TEST_BROWSER_KEY }),
+    body: JSON.stringify({
+      state: "state-abc",
+      code: "code-1",
+      browserKey: TEST_BROWSER_KEY,
+      ...body,
+    }),
   };
 }
 

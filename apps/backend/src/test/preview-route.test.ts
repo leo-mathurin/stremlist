@@ -7,7 +7,6 @@ import {
   it,
   vi,
 } from "vite-plus/test";
-import { z } from "zod";
 import app from "../index.js";
 import {
   movie,
@@ -17,12 +16,14 @@ import {
   seedList,
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
+import { postJson } from "./helpers/config-api.js";
 import {
   cinemetaWithoutTitles,
   FakeImdb,
   IMDB_GRAPHQL,
 } from "./helpers/imdb.test-utils.js";
-import { readJson } from "./helpers/json.js";
+import { queuedBody, readJson } from "./helpers/json.js";
+import { letterboxdPage } from "./helpers/letterboxd.test-utils.js";
 import { cache } from "./helpers/list-cache.test-utils.js";
 import { db, resetRpc, rpcCallsOf } from "./helpers/mock-supabase.js";
 import { useMswServer } from "./helpers/msw.test-utils.js";
@@ -40,25 +41,8 @@ const TITLE = movie("tt0111161", { name: "The Shawshank Redemption" });
 const GODFATHER = movie("tt0068646", { name: "The Godfather" });
 
 function preview(body: Record<string, unknown>) {
-  return app.request("/lists/preview", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ sortOption: "added_at-asc", ...body }),
-  });
+  return postJson("/lists/preview", { sortOption: "added_at-asc", ...body });
 }
-
-function letterboxdPage(ids: number[]) {
-  return `<html><head><title>A list • Letterboxd</title></head><body><h1>A list</h1><ul class="poster-list -grid">${ids.map((id) => `<li data-postered-identifier='{"uid":"film:${id}"}' data-item-slug="film-${id}" data-item-name="Film ${id} (2000)"></li>`).join("")}</ul></body></html>`;
-}
-
-const queuedBody = z.object({
-  ok: z.literal(false),
-  reason: z.literal("queued"),
-  provider: z.literal("letterboxd"),
-  waitMs: z.number(),
-  retryMs: z.number(),
-  ticket: z.string(),
-});
 
 let now = Date.parse("2026-11-01T12:00:00Z");
 
@@ -826,15 +810,11 @@ describe("POST /lists/preview", () => {
 
 describe("POST /lists/preview/titles", () => {
   function titles(body: Record<string, unknown>) {
-    return app.request("/lists/preview/titles", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        sortOption: "added_at-asc",
-        provider: "trakt",
-        sourceRef: "users/someone/watchlist",
-        ...body,
-      }),
+    return postJson("/lists/preview/titles", {
+      sortOption: "added_at-asc",
+      provider: "trakt",
+      sourceRef: "users/someone/watchlist",
+      ...body,
     });
   }
 

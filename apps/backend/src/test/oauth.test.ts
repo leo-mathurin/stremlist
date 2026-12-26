@@ -11,11 +11,7 @@ import { http, HttpResponse } from "msw";
 import app from "../index.js";
 import { decryptSecret } from "../lib/crypto";
 import { forgetConnectionObjects } from "../services/actions";
-import {
-  OAuthNotConfiguredError,
-  redirectUri,
-  startAuthorization,
-} from "../services/oauth";
+import { startAuthorization } from "../services/oauth";
 import {
   applySynchronization,
   historyApplies,
@@ -23,9 +19,11 @@ import {
   readHistory,
 } from "../services/title-history";
 import {
+  completeOAuthBody,
   seedAccount,
   seedConnection,
   seedLegacyAccount,
+  seedOAuthState,
   useTestEncryptionKey,
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
@@ -77,10 +75,6 @@ function useOAuthProvider(prefix = "TRAKT") {
   vi.stubEnv(`${prefix}_CLIENT_SECRET`, "secret-456");
 }
 
-function withoutClientId() {
-  vi.stubEnv("TRAKT_CLIENT_ID", "");
-}
-
 const oauthStateRow = z
   .object({
     state: z.string(),
@@ -99,26 +93,6 @@ const startBody = z
   .object({ ok: z.boolean(), authorizeUrl: z.string(), browserKey: z.string() })
   .loose();
 
-const BROWSER_KEY = "browser-key-1";
-
-function seedState(
-  accountId: string | null,
-  overrides: { state?: string; expiresAt?: Date; provider?: string } = {},
-) {
-  db.insert("oauth_states", {
-    state: overrides.state ?? "state-abc",
-    account_id: accountId,
-    provider: overrides.provider ?? "trakt",
-    code_verifier: "verifier-xyz",
-    browser_key_hash: createHash("sha256")
-      .update(BROWSER_KEY)
-      .digest("base64url"),
-    expires_at: (
-      overrides.expiresAt ?? new Date(Date.now() + 10 * 60_000)
-    ).toISOString(),
-  });
-}
-
 function callback(query: Record<string, string>, provider = "trakt") {
   return app.request(
     `/oauth/${provider}/callback?${new URLSearchParams(query).toString()}`,
@@ -126,16 +100,10 @@ function callback(query: Record<string, string>, provider = "trakt") {
 }
 
 function complete(body: Record<string, unknown> = {}, provider = "trakt") {
-  return app.request(`/connections/${provider}/complete`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      state: "state-abc",
-      code: "code-1",
-      browserKey: BROWSER_KEY,
-      ...body,
-    }),
-  });
+  return app.request(
+    `/connections/${provider}/complete`,
+    completeOAuthBody(body),
+  );
 }
 
 function redirectParams(response: Response) {
@@ -211,8 +179,6 @@ describe("startAuthorization", () => {
   });
 
   it("uses a new state and verifier for every authorization", async () => {
-    useOAuthProvider();
-
     await startAuthorization(accountId, "trakt", "https://api.stremlist.test");
     await startAuthorization(accountId, "trakt", "https://api.stremlist.test");
 
@@ -222,17 +188,7 @@ describe("startAuthorization", () => {
     expect(first.browser_key_hash).not.toBe(second.browser_key_hash);
   });
 
-  it("refuses a Provider without a client ID", async () => {
-    withoutClientId();
-
-    await expect(
-      startAuthorization(accountId, "trakt", "https://api.stremlist.test"),
-    ).rejects.toBeInstanceOf(OAuthNotConfiguredError);
-    expect(db.getTable("oauth_states")).toEqual([]);
-  });
-
   it("prefers BACKEND_PUBLIC_URL for the redirect URI", async () => {
-    useOAuthProvider();
     vi.stubEnv("BACKEND_PUBLIC_URL", "https://api.stremlist.com/");
     const res = await app.request(`/${accountId}/connections/trakt/start`, {
       method: "POST",
@@ -242,16 +198,11 @@ describe("startAuthorization", () => {
     expect(new URL(authorizeUrl).searchParams.get("redirect_uri")).toBe(
       "https://api.stremlist.com/oauth/trakt/callback",
     );
-    expect(redirectUri("trakt", "https://api.stremlist.com")).toBe(
-      "https://api.stremlist.com/oauth/trakt/callback",
-    );
   });
 });
 
 describe("POST /:accountId/connections/:provider/start", () => {
   it("answers the authorize URL for a private Account", async () => {
-    useOAuthProvider();
-
     const res = await app.request(`/${accountId}/connections/trakt/start`, {
       method: "POST",
     });
@@ -264,7 +215,6 @@ describe("POST /:accountId/connections/:provider/start", () => {
   });
 
   it("starts a new setup without creating an Account", async () => {
-    useOAuthProvider();
     const accounts = db.getTable("accounts").length;
 
     const res = await app.request("/connections/trakt/start", {
@@ -277,7 +227,6 @@ describe("POST /:accountId/connections/:provider/start", () => {
   });
 
   it("refuses an Account that has a Legacy alias", async () => {
-    useOAuthProvider();
     const legacy = seedLegacyAccount("ur12345678");
 
     const res = await app.request(`/${legacy.id}/connections/trakt/start`, {
@@ -289,17 +238,17 @@ describe("POST /:accountId/connections/:provider/start", () => {
   });
 
   it("says when the Provider cannot be connected yet", async () => {
-    withoutClientId();
+    vi.stubEnv("TRAKT_CLIENT_ID", "");
 
     const res = await app.request(`/${accountId}/connections/trakt/start`, {
       method: "POST",
     });
 
     expect(res.status).toBe(400);
+    expect(db.getTable("oauth_states")).toEqual([]);
   });
 
   it("refuses a turned-off Provider", async () => {
-    useOAuthProvider();
     vi.stubEnv("DISABLED_PROVIDERS", "trakt");
 
     const res = await app.request(`/${accountId}/connections/trakt/start`, {
@@ -339,10 +288,6 @@ describe("GET /:accountId/connections/:provider/sources", () => {
   });
 
   it("does not call a turned-off Provider", async () => {
-    server.use(
-      http.get(TRAKT_LISTS, () => HttpResponse.json([])),
-      http.get(TRAKT_SMART_LISTS, () => HttpResponse.json([])),
-    );
     seedConnection(accountId, "trakt");
     vi.stubEnv("DISABLED_PROVIDERS", "trakt");
 
@@ -368,7 +313,6 @@ describe("OAuth login CSRF", () => {
   }
 
   it("links nothing when the consent link is opened in another browser", async () => {
-    useOAuthProvider();
     const { state } = await attackerStart();
 
     const res = await callback({ code: "victim-code", state });
@@ -380,7 +324,6 @@ describe("OAuth login CSRF", () => {
   });
 
   it("refuses a completion with the key of another browser", async () => {
-    useOAuthProvider();
     const { state } = await attackerStart();
 
     const res = await complete({
@@ -397,7 +340,6 @@ describe("OAuth login CSRF", () => {
   });
 
   it("still completes in the browser that started it", async () => {
-    useOAuthProvider();
     const { state, browserKey } = await attackerStart();
 
     const res = await complete({ state, browserKey });
@@ -409,8 +351,7 @@ describe("OAuth login CSRF", () => {
 
 describe("GET /oauth/:provider/callback", () => {
   it("hands the code to the configure page in the fragment, unused", async () => {
-    useOAuthProvider();
-    seedState(accountId);
+    seedOAuthState(accountId);
 
     const res = await callback({ code: "code-1", state: "state-abc" });
 
@@ -453,7 +394,6 @@ describe("POST /connections/:provider/complete", () => {
   it.each(["leo", "another-user"])(
     "keeps durable history on renewal, applying it only to its owner (%s)",
     async (username) => {
-      useOAuthProvider();
       const original = seedConnection(accountId, "trakt", { username: "leo" });
       const source = { provider: "trakt" as const, sourceRef: "me/history" };
       const identity = { user: "leo", connectedAt: original.created_at };
@@ -483,7 +423,7 @@ describe("POST /connections/:provider/complete", () => {
       ])
         r2Objects.set(prefix + name, "{}");
       const before = r2Objects.get(key);
-      seedState(accountId);
+      seedOAuthState(accountId);
       serveToken({ access_token: "renewed" });
       serveTraktUser(username);
 
@@ -509,7 +449,7 @@ describe("POST /connections/:provider/complete", () => {
 
   it("exchanges the code and stores the encrypted Connection", async () => {
     useOAuthProvider();
-    seedState(accountId);
+    seedOAuthState(accountId);
     serveToken({
       access_token: "access-1",
       refresh_token: "refresh-1",
@@ -565,8 +505,7 @@ describe("POST /connections/:provider/complete", () => {
   });
 
   it("still connects when the username cannot be fetched", async () => {
-    useOAuthProvider();
-    seedState(accountId);
+    seedOAuthState(accountId);
     serveToken({ access_token: "access-1" });
     server.use(
       http.get(TRAKT_SETTINGS, () => new HttpResponse(null, { status: 503 })),
@@ -583,8 +522,7 @@ describe("POST /connections/:provider/complete", () => {
   });
 
   it("creates the Account of a new setup only when the connection succeeds", async () => {
-    useOAuthProvider();
-    seedState(null);
+    seedOAuthState(null);
     serveToken({ access_token: "access-1" });
     serveTraktUser("leo");
     const before = db.getTable("accounts").length;
@@ -637,8 +575,7 @@ describe("POST /connections/:provider/complete", () => {
     ["an unknown state", {}, { state: "forged" }],
     ["a state of another Provider", { provider: "simkl" }, {}],
   ])("creates nothing for %s", async (_, stateOverrides, body) => {
-    useOAuthProvider();
-    seedState(null, stateOverrides);
+    seedOAuthState(null, stateOverrides);
     const before = db.getTable("accounts").length;
 
     const res = await complete(body);
@@ -651,8 +588,7 @@ describe("POST /connections/:provider/complete", () => {
   });
 
   it("creates no Account when the token exchange fails", async () => {
-    useOAuthProvider();
-    seedState(null);
+    seedOAuthState(null);
     serveToken({ error: "invalid_grant" }, 400);
     const before = db.getTable("accounts").length;
 
@@ -665,8 +601,7 @@ describe("POST /connections/:provider/complete", () => {
   });
 
   it("does not exchange the code when the Provider was turned off meanwhile", async () => {
-    useOAuthProvider();
-    seedState(accountId);
+    seedOAuthState(accountId);
     vi.stubEnv("DISABLED_PROVIDERS", "trakt");
 
     const res = await complete();
@@ -678,8 +613,7 @@ describe("POST /connections/:provider/complete", () => {
   });
 
   it("reports a failed token exchange", async () => {
-    useOAuthProvider();
-    seedState(accountId);
+    seedOAuthState(accountId);
     serveToken({ error: "invalid_grant" }, 400);
 
     const res = await complete();
@@ -757,7 +691,7 @@ describe("Bingers OAuth", () => {
       code_challenge_method: "S256",
     });
 
-    seedState(accountId, { state: "state-bingers", provider: "bingers" });
+    seedOAuthState(accountId, { state: "state-bingers", provider: "bingers" });
     server.use(
       http.post(BINGERS_TOKEN, () =>
         HttpResponse.json({

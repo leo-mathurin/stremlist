@@ -17,7 +17,6 @@ export interface JustWatchTitle {
 /** A JustWatch list: the titles in list order, with its public name. */
 export interface JustWatchList {
   type?: string;
-  visibility?: string;
   name?: string;
   titles: JustWatchTitle[];
 }
@@ -27,7 +26,6 @@ const graphQLBody = z.object({
   variables: z
     .object({
       id: z.string().optional(),
-      ids: z.array(z.string()).optional(),
       path: z.string().optional(),
       first: z.number().optional(),
       after: z.string().nullish(),
@@ -38,7 +36,6 @@ const graphQLBody = z.object({
 /** One GraphQL request that the fake JustWatch API received. */
 export type JustWatchRequest = z.infer<typeof graphQLBody> & {
   operation: string;
-  headers: Headers;
 };
 
 function node(title: JustWatchTitle) {
@@ -67,17 +64,14 @@ const NOT_FOUND = {
 /**
  * The JustWatch GraphQL API in memory. It serves the lists and titles that
  * a test stores, page by page with base64 offset cursors as JustWatch does,
- * resolves title paths and node IDs to IMDb IDs, and keeps every request.
+ * resolves title paths to IMDb IDs, and keeps every request.
  * An unknown operation is an `unexpectedRequest` that fails the test.
  */
 export class FakeJustWatch {
   readonly lists = new Map<string, JustWatchList>();
-  readonly titles = new Map<string, JustWatchTitle>();
   /** IMDb IDs by JustWatch path, for example `/fr/film/dune`. */
   readonly paths = new Map<string, string>();
   readonly requests: JustWatchRequest[] = [];
-  /** When set, every request fails with this HTTP status. */
-  failStatus: number | null = null;
 
   /** The MSW handler of the JustWatch GraphQL endpoint. */
   readonly handler = http.post(JUSTWATCH_GRAPHQL, ({ request }) =>
@@ -86,16 +80,8 @@ export class FakeJustWatch {
 
   reset() {
     this.lists.clear();
-    this.titles.clear();
     this.paths.clear();
     this.requests.length = 0;
-    this.failStatus = null;
-  }
-
-  /** Stores a list and its titles. */
-  serveList(id: string, list: JustWatchList) {
-    this.lists.set(id, list);
-    for (const title of list.titles) this.titles.set(title.id, title);
   }
 
   /** The requests of this GraphQL operation, for example `StremlistJustwatchList`. */
@@ -106,10 +92,7 @@ export class FakeJustWatch {
   async answer(request: Request) {
     const body = graphQLBody.parse(await request.json());
     const operation = /query (\w+)/.exec(body.query)?.[1] ?? "";
-    this.requests.push({ ...body, operation, headers: request.headers });
-    if (this.failStatus !== null) {
-      return new HttpResponse("Unavailable", { status: this.failStatus });
-    }
+    this.requests.push({ ...body, operation });
     const { variables } = body;
     switch (operation) {
       case "StremlistJustwatchList": {
@@ -127,7 +110,7 @@ export class FakeJustWatch {
               __typename: "GenericTitleList",
               id: variables.id,
               type: list.type ?? "PERMANENT_AUDIENCE_LIST",
-              visibility: list.visibility ?? "PUBLIC",
+              visibility: "PUBLIC",
               name: "",
               content: { name: list.name ?? "" },
               titles: {
@@ -142,20 +125,6 @@ export class FakeJustWatch {
           },
         });
       }
-      case "StremlistTitlesByNodeIds":
-        return HttpResponse.json({
-          data: {
-            nodes: (variables.ids ?? []).map((id) => {
-              const title = this.titles.get(id);
-              return title
-                ? {
-                    id,
-                    content: { externalIds: { imdbId: title.imdbId } },
-                  }
-                : null;
-            }),
-          },
-        });
       case "StremlistTitleByPath": {
         const imdbId = this.paths.get(variables.path ?? "");
         return HttpResponse.json({

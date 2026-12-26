@@ -55,6 +55,16 @@ export const errorBody = z.object({ error: z.string() }).loose();
 
 export const accountIdBody = z.object({ accountId: z.string() }).loose();
 
+/** What a read answers while it waits in the Letterboxd queue. */
+export const queuedBody = z.object({
+  ok: z.literal(false),
+  reason: z.literal("queued"),
+  provider: z.literal("letterboxd"),
+  waitMs: z.number(),
+  retryMs: z.number(),
+  ticket: z.string(),
+});
+
 const titleType = z.enum(["movie", "series"]);
 
 const stremioMeta = z

@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import { SOURCE_LINK_MAX_LENGTH } from "@stremlist/shared/constants";
 import { http, HttpResponse } from "msw";
 import {
@@ -9,7 +8,6 @@ import {
   it,
   vi,
 } from "vite-plus/test";
-import app from "../index.js";
 import { decryptSecret } from "../lib/crypto";
 import { letterboxdProvider } from "../providers/letterboxd";
 import {
@@ -20,6 +18,7 @@ import {
 } from "./helpers/config-api.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
 import { readJson } from "./helpers/json.js";
+import { letterboxdPage as page } from "./helpers/letterboxd.test-utils.js";
 import { unexpectedRequest, useMswServer } from "./helpers/msw.test-utils.js";
 import { z } from "zod";
 
@@ -57,10 +56,6 @@ const sourceRefBody = z.object({ sourceRef: z.string() }).loose();
 
 const key = Buffer.from("0123456789abcdef0123456789abcdef").toString("base64");
 
-function page(ids: number[]) {
-  return `<html><head><title>A list • Letterboxd</title></head><body><h1>A list</h1><ul class="poster-list -grid">${ids.map((id) => `<li data-postered-identifier='{"uid":"film:${id}"}' data-item-slug="film-${id}" data-item-name="Film ${id} (2000)"></li>`).join("")}</ul></body></html>`;
-}
-
 function shareLink(length: number) {
   const user = "u".repeat(40);
   const token = "T0k3n".repeat(4);
@@ -92,14 +87,10 @@ describe("long Letterboxd share links", () => {
     const { sourceRef } = checked;
     expect(sourceRef.startsWith("share/v1:")).toBe(true);
 
-    const preview = await app.request("/lists/preview", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        provider: "letterboxd",
-        sourceRef,
-        sortOption: "added_at-asc",
-      }),
+    const preview = await postJson("/lists/preview", {
+      provider: "letterboxd",
+      sourceRef,
+      sortOption: "added_at-asc",
     });
     expect(preview.status).toBe(200);
 
@@ -245,14 +236,10 @@ describe("a busy Letterboxd", () => {
           headers: { "Retry-After": "90" },
         }),
     );
-    const preview = await app.request("/lists/preview", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        provider: "letterboxd",
-        sourceRef: "users/leo/watchlist",
-        sortOption: "added_at-asc",
-      }),
+    const preview = await postJson("/lists/preview", {
+      provider: "letterboxd",
+      sourceRef: "users/leo/watchlist",
+      sortOption: "added_at-asc",
     });
     expect(await preview.json()).toMatchObject({
       ok: false,

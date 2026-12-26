@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-unsafe-assignment */
 import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import type { Tables } from "@stremlist/shared/database";
 import { beforeEach, describe, expect, it } from "vite-plus/test";
