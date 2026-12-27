@@ -26,6 +26,7 @@ import type {
   ReadPriority,
   ReadQueue,
 } from "../providers/read-priority";
+import { OWN_LIST_FRESHNESS_MS } from "../providers/freshness";
 import { readQueue, withReadPriority } from "../providers/read-priority";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type {
@@ -642,7 +643,6 @@ async function readAndCacheList(
             read.backgroundWrite === "create") &&
           cacheKey === read.listId &&
           !adapter.queuedReads &&
-          read.backgroundWrite !== "replace" &&
           fetchedAt &&
           !connection
           ? { accountId: read.accountId, fetchedAt }
@@ -737,7 +737,6 @@ async function readAndCacheList(
     !!read.earlyPage &&
     !!read.onPublishing &&
     !!read.missingManifest &&
-    !read.backgroundWrite &&
     !read.revalidateSource &&
     read.priority === "interactive" &&
     !connection &&
@@ -787,6 +786,10 @@ async function readAndCacheList(
           {
             onlyUpdateExisting: read.backgroundWrite === "replace",
             createOnly,
+            keepEmpty:
+              connection !== null &&
+              built.snapshot.complete &&
+              built.snapshot.entries.length === 0,
           },
         );
       } catch (error) {
@@ -920,11 +923,7 @@ function schedulePublicImdbBackgroundRefresh(
       await refreshList(
         {
           ...read,
-          authorizations: undefined,
           onPublishing: undefined,
-          earlyPage: undefined,
-          overlapPublish: undefined,
-          prefetched: undefined,
           priority: "background",
           backgroundWrite: current ? "replace" : "create",
         },
@@ -1027,7 +1026,6 @@ function continueInBackground(read: SourceRead, refresh: InFlightRefresh) {
     try {
       const { cachedAt } = await refreshList({
         ...read,
-        authorizations: undefined,
         policy: "prewarm",
         priority: "interactive",
         queue: { maxWaitMs: CONTINUATION_WAIT_MS, ticket: stopped.ticket },
@@ -1073,18 +1071,6 @@ function finishInBackground(read: SourceRead, refresh: InFlightRefresh) {
 
 function contentGeneration(listId: string, data: SourceCatalogData) {
   return `${listId}:${data.metas.map((meta) => `${meta.type}:${meta.id}`).join(",")}`;
-}
-
-function present(
-  data: SourceCatalogData,
-  sort: CatalogSort,
-  generation: string,
-  keepSourceDates = false,
-) {
-  const sorted = sortCatalog(data.metas, sort, generation);
-  return {
-    metas: keepSourceDates ? sorted : sorted.map(toFilterableMeta),
-  };
 }
 
 /**
@@ -1295,9 +1281,13 @@ async function loadSourceCatalog(
       explicitlyInvalidated ||
       (publicImdbSource && !cached && !manifest && !isNewCatalog(cacheKey));
     servable = !rules.noCacheFallback && (cached?.data.metas.length ?? 0) > 0;
-    if (cached && cached.data.metas.length > 0 && !revalidateSource) {
+    if (cached && !revalidateSource) {
       const age = now - cached.cachedAt.getTime();
-      if (age < freshnessMs) {
+      const freshForMs =
+        cached.data.metas.length > 0
+          ? freshnessMs
+          : Math.min(freshnessMs, OWN_LIST_FRESHNESS_MS);
+      if (age < freshForMs) {
         report({
           provider: source.provider,
           cache: "ready",
@@ -1349,7 +1339,6 @@ async function loadSourceCatalog(
         hooks?.onServable?.();
         const refresh = refreshList({
           ...read,
-          authorizations: undefined,
           onPublishing: undefined,
           priority: "background",
         });
@@ -1370,7 +1359,12 @@ async function loadSourceCatalog(
           stale: true,
         };
       }
-      if (read.policy === "catalog" && !publicImdb && age <= STALE_MAX_AGE_MS) {
+      if (
+        servable &&
+        read.policy === "catalog" &&
+        !publicImdb &&
+        age <= STALE_MAX_AGE_MS
+      ) {
         expired = { data: cached.data, generation: cached.generation };
       }
     }
@@ -1432,7 +1426,6 @@ async function loadSourceCatalog(
       isPublicReadInFlight(source.provider, source.sourceRef);
     const refresh = refreshList({
       ...read,
-      authorizations: undefined,
       priority: "interactive",
       revalidateSource,
       missingManifest,
@@ -1608,13 +1601,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
           onNewTitles: read.onNewTitles,
           onSourceRead: read.onSourceRead,
           earlyPage: singleCatalog ? read.earlyPage : undefined,
-          overlapPublish:
-            singleCatalog &&
-            read.overlapPublish &&
-            read.sort.by !== "random" &&
-            read.sort.tieBreak?.by !== "random"
-              ? true
-              : undefined,
+          overlapPublish: read.overlapPublish,
           onPublishing:
             singleCatalog &&
             read.sort.by !== "random" &&
@@ -1685,13 +1672,13 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
     LARGE_CATALOG_SIZE,
     mergedMetas.length,
   );
+  const sorted = sortCatalog(
+    mergedMetas,
+    read.sort,
+    catalogs.map((catalog) => catalog.generation).join("|"),
+  );
   return {
-    ...present(
-      { metas: mergedMetas },
-      read.sort,
-      catalogs.map((catalog) => catalog.generation).join("|"),
-      read.keepSourceDates,
-    ),
+    metas: read.keepSourceDates ? sorted : sorted.map(toFilterableMeta),
     ...(catalogs.some((catalog) => catalog.stale) ? { stale: true } : {}),
   };
 }

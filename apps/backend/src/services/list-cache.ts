@@ -3,10 +3,9 @@ import {
   GetObjectCommand,
   PutObjectCommand,
 } from "@aws-sdk/client-s3";
-import {
-  isProviderId,
-  sourceRequiresConnection,
-} from "@stremlist/shared/providers";
+import type { ListSource as CacheSource } from "@stremlist/shared/list-merge";
+import { sourceKey } from "@stremlist/shared/list-merge";
+import { sourceRequiresConnection } from "@stremlist/shared/providers";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
 import { createHash, randomUUID } from "node:crypto";
@@ -187,16 +186,6 @@ interface CatalogRead {
   catalog: CatalogObject;
 }
 
-/** The Source list a cached catalog was read from. */
-export interface CacheSource {
-  provider: string;
-  sourceRef: string;
-}
-
-function sourceKey(source: CacheSource) {
-  return `${source.provider}:${source.sourceRef}`;
-}
-
 async function servesSource(
   listId: string,
   manifest: CacheManifest,
@@ -226,7 +215,6 @@ async function servesSource(
     }
   } else if (
     source &&
-    isProviderId(source.provider) &&
     sourceRequiresConnection(source.provider, source.sourceRef)
   ) {
     return false;
@@ -293,9 +281,6 @@ const deleteListeners = new Set<DeleteListener>();
 /** Subscribe to cache deletions (used to cancel in-flight background refreshes). */
 export function onCachedListDeleted(listener: DeleteListener) {
   deleteListeners.add(listener);
-  return () => {
-    deleteListeners.delete(listener);
-  };
 }
 
 function manifestKey(listId: string) {
@@ -610,7 +595,6 @@ export async function getCachedList(
     const current = await readCatalogWithManifestRefresh(listId, manifest);
     if (
       !current ||
-      current.catalog.metas.length === 0 ||
       !(await servesSource(listId, current.manifest, source, authorizations))
     ) {
       return null;
@@ -639,10 +623,9 @@ function canReuseGeneration(
   if (manifest.contentHash !== contentHash || !manifest.generationUploadedAt) {
     return false;
   }
-  const uploadedAt = Date.parse(manifest.generationUploadedAt);
   return (
-    Number.isFinite(uploadedAt) &&
-    now - uploadedAt < GENERATION_MAX_REUSE_AGE_MS
+    now - Date.parse(manifest.generationUploadedAt) <
+    GENERATION_MAX_REUSE_AGE_MS
   );
 }
 
@@ -679,6 +662,8 @@ export interface WriteCachedListOptions {
    * a newer generation.
    */
   createOnly?: boolean;
+  /** Save a Catalog with no Titles, which otherwise deletes the saved one. */
+  keepEmpty?: boolean;
 }
 
 export async function writeCachedList(
@@ -698,7 +683,7 @@ export async function writeCachedList(
       manifest.source === sourceKey(source));
 
   const metas = uniqueMetas(listData.metas);
-  if (metas.length === 0) {
+  if (metas.length === 0 && !options?.keepEmpty) {
     if (options?.createOnly) {
       const current = await readManifestFromR2(listId);
       if (current.manifest !== null || current.etag !== undefined) return null;
@@ -831,11 +816,15 @@ export async function writeCachedList(
       });
     } catch (error) {
       if (isPreconditionFailed(error)) {
-        if (options?.createOnly) {
+        if (options?.createOnly || metas.length === 0) {
           invalidateInFlightManifestRead(listId);
           if (isNewCatalog(listId)) manifestMemoryCache.delete(listId);
           pageMetas.delete(listId);
-          if (uploaded) {
+          if (
+            uploaded &&
+            (await readManifestFromR2(listId)).manifest?.catalogKey !==
+              uploaded.catalogKey
+          ) {
             await deleteObsoleteGeneration(listId, uploaded.catalogKey);
           }
           return null;
@@ -887,11 +876,7 @@ export async function findCachedMeta(
     if (!manifest) {
       if (
         isNewCatalog(listId) &&
-        !(
-          source &&
-          isProviderId(source.provider) &&
-          sourceRequiresConnection(source.provider, source.sourceRef)
-        )
+        !(source && sourceRequiresConnection(source.provider, source.sourceRef))
       ) {
         const staged = pageMetas.get(listId);
         if (staged && (!source || staged.source === sourceKey(source))) {

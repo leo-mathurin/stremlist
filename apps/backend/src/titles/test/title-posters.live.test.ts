@@ -10,7 +10,7 @@ import {
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
 import { db, resetRpc } from "../../test/helpers/mock-supabase";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
-import { findPosters, resetPosterMemory } from "../title-posters";
+import { findPosters } from "../title-posters";
 import { resetTvdbToken } from "../tvdb";
 
 const server = useMswServer();
@@ -19,7 +19,6 @@ useBackgroundTasks();
 beforeEach(() => {
   db.reset();
   resetRpc();
-  resetPosterMemory();
   resetTvdbToken();
 });
 

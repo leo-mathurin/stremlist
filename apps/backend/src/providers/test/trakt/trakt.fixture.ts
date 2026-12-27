@@ -1,3 +1,5 @@
+import type { TraktMedia } from "../../trakt/entries";
+
 /** Recorded shapes (api.trakt.tv, 2026-10-06), trimmed. */
 export const clerks = {
   title: "Clerks III",
@@ -52,19 +54,6 @@ export const noImdbShow = {
     tvdb: null,
   },
 };
-
-/** A movie or show as Trakt embeds it in a list item. */
-export interface TraktMedia {
-  title: string;
-  year?: number;
-  ids: {
-    trakt: number;
-    slug?: string;
-    imdb?: string | null;
-    tmdb?: number;
-    tvdb?: number | null;
-  };
-}
 
 export function listed(
   type: "movie" | "show" | "season" | "episode",

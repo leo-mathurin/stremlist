@@ -2,6 +2,7 @@ import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { z } from "zod";
 import { scheduleBackgroundTask } from "../lib/background";
 import { mapWithConcurrency } from "../lib/concurrency";
+import { LruCache } from "../lib/lru";
 import { isTmdbConfigured, tmdbGet } from "./tmdb";
 
 /** When a movie came out to stream or buy, as the list cache keeps it. */
@@ -21,10 +22,9 @@ const CONCURRENCY = 6;
 const MEMORY_MAX_ENTRIES = 5000;
 const DIGITAL_OR_PHYSICAL_RELEASE_TYPES = new Set([4, 5]);
 
-const memory = new Map<
-  string,
-  Required<Pick<DigitalRelease, "digitalCheckedAt">> & DigitalRelease
->();
+const memory = new LruCache<string, DigitalRelease>({
+  maxEntries: MEMORY_MAX_ENTRIES,
+});
 
 /**
  * Whether a movie is recent enough to wait for its digital release: out in
@@ -92,20 +92,6 @@ export async function fetchDigitalRelease(imdbId: string) {
   return Number.isFinite(first) ? new Date(first).toISOString() : null;
 }
 
-function remember(imdbId: string, release: DigitalRelease) {
-  if (!release.digitalCheckedAt) return;
-  memory.delete(imdbId);
-  memory.set(imdbId, {
-    ...release,
-    digitalCheckedAt: release.digitalCheckedAt,
-  });
-  while (memory.size > MEMORY_MAX_ENTRIES) {
-    const oldest = memory.keys().next().value;
-    if (!oldest) break;
-    memory.delete(oldest);
-  }
-}
-
 function digitalReleaseOf(meta: DigitalRelease) {
   return {
     ...(meta.digitalReleased ? { digitalReleased: meta.digitalReleased } : {}),
@@ -160,7 +146,7 @@ export async function withDigitalReleases<
           digitalCheckedAt: new Date(now).toISOString(),
         };
         found.set(id, release);
-        remember(id, release);
+        memory.set(id, release);
       } catch (error) {
         console.error(
           `TMDB digital release lookup failed for ${id}:`,

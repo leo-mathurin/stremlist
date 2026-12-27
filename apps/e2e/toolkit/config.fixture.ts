@@ -35,6 +35,9 @@ export const SAVED_WITH_CHANGES =
 /** The label of the Save button before the first save creates the Account. */
 export const SAVE_NEW = "Save";
 
+/** The label of the field that takes a list link. */
+export const PASTE = "Paste a link to a watchlist or list";
+
 /** Open the Quick add row of `provider`, unless it is already open. */
 export async function openQuickAdd(screen: Screen, provider: ProviderId) {
   const row = screen.getByTestId(`quick-add-${provider}`);
@@ -544,20 +547,13 @@ export function savedLists(
 
 type Json = NonNullable<Parameters<WebRoute["fulfill"]>[0]["json"]>;
 
-function isJsonValue(value: unknown): value is Json | null {
-  if (value === null) return true;
-  if (Array.isArray(value)) return value.every(isJsonValue);
-  if (isRecord(value)) return Object.values(value).every(isJsonValue);
-  return ["string", "number", "boolean"].includes(typeof value);
+function isJson(value: unknown): value is Json {
+  return value !== null;
 }
 
 /** Typed fixtures as a route body (interfaces are not JSON-typed). */
 export function toJson<T>(value: T) {
-  const json: unknown = JSON.parse(JSON.stringify(value));
-  if (json === null || !isJsonValue(json)) {
-    throw new Error(`Not a JSON route body: ${JSON.stringify(value)}`);
-  }
-  return json;
+  return parseJson(JSON.stringify(value), isJson, "route body");
 }
 
 /** The JSON body that the app sent, as checked by `is`. */
@@ -583,14 +579,6 @@ export function isResolveRequest(
 }
 
 /**
- * A configuration that the fixture serves. It can hold a value that the
- * answer type does not allow: `lastFetchedAt: null`.
- */
-export type ServedConfig = Omit<AccountConfigResponse, "lastFetchedAt"> & {
-  lastFetchedAt: string | null;
-};
-
-/**
  * Serve one Account's configuration and record every save. Saves succeed
  * and echo the submitted Lists (with `genres`), as the backend does, once
  * `gate` resolves. A load answers `state.config`, so the test can change the
@@ -598,7 +586,7 @@ export type ServedConfig = Omit<AccountConfigResponse, "lastFetchedAt"> & {
  */
 export async function routeConfig(
   browser: Browser,
-  initial: ServedConfig = configuration,
+  initial: AccountConfigResponse = configuration,
   key = accountId,
   options: { gate?: Promise<void>; genres?: string[] } = {},
 ) {
@@ -657,19 +645,16 @@ export async function routeCreateAccount(browser: Browser) {
  */
 export async function gatedSaves(
   browser: Browser,
-  config: ServedConfig,
+  config: AccountConfigResponse,
   genres?: string[],
 ) {
   await baseRoutes(browser);
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = Promise.withResolvers<void>();
   const { submissions } = await routeConfig(browser, config, accountId, {
-    gate,
+    gate: gate.promise,
     genres,
   });
-  return { submissions, release: () => release() };
+  return { submissions, release: gate.resolve };
 }
 
 /** A successful `/links/resolve` answer. */
@@ -747,6 +732,53 @@ export async function routeConnectionSources(
       await route.fulfill({ json: toJson({ sources }) });
     },
   );
+}
+
+export async function routeOAuth(
+  browser: Browser,
+  provider: string,
+  authorizeUrl: string,
+  answer: string,
+  onComplete = () => {},
+  key: string | null = accountId,
+) {
+  const starts: string[] = [];
+  const authorized: string[] = [];
+  const completions: Record<string, unknown>[] = [];
+  await browser.route(
+    key
+      ? `${backend}/${key}/connections/${provider}/start`
+      : `${backend}/connections/${provider}/start`,
+    async (route) => {
+      starts.push(route.request.method);
+      await route.fulfill({
+        json: { ok: true, authorizeUrl, browserKey: "fixture-browser-key" },
+      });
+    },
+  );
+  await browser.route(
+    `${backend}/connections/${provider}/complete`,
+    async (route) => {
+      const body = parseBody(route, isRecord);
+      completions.push(body);
+      onComplete();
+      await route.fulfill({
+        json: { ok: true, accountId, created: key === null },
+      });
+    },
+  );
+  const back = `http://127.0.0.1:4311/configure#oauth=${provider}&state=fixture-state&${answer}`;
+  await browser.route(
+    `${new URL(authorizeUrl).origin}/oauth/**`,
+    async (route) => {
+      authorized.push(route.request.url);
+      await route.fulfill({
+        contentType: "text/html",
+        body: `<!doctype html><title>Authorize</title><script>location.replace(${JSON.stringify(back)})</script>`,
+      });
+    },
+  );
+  return { starts, authorized, completions };
 }
 
 /**

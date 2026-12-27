@@ -214,7 +214,6 @@ export async function traktPlays(
 }
 
 export const traktActions: ProviderActions = {
-  kinds: ["watchlist", "watched", "rating"],
   getMembership,
   getWatchHistory,
   perform,

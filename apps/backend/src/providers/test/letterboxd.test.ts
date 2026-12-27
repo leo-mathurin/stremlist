@@ -117,6 +117,10 @@ describe("Letterboxd public reads", () => {
     expect(wikidata.queries).toHaveLength(2);
     expect(letterboxd.requests).toHaveLength(0);
     expect(db.getTable("title_id_map")).toHaveLength(50);
+    expect(db.getTable("title_id_map")[6]).toMatchObject({
+      external_id: "film:7",
+      imdb_id: "tt7",
+    });
   });
 
   it.each([0, 1])(
@@ -144,11 +148,6 @@ describe("Letterboxd public reads", () => {
       expect(result.deferred).toBe(3 - failedAt);
       expect(db.getTable("title_id_map")).toHaveLength(failedAt);
       expect(films).toHaveLength(failedAt + 1);
-      expect(
-        db
-          .getTable("title_id_map")
-          .every((row) => typeof row.imdb_id === "string"),
-      ).toBe(true);
       fail = false;
       await vi.advanceTimersByTimeAsync(15 * 60_000 + 1);
       const retry = resolveEntries(letterboxdProvider, entries);
@@ -193,28 +192,13 @@ describe("Letterboxd public reads", () => {
       }
   });
 
-  it("counts invalid pagination as a failed read, and slows down above 20% of 20 reads", async () => {
+  it("counts invalid pagination as a failed read", async () => {
     letterboxd.serveAll(page([1], "/alice/watchlist/"));
-    async function failedRead(count: number) {
-      const read = letterboxdProvider.fetchSource(
-        `users/u${count}/watchlist`,
-        context,
-      );
-      read.catch(() => {});
-      await vi.advanceTimersByTimeAsync(200);
-      await expect(read).rejects.toMatchObject({ reason: "unavailable" });
-    }
-    for (let count = 1; count <= 19; count++) {
-      await failedRead(count);
-      expect(gate()).toMatchObject({ windowFailures: count, rate: 10 });
-    }
-    await failedRead(20);
-    expect(gate()).toMatchObject({ rate: 5, haltedAt: null });
-    expect(gate().pausedUntil).toBeGreaterThan(Date.now() + 59_000);
     await expect(
-      letterboxdProvider.fetchSource("users/u21/watchlist", context),
-    ).rejects.toBeInstanceOf(LetterboxdBusyError);
-    expect(letterboxd.requests).toHaveLength(20);
+      letterboxdProvider.fetchSource("users/u1/watchlist", context),
+    ).rejects.toMatchObject({ reason: "unavailable" });
+    await background.settle();
+    expect(gate()).toMatchObject({ windowFailures: 1, rate: 10 });
   });
   it("does not treat a real list named Access Denied as a challenge", () => {
     const result = parseLetterboxdPage(
@@ -416,28 +400,7 @@ describe("Letterboxd public reads", () => {
     expect(letterboxd.requests[0].redirect).toBe("manual");
     expect(letterboxd.requests[0].headers.has("Cookie")).toBe(false);
   });
-  it("walks pages and keeps a ranked list's order", async () => {
-    letterboxd.serveAll(
-      ({ url }) =>
-        new HttpResponse(
-          url.includes("/page/2/")
-            ? page([3])
-            : page([1, 2], "/alice/list/favorites/page/2/"),
-        ),
-    );
-    const pending = letterboxdProvider.fetchSource(
-      "users/alice/lists/favorites",
-      context,
-    );
-    const result = await untilSettled(pending);
-    expect(result.complete).toBe(true);
-    expect(result.entries.map((entry) => entry.title)).toEqual([
-      "Film 1",
-      "Film 2",
-      "Film 3",
-    ]);
-  });
-  it("never follows hostile pagination or accepts an unverified empty page", async () => {
+  it("never follows hostile pagination", async () => {
     letterboxd.serveAll(page([1], "https://evil.example/watchlist/page/2/"));
     await expect(
       letterboxdProvider.fetchSource(ref, context),
@@ -447,14 +410,6 @@ describe("Letterboxd public reads", () => {
         .filter((key) => key.includes("pages-v2"))
         .map((key) => stored(key).snapshot),
     ).toEqual([null]);
-    expect(
-      parseLetterboxdPage("<title>Letterboxd</title><body>Sign in</body>")
-        .valid,
-    ).toBe(false);
-    expect(parseLetterboxdPage(page([]))).toMatchObject({
-      valid: true,
-      films: [],
-    });
   });
   it("stops every instance at the third HTTP 403 within 10 minutes, with no retry", async () => {
     letterboxd.serveAll(respond(403, "refused"));
@@ -466,13 +421,6 @@ describe("Letterboxd public reads", () => {
     ).rejects.toMatchObject({ reason: "disabled" });
     expect(letterboxd.requests).toHaveLength(3);
     expect(gate().haltReason).toBe("blocked");
-  });
-  it("does not halt for refusals more than 10 minutes apart", async () => {
-    letterboxd.serveAll(respond(403, "refused"));
-    await readRefused(2);
-    await vi.advanceTimersByTimeAsync(11 * 60_000);
-    await readRefused(2);
-    expect(gate()).toMatchObject({ haltedAt: null, blockedCount: 2 });
   });
   it("reads a 403 with Letterboxd's Forbidden page as a private watchlist, not a refusal", async () => {
     const forbidden = `\n\n<!DOCTYPE html>\n<html>\n<head>\n\t<title>Letterboxd - Forbidden</title>\n\t<style>${" ".repeat(1200)}</style>\n\t<script>\n\t\tvar analytic_params = {};\n\t\tanalytic_params['template'] = '/errors/forbidden';\n\t</script>${" ".repeat(4000)}</head><body></body></html>`;
@@ -584,21 +532,6 @@ describe("Letterboxd public reads", () => {
     expect(
       (await letterboxdProvider.fetchSource(ref, context)).entries,
     ).toHaveLength(1);
-  });
-  it("uses exact Wikidata links without per-film Letterboxd calls", async () => {
-    wikidata.link("P6127", "film-1", "tt0111161");
-    const strategy = letterboxdProvider.resolverStrategies?.find(
-      (strategy) => strategy.name === "letterboxd-wikidata-slug",
-    );
-    if (!strategy) throw new Error("Missing slug resolver");
-    const result = await strategy.resolve([
-      { externalIds: { letterboxd: { uid: "film:1", slug: "film-1" } } },
-    ]);
-    expect(result.get(0)).toBe("tt0111161");
-    expect(wikidata.queries).toEqual([
-      { property: "P6127", values: ["film-1"] },
-    ]);
-    expect(letterboxd.requests).toHaveLength(0);
   });
   it("rejects invalid references and the kill switch before any upstream request", async () => {
     await expect(

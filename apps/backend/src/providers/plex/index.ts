@@ -2,7 +2,7 @@ import { mapWithConcurrency } from "../../lib/concurrency";
 import { listTypeOf } from "@stremlist/shared/providers";
 import { tmdbExternalIdsStrategy } from "../../titles/tmdb";
 import { OWN_LIST_FRESHNESS_MS, SHARED_LIST_FRESHNESS_MS } from "../freshness";
-import { SourceUnavailableError } from "../types";
+import { requireConnection, SourceUnavailableError } from "../types";
 import type {
   ConnectionAccess,
   ProviderAdapter,
@@ -20,14 +20,7 @@ import {
 } from "./read";
 import { mediaServers, serverLists, serverSource } from "./server";
 
-function requireConnection(ctx: ProviderContext) {
-  if (!ctx.connection)
-    throw new SourceUnavailableError(
-      "needs_connection",
-      "Connect Plex to read this list",
-    );
-  return ctx.connection;
-}
+const NEEDS_CONNECTION = "Connect Plex to read this list";
 
 async function username(connection: ConnectionAccess) {
   return (
@@ -37,7 +30,7 @@ async function username(connection: ConnectionAccess) {
 }
 
 async function source(ref: string, ctx: ProviderContext, maxPages = MAX_PAGES) {
-  const connection = requireConnection(ctx);
+  const connection = requireConnection(ctx, NEEDS_CONNECTION);
   if (listTypeOf("plex", ref) === "plex:other")
     throw new SourceUnavailableError("not_found", "Unknown Plex list");
   const get = plexReader(connection);
@@ -79,7 +72,7 @@ export const plexProvider: ProviderAdapter = {
   },
   account: plexAccount,
   async validateSource(ref, ctx) {
-    const connection = requireConnection(ctx);
+    const connection = requireConnection(ctx, NEEDS_CONNECTION);
     const own = /^users\/([^/]+)\/(watchlist|watch-history|ratings)$/.exec(ref);
     if (
       own &&
@@ -98,7 +91,7 @@ export const plexProvider: ProviderAdapter = {
   async fetchSource(ref, ctx) {
     const result = await source(ref, ctx);
     const entries = await result.entries();
-    await requireConnection(ctx).reportWorking();
+    await requireConnection(ctx, NEEDS_CONNECTION).reportWorking();
     return { entries, complete: result.complete };
   },
   async listConnectionSources(connection) {

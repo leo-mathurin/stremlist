@@ -2,6 +2,7 @@ import { z } from "zod";
 import { scheduleBackgroundTask } from "../lib/background";
 import { sendHeartbeat } from "../lib/heartbeat";
 import { supabase } from "../lib/supabase";
+import { sleep } from "./http";
 import type { LetterboxdRequestDetails } from "./letterboxd-request-log";
 import {
   letterboxdRecordArgs,
@@ -64,21 +65,18 @@ const reportSchema = z.object({
 });
 const statusSchema = z.object({
   halted: z.boolean(),
-  halt_reason: z.enum(["blocked", "rate_limited"]).nullable(),
   probe_due: z.boolean(),
   paused_ms: z.number(),
   rate: z.number(),
   slow_ms: z.number(),
 });
 
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
 const halted = () =>
   new SourceUnavailableError(
     "disabled",
     "Letterboxd is temporarily unavailable",
   );
-const unreadable = () =>
+export const unreadable = () =>
   new SourceUnavailableError(
     "unavailable",
     "Letterboxd is temporarily unavailable",

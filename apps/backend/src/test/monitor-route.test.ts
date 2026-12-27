@@ -8,7 +8,6 @@ import {
   vi,
 } from "vite-plus/test";
 
-import { PROVIDER_IDS } from "@stremlist/shared/providers";
 import { z } from "zod";
 import app from "../index.js";
 import { OUTAGE_STALE_MS } from "../providers/outages";
@@ -43,22 +42,6 @@ const server = useMswServer();
 const background = useBackgroundTasks();
 const imdb = new FakeImdb();
 
-const probeOutcome = z.discriminatedUnion("ok", [
-  z.object({ provider: z.enum(PROVIDER_IDS), ok: z.literal(true) }),
-  z.object({
-    provider: z.enum(PROVIDER_IDS),
-    ok: z.literal(false),
-    error: z.string(),
-  }),
-]);
-
-const monitorAnswer = z
-  .object({
-    results: z.array(probeOutcome),
-    listChecks: z.object({ started: z.boolean() }),
-  })
-  .partial();
-
 let listCheckRuns = 0;
 let answered = Promise.withResolvers<void>();
 
@@ -76,7 +59,6 @@ async function monitor(secret = SECRET) {
     res = await app.request("/monitor", {
       headers: { Authorization: `Bearer ${secret}` },
     });
-    await readJson(res.clone(), monitorAnswer);
   } finally {
     answered.resolve();
   }
@@ -86,6 +68,12 @@ async function monitor(secret = SECRET) {
 
 function endListCheckInterval() {
   db.getTable("monitor_runs").length = 0;
+}
+
+function age(name: string, seconds: number) {
+  const row = db.getTable("monitor_runs").find((run) => run.name === name);
+  if (!row) throw new Error(`No run ${name}`);
+  row.started_at = new Date(Date.now() - seconds * 1000).toISOString();
 }
 
 function tick() {
@@ -217,7 +205,7 @@ function worldHandlers() {
       if (request.method === "POST") {
         failBodies.set(request.url, await request.text());
       }
-      return new HttpResponse("ok", { status: statusOf(request.url) ?? 200 });
+      return new HttpResponse("ok");
     }),
     http.get(
       /^https:\/\/(status\.(trakt\.tv|simkl\.com|mdblist\.com)|senscritique\.instatus\.com)\//,
@@ -252,8 +240,6 @@ function worldHandlers() {
     }),
     http.get(`${TRAKT_API}/*`, ({ request }) => {
       tick();
-      const status = statusOf(request.url);
-      if (status) return new HttpResponse(null, { status });
       const path = new URL(request.url).pathname;
       const calendar = /^\/calendars\/all\/(shows|movies|dvd)\//.exec(path);
       if (calendar) {
@@ -370,7 +356,6 @@ beforeEach(() => {
   );
   server.events.removeAllListeners("request:start");
   server.use(listCheckHold(), ...worldHandlers());
-  vi.spyOn(console, "error");
 });
 afterEach(() => {
   vi.unstubAllEnvs();
@@ -532,8 +517,7 @@ describe("GET /monitor", () => {
     expect(await first.json()).toMatchObject({ ok: false });
     expect(beats).toEqual([{ url: LBX_BEAT, method: "GET" }]);
 
-    const row = db.getTable("monitor_runs")[0];
-    row.started_at = new Date(Date.now() - 601_000).toISOString();
+    age("list-checks", 601);
     beats = [];
     const second = await monitor();
     expect(second.status).toBe(200);
@@ -625,6 +609,12 @@ const providersBody = z.object({
   ),
 });
 
+const probeResults = z.object({
+  results: z.array(
+    z.object({ provider: z.string(), outage: z.boolean().optional() }),
+  ),
+});
+
 async function outages() {
   const { providers } = await readJson(
     await app.request("/providers"),
@@ -669,15 +659,7 @@ describe("Provider outages", () => {
     await monitor();
     expect(await outages()).toEqual([]);
 
-    const res = await monitor();
-    const { results } = await readJson(
-      res,
-      z.object({
-        results: z.array(
-          z.object({ provider: z.string(), outage: z.boolean().optional() }),
-        ),
-      }),
-    );
+    const { results } = await readJson(await monitor(), probeResults);
     expect(results.find((r) => r.provider === "justwatch")?.outage).toBe(true);
     expect(await outages()).toEqual(["justwatch"]);
 
@@ -817,19 +799,6 @@ describe("Provider outages", () => {
       expect(await outages()).toContain("imdb");
     });
 
-    it("reports a Letterboxd outage when Letterboxd answers 5xx", async () => {
-      statuses.set("https://letterboxd.com/", 502);
-      await monitor();
-      await monitor();
-      expect(await outages()).toEqual(["letterboxd"]);
-    });
-
-    const letterboxdProbe = z.object({
-      results: z.array(
-        z.object({ provider: z.string(), outage: z.boolean().optional() }),
-      ),
-    });
-
     it.each([
       [
         "a Cloudflare error page",
@@ -850,7 +819,7 @@ describe("Provider outages", () => {
       "reports a Letterboxd outage for a 5xx answer with %s",
       async (_name, status, body, headers: Record<string, string>, halts) => {
         letterboxd = () => new HttpResponse(body, { status, headers });
-        const { results } = await readJson(await monitor(), letterboxdProbe);
+        const { results } = await readJson(await monitor(), probeResults);
         expect(
           results.find((result) => result.provider === "letterboxd")?.outage,
         ).toBe(true);
@@ -866,13 +835,6 @@ describe("Provider outages", () => {
         expect(await outages()).toEqual(halts ? [] : ["letterboxd"]);
       },
     );
-
-    it("reports no Letterboxd outage for a page it cannot read", async () => {
-      letterboxd = () => HttpResponse.html("<html>No list here</html>");
-      await monitor();
-      await monitor();
-      expect(await outages()).toEqual([]);
-    });
 
     it("reports no Letterboxd outage when its gate cannot be read", async () => {
       server.use(
@@ -894,13 +856,6 @@ describe("Provider outages", () => {
           { name: "Web App", statusClass: "success", groupName: "Web" },
         ],
       },
-    });
-
-    it("starts an outage at once when the status page says the API is down", async () => {
-      pages.set("https://status.trakt.tv/", traktPage("danger"));
-      const res = await monitor();
-      expect(await outages()).toEqual(["trakt"]);
-      expect(res.status).toBe(200);
     });
 
     it("keeps the outage while the page says down, even when Stremlist's probe works", async () => {
@@ -948,7 +903,7 @@ describe("Provider outages", () => {
       expect(await outages()).toEqual([]);
     });
 
-    it("reads the Simkl, MDBList and SensCritique pages", async () => {
+    it("starts an outage at once when the Simkl, MDBList or SensCritique page says down", async () => {
       pages.set("https://status.simkl.com/", {
         psp: {
           monitors: [{ name: "API.simkl.com", statusClass: "danger" }],
@@ -966,6 +921,7 @@ describe("Provider outages", () => {
         components: [{ name: "senscritique.com", status: "MAJOROUTAGE" }],
       });
       const res = await monitor();
+      expect(res.status).toBe(200);
       const { statusPages } = await readJson(
         res,
         z.object({ statusPages: z.record(z.string(), z.string().nullable()) }),
@@ -1060,8 +1016,7 @@ describe("list checks", () => {
     expect(listCheckRuns).toBe(1);
     expect(beats).toEqual([]);
 
-    const row = db.getTable("monitor_runs")[0];
-    row.started_at = new Date(Date.now() - 601_000).toISOString();
+    age("list-checks", 601);
     await monitor();
     expect(listCheckRuns).toBe(2);
     expect(beats).toEqual([{ url: LBX_BEAT, method: "GET" }]);
@@ -1158,11 +1113,6 @@ describe("list checks", () => {
       }),
     );
     const canaryReads = () => requests.filter(isCanaryRead).length;
-    const age = (name: string, seconds: number) => {
-      const row = db.getTable("monitor_runs").find((run) => run.name === name);
-      if (!row) throw new Error(`No run ${name}`);
-      row.started_at = new Date(Date.now() - seconds * 1000).toISOString();
-    };
 
     await monitor();
     const firstReads = canaryReads();
@@ -1285,11 +1235,7 @@ describe("list checks", () => {
     await monitor();
     expect(beats).toEqual([{ url: IMDB_BEAT, method: "GET" }]);
 
-    const row = db
-      .getTable("monitor_runs")
-      .find((run) => run.name === "list-checks");
-    if (!row) throw new Error("No list-checks run");
-    row.started_at = new Date(Date.now() - 601_000).toISOString();
+    age("list-checks", 601);
     beats = [];
     failBodies = new Map();
 

@@ -25,6 +25,36 @@ export function unexpectedRequest(request: Request, reason?: string) {
   return HttpResponse.error();
 }
 
+/** One request that a fake Provider API received. */
+export interface FakeRequest {
+  method: string;
+  path: string;
+  query: URLSearchParams;
+  token: string | null;
+  body: unknown;
+}
+
+export async function readFakeRequest(request: Request) {
+  const url = new URL(request.url);
+  const raw = request.method === "GET" ? "" : await request.text();
+  const body: unknown = raw ? JSON.parse(raw) : null;
+  return {
+    method: request.method,
+    path: url.pathname,
+    query: url.searchParams,
+    token:
+      request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? null,
+    body,
+  } satisfies FakeRequest;
+}
+
+/** A configured answer: the JSON body, or only the status without one. */
+export function statusAnswer(answer: { status: number; body?: unknown }) {
+  return answer.body === undefined
+    ? new HttpResponse(null, { status: answer.status })
+    : HttpResponse.json(answer.body, { status: answer.status });
+}
+
 /**
  * Starts an MSW server for the calling test file. It serves the in-memory
  * Supabase and R2 stores to the real clients. Its last handler answers every

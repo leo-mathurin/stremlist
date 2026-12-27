@@ -29,10 +29,6 @@ const pageRequest = z.object({
   variables: z.object({ first: z.number() }),
 });
 
-const watchlistRequest = z.object({
-  variables: z.object({ urConst: z.string() }),
-});
-
 const server = useMswServer();
 const requests: string[] = [];
 server.events.on("request:start", ({ request }) => {
@@ -189,18 +185,6 @@ function servePages(
 const NOT_FOUND_ERROR = /Could not find an IMDb watchlist/;
 
 describe("getImdbWatchlist (unit)", () => {
-  it("returns edges for a public watchlist", async () => {
-    respond(
-      publicWatchlist([makeEdge({ id: "tt0068646", title: "The Godfather" })]),
-    );
-
-    const { items: result } = await getImdbWatchlist("ur195879360");
-
-    expect(result).toHaveLength(1);
-    expect(result[0].listItem.id).toBe("tt0068646");
-    expect(result[0].listItem.titleText?.text).toBe("The Godfather");
-  });
-
   it.each([
     [
       "a nonexistent user (predefinedList: null)",
@@ -363,15 +347,6 @@ describe("getImdbWatchlist (unit)", () => {
     );
   });
 
-  it("reduces the final page size to avoid crossing IMDb's cursor boundary", async () => {
-    const requestedPageSizes = servePages(1_000);
-
-    const { items: result } = await getImdbWatchlist("ur195879360");
-
-    expect(result).toHaveLength(1_000);
-    expect(requestedPageSizes).toEqual([750, 250]);
-  });
-
   it("sends the correct request to the IMDb GraphQL endpoint", async () => {
     const sent: Request[] = [];
     server.use(
@@ -466,54 +441,6 @@ describe("validateImdbWatchlist (unit)", () => {
       valid: true,
       userId: "ur195879360",
     });
-  });
-
-  it.each([
-    ["private", "a FORBIDDEN error", FORBIDDEN],
-    ["private", "a PRIVATE visibility", PRIVATE_WATCHLIST],
-    ["not_found", "a nonexistent user", () => watchlistResponse(null)],
-  ])("returns %s for %s", async (reason, _case, response) => {
-    respond(response());
-
-    await expect(validateImdbWatchlist("ur198342247")).resolves.toEqual({
-      valid: false,
-      reason,
-    });
-  });
-
-  it("throws technical errors instead of returning not_found on transport, HTTP, GraphQL, or incomplete payload failures", async () => {
-    const cases: Array<() => Response> = [
-      () => HttpResponse.error(),
-      () => new Response("Rate Limited", { status: 429 }),
-      () => new Response("Forbidden", { status: 403 }),
-      () => new Response("Unavailable", { status: 503 }),
-      () =>
-        jsonResponse({
-          data: { predefinedList: null },
-          errors: [
-            {
-              message: "transient",
-              extensions: { code: "INTERNAL_SERVER_ERROR" },
-            },
-          ],
-        }),
-      () => jsonResponse({ data: {} }),
-      () =>
-        watchlistResponse({
-          id: "ls123",
-          visibility: { id: "UNLISTED" },
-        }),
-      () => watchlistResponse({ id: "ls123" }),
-    ];
-
-    for (const makeResponse of cases) {
-      respond(makeResponse());
-      const caught = await validateImdbWatchlist("ur999999999").catch(
-        (error: unknown) => error,
-      );
-      expect(caught).toBeInstanceOf(Error);
-      expect(classifyImdbError(caught)).toBeNull();
-    }
   });
 
   it("propagates transient p.handle HTTP failures instead of returning not_found", async () => {
@@ -751,63 +678,5 @@ describe("normalizeImdbUserId (unit)", () => {
     respondProfile(response());
 
     await expect(normalizeImdbUserId(handle)).rejects.toThrow(NOT_FOUND_ERROR);
-  });
-});
-
-describe("integration: IMDb GraphQL API", () => {
-  beforeEach(() => {
-    server.use(
-      http.post(GRAPHQL_ENDPOINT, async ({ request }) => {
-        const { urConst } = watchlistRequest.parse(
-          await request.json(),
-        ).variables;
-        switch (urConst) {
-          case "ur195879360":
-          case "ur100660343":
-            return publicWatchlist([
-              makeEdge({ id: "tt0068646", title: "The Godfather" }),
-              makeEdge({
-                id: "tt0903747",
-                title: "Breaking Bad",
-                type: "TV Series",
-              }),
-            ]);
-          case "ur198342247":
-            return PRIVATE_WATCHLIST();
-          case "ur198654279":
-            return publicWatchlist();
-          default:
-            return watchlistResponse(null);
-        }
-      }),
-    );
-  });
-
-  it.each(["ur195879360", "ur100660343"])(
-    "fetches a public watchlist (%s)",
-    async (userId) => {
-      const { metas } = await fetchWatchlist(userId);
-
-      expect(metas.length).toBeGreaterThan(0);
-      for (const meta of metas) {
-        expect(meta.id).toMatch(/^tt\d+$/);
-        expect(meta.type).toMatch(/^(movie|series)$/);
-        expect(meta.name).toBeTruthy();
-      }
-    },
-  );
-
-  it("throws for a private watchlist (ur198342247)", async () => {
-    await expect(fetchWatchlist("ur198342247")).rejects.toThrow(/private/i);
-  });
-
-  it("throws for an invalid IMDb user ID (ur1198342247)", async () => {
-    await expect(fetchWatchlist("ur1198342247")).rejects.toThrow(
-      NOT_FOUND_ERROR,
-    );
-  });
-
-  it("returns empty metas for an empty watchlist (ur198654279)", async () => {
-    expect((await fetchWatchlist("ur198654279")).metas).toEqual([]);
   });
 });

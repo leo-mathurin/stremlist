@@ -5,12 +5,12 @@ import { CheckIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const checkboxVariants = cva(
-  "peer relative flex size-4 shrink-0 items-center justify-center rounded-[4px] border bg-white shadow-xs outline-none transition-[background-color,border-color,box-shadow] duration-150 ease-out after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20 dark:bg-input/30 dark:aria-invalid:ring-destructive/40",
+  "peer relative flex size-4 shrink-0 items-center justify-center rounded-[4px] border bg-white shadow-xs outline-none transition-[background-color,border-color,box-shadow] duration-150 ease-out after:absolute after:-inset-x-3 after:-inset-y-2 focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 aria-invalid:border-destructive aria-invalid:ring-destructive/20",
   {
     variants: {
       variant: {
         default:
-          "border-input data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground dark:data-[state=checked]:bg-primary",
+          "border-input data-[state=checked]:border-primary data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground",
 
         warning:
           "border-warning-700 data-[state=checked]:bg-warning-700 data-[state=checked]:text-white",

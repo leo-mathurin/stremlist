@@ -1,7 +1,9 @@
 import { strict as assert } from "node:assert";
-import { appendFileSync } from "node:fs";
-import { HttpResponse, http, passthrough } from "msw";
-import { setupServer } from "msw/node";
+import {
+  type FixtureRequest,
+  installFetchFixture,
+  unsupported,
+} from "./fetch.fixture.js";
 import { isRecord } from "./json.js";
 
 const NEWSLETTER_ERRORS = new Map([
@@ -39,35 +41,15 @@ const NEWSLETTER_ERRORS = new Map([
   ],
 ]);
 
-const LOOPBACK = new Set(["127.0.0.1", "localhost", "[::1]"]);
-
-function unexpectedLog() {
-  const file = process.env.E2E_UNEXPECTED_REQUEST_LOG;
-  if (!file) throw new Error("E2E_UNEXPECTED_REQUEST_LOG is not set");
-  return file;
-}
-const unexpectedFile = unexpectedLog();
-
-function refuse(request: Request, reason: string) {
-  appendFileSync(
-    unexpectedFile,
-    `${JSON.stringify({ method: request.method, url: request.url, reason })}\n`,
-  );
-  return HttpResponse.error();
-}
-
-function expected(answer: (body: Record<string, unknown>) => Response) {
-  return async ({ request }: { request: Request }) => {
-    try {
-      const body: unknown = await request.json();
-      assert.ok(isRecord(body), "Expected a JSON object body");
-      return answer(body);
-    } catch (error) {
-      return refuse(
-        request,
-        error instanceof Error ? error.message : String(error),
-      );
-    }
+function post(
+  path: string,
+  answer: (body: Record<string, unknown>) => Response,
+) {
+  return ({ request, url, body }: FixtureRequest) => {
+    if (request.method !== "POST" || url.pathname !== path)
+      unsupported(request, "No fixture answers this request");
+    assert.ok(isRecord(body), "Expected a JSON object body");
+    return answer(body);
   };
 }
 
@@ -77,7 +59,7 @@ function newsletter(body: Record<string, unknown>) {
   assert.ok(typeof email === "string", "Expected an email");
   assert.match(email, /@example\.test$/);
   const scenario = email.split("@")[0];
-  if (scenario === "offline") return HttpResponse.error();
+  if (scenario === "offline") return Response.error();
   if (scenario === "success") return Response.json({ id: "fixture-contact" });
   const error = NEWSLETTER_ERRORS.get(scenario);
   assert.ok(error, `Unexpected newsletter scenario ${scenario}`);
@@ -132,17 +114,9 @@ function imdb(body: Record<string, unknown>) {
   }
 }
 
-setupServer(
-  http.all(
-    ({ request }) => LOOPBACK.has(new URL(request.url).hostname),
-    () => passthrough(),
-  ),
-  http.post(
-    "https://api.resend.com/audiences/fixture-audience/contacts",
-    expected(newsletter),
-  ),
-  http.post("https://api.graphql.imdb.com/", expected(imdb)),
-  http.all("*", ({ request }) =>
-    refuse(request, "No fixture answers this request"),
-  ),
-).listen({ onUnhandledRequest: "error" });
+installFetchFixture({
+  hosts: {
+    "api.resend.com": post("/audiences/fixture-audience/contacts", newsletter),
+    "api.graphql.imdb.com": post("/", imdb),
+  },
+});

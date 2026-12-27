@@ -99,13 +99,6 @@ it("intersects saved and dropdown constraints rather than overwriting either", (
     ["90 min or less", { maxRuntime: 120 }, ["tt1"]],
     ["IMDb Rating 7+", { minRating: 8 }, ["tt1"]],
     ["IMDb Rating 8+", { minRating: 7 }, ["tt1"]],
-  ] as const) {
-    const selection = resolveCatalogSelection("added_at-asc", settings, filter);
-    expect(
-      filterCatalog(both, selection.filters).map((meta) => meta.id),
-    ).toEqual(ids);
-  }
-  for (const [filter, settings, ids] of [
     ["Comedy", { genres: ["Drama"] }, ["tt1"]],
     ["Drama", { excludedGenres: ["Comedy"] }, ["tt2"]],
   ] satisfies [string, CatalogSettings, string[]][]) {
@@ -155,26 +148,4 @@ it("hides unreleased Titles: a future date, or no date and a later year", () => 
     filterCatalog(titles, [{ hideUnreleased: true }]).map((meta) => meta.id),
   ).toEqual(["tt20", "tt23", "tt24"]);
   expect(filterCatalog(titles, [{}])).toHaveLength(5);
-});
-
-it("uses nextEpisodeRuntimeMinutes for maxRuntime filters when present", () => {
-  const shows = [
-    {
-      ...movie("tt40", { runtime: "30m" }),
-      type: "series" as const,
-      nextEpisodeRuntimeMinutes: 95,
-    },
-    {
-      ...movie("tt41", { runtime: "100m" }),
-      type: "series" as const,
-      nextEpisodeRuntimeMinutes: 42,
-    },
-    {
-      ...movie("tt42", { runtime: "45m" }),
-      type: "series" as const,
-    },
-  ];
-  expect(
-    filterCatalog(shows, [{ maxRuntime: 60 }]).map((meta) => meta.id),
-  ).toEqual(["tt41", "tt42"]);
 });

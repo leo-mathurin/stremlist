@@ -1,5 +1,3 @@
-"use client";
-
 import * as CollapsiblePrimitive from "@radix-ui/react-collapsible";
 import { createContext, useContext, useState } from "react";
 import { cn } from "@/lib/utils";

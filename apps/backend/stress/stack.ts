@@ -6,11 +6,11 @@ import {
   ListObjectsV2Command,
   S3Client,
 } from "@aws-sdk/client-s3";
-import { z } from "zod";
 import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { isNotFound } from "../src/lib/r2-json";
 
 const run = promisify(execFile);
 
@@ -23,17 +23,7 @@ const SERVICE_ROLE_KEY =
 
 export class StackError extends Error {}
 
-export interface Stack {
-  projectId: string;
-  dbContainer: string;
-  restContainer: string;
-  r2Container: string;
-  supabaseUrl: string;
-  serviceRoleKey: string;
-  r2Endpoint: string;
-  r2AccessKeyId: string;
-  r2SecretAccessKey: string;
-}
+export type Stack = Awaited<ReturnType<typeof findStack>>;
 
 async function docker(args: string[]) {
   const { stdout } = await run("docker", args, { maxBuffer: 64 << 20 });
@@ -83,7 +73,7 @@ export async function findStack() {
     }
   }
 
-  const stack: Stack = {
+  const stack = {
     projectId,
     dbContainer: containers.db,
     restContainer: containers.rest,
@@ -196,19 +186,12 @@ function s3Client(stack: Stack) {
   });
 }
 
-const awsErrorSchema = z.object({
-  $metadata: z.object({ httpStatusCode: z.number().optional() }).optional(),
-});
-
 async function bucketExists(s3: S3Client) {
   try {
     await s3.send(new HeadBucketCommand({ Bucket: STRESS_BUCKET }));
     return true;
   } catch (error) {
-    const parsed = awsErrorSchema.safeParse(error);
-    if (parsed.success && parsed.data.$metadata?.httpStatusCode === 404) {
-      return false;
-    }
+    if (isNotFound(error)) return false;
     throw error;
   }
 }

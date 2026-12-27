@@ -203,17 +203,13 @@ export interface StremioConfigOption {
   key: string;
   type: "select" | "text" | "password" | "checkbox";
   title: string;
-  options?: string[];
   default?: string;
 }
 
 export interface StremioStream {
   name: string;
   title?: string;
-  description?: string;
   externalUrl?: string;
-  url?: string;
-  behaviorHints?: { notWebReady?: boolean; bingeGroup?: string };
 }
 
 export interface StremioManifest {
@@ -234,5 +230,4 @@ export interface StremioManifest {
     issuer: string;
     signature: string;
   };
-  selfUrl?: string;
 }

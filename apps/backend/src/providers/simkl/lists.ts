@@ -4,7 +4,7 @@ import { readPages } from "../paging";
 import type { ConnectionAccess, PagedRead, SourceEntry } from "../types";
 import { SourceUnavailableError } from "../types";
 import { simklRequest } from "./api";
-import { toEntry } from "./entries";
+import { sourceEntrySchema, toEntry } from "./entries";
 import type { SimklTitle } from "./library";
 import { parseIds, rawIdsSchema, syncLibrary, toInt } from "./library";
 import { listKey, readState, STATE_VERSION, writeState } from "./state";
@@ -32,23 +32,6 @@ const rawListPageSchema = z.object({
 });
 type RawListPage = z.infer<typeof rawListPageSchema>;
 
-const listEntrySchema = z.object({
-  imdbId: z.string().optional(),
-  externalIds: z
-    .object({
-      simkl: z.number().optional(),
-      tmdb: z
-        .object({ id: z.number(), type: z.enum(["movie", "series"]) })
-        .optional(),
-    })
-    .optional(),
-  type: z.enum(["movie", "series"]).optional(),
-  title: z.string().optional(),
-  year: z.number().optional(),
-  sourceUrl: z.string().optional(),
-  addedAt: z.string().optional(),
-});
-
 const listSnapshotSchema = z.object({
   version: z.number(),
   authorization: z.string(),
@@ -56,7 +39,7 @@ const listSnapshotSchema = z.object({
   listType: z.string().optional(),
   premiumOnly: z.boolean().optional(),
   fetchedAt: z.number(),
-  entries: z.array(listEntrySchema),
+  entries: z.array(sourceEntrySchema),
   complete: z.boolean(),
 });
 type ListSnapshot = z.infer<typeof listSnapshotSchema>;

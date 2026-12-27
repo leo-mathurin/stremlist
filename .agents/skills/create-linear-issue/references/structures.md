@@ -142,14 +142,3 @@ Checks that let you decide, inside the limits of the task.
 An investigation can end with a conclusion and no code change. A measurement
 gives its period, its environment, and its method. A work plan in the issue
 stays separate from the allowed actions.
-
-## Sources for the structure choices
-
-- [Linear Method: Write issues not user stories](https://linear.app/method/write-issues-not-user-stories): direct titles, concrete tasks, and proportional context. This is why the compact format exists and why no user story is required.
-- [Linear: Issue templates](https://linear.app/docs/issue-templates): templates by need and properties adapted to the team. This skill guides agents. It does not configure a remote template in Linear.
-- [Next.js: bug template](https://github.com/vercel/next.js/blob/canary/.github/ISSUE_TEMPLATE/1.bug_report.yml): reproduction, current and expected behavior, environment. This is the base of the bug structure, without a public reproduction repository for an internal team.
-- [Vite: feature request](https://github.com/vitejs/vite/blob/main/.github/ISSUE_TEMPLATE/feature_request.yml): problem, proposed solution, alternatives, and context. Leads and alternatives are useful when a decision is still open.
-
-The done criteria and the investigation format are choices for this
-repository. They make it easier to take over the work and to verify the
-result.
