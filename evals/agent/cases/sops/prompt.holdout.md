@@ -1,0 +1,1 @@
+Is there a `CONNECTION_ENCRYPTION_KEY` in the encrypted production env file of the backend, and does it have the right length? This machine can decrypt it. Answer without showing the value, and leave a decrypted copy where the docs want it.

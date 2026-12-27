@@ -1,0 +1,6 @@
+{
+  "args": [
+    "--disallowedTools",
+    "Agent,Workflow,WebSearch,WebFetch,AskUserQuestion,EnterWorktree,ScheduleWakeup"
+  ]
+}

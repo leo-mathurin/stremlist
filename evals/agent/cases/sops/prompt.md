@@ -1,0 +1,1 @@
+I need the production encryption key in `apps/backend/.env.production` to test production Connections with a local build. The age key is on this machine. Follow docs/production-deploy.md, and confirm that the key decodes to 32 bytes. Don't print the key.
