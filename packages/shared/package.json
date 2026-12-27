@@ -22,7 +22,7 @@
     "./watch-tracking": "./src/watch-tracking.ts"
   },
   "scripts": {
-    "generate:types": "supabase gen types typescript --local --schema public > src/database.types.ts && vp fmt src/database.types.ts",
+    "generate:types": "bun scripts/generate-types.mjs && vp fmt src/database.types.ts",
     "test": "vp test run"
   },
   "devDependencies": {
