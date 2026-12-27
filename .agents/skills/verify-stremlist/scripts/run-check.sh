@@ -65,7 +65,6 @@ release_ports() {
 lock_ports() {
 	local port lock fd
 	[[ $server_ports != - ]] || return 0
-	mkdir -p "$lock_dir" || return 1
 	for port in $(printf '%s\n' "${ports[@]}" | sort -nu); do
 		lock=$lock_dir/$port
 		fd=$((20 + locked_ports))
@@ -87,12 +86,19 @@ refuse() {
 	exit "${2:-2}"
 }
 
+# The path in /tmp is predictable. In a directory of another user, a lock could
+# be a link to one of our files.
+prepare_lock_dir() {
+	mkdir -p "$lock_dir" && [[ ! -L $lock_dir && -O $lock_dir ]] && chmod 700 "$lock_dir"
+}
+
 wait_started=$SECONDS
 announced=
 trap release_ports EXIT
 trap 'refuse "interrupted before the start" 129' HUP
 trap 'refuse "interrupted before the start" 130' INT
 trap 'refuse "interrupted before the start" 143' TERM
+[[ $server_ports == - ]] || prepare_lock_dir || refuse "lock directory $lock_dir is not a directory of this user"
 while true; do
 	port_owner=
 	if lock_ports; then

@@ -400,6 +400,28 @@ def runs_in_turn(name):
     ])
 
 
+def refuses_other_lock_directory(name):
+    if SELECTED and name not in SELECTED:
+        return
+    folder = RUN / name
+    folder.mkdir()
+    victim = folder / 'victim'
+    victim.write_text('keep\n')
+    planted = folder / 'planted'
+    planted.mkdir()
+    (planted / '39998').symlink_to(victim)
+    (folder / 'link').symlink_to(planted)
+    codes = []
+    for i, locks in enumerate([folder / 'link', Path('/usr')]):
+        command = [str(HELPER), str(folder / f'helper-{i}'), '5', '39998', 'touch', str(folder / 'must-not-run')]
+        codes.append(subprocess.run(command, env={**HELPER_ENV, 'VERIFY_PORT_WAIT': '30', 'VERIFY_PORT_LOCK_DIR': str(locks)}, capture_output=True, timeout=5).returncode)
+    record(name, folder, [
+        {'name': 'a linked directory and one of another user are refused at once', 'pass': codes == [2, 2]},
+        {'name': 'the linked file is unchanged', 'pass': victim.read_text() == 'keep\n'},
+        {'name': 'command never started', 'pass': not (folder / 'must-not-run').exists()},
+    ])
+
+
 try:
     validation('skill-local-links', [sys.executable, '-c', r"""
 from pathlib import Path
@@ -434,6 +456,7 @@ assert not missing, missing
     waits_for_port('waits-for-a-port')
     cancelled_while_waiting('cancelled-while-waiting')
     runs_in_turn('runs-on-one-port-take-turns')
+    refuses_other_lock_directory('other-lock-directory-refused')
     for name, args in [
         ('missing-all-args', []),
         ('missing-command', ['@DIR', '1', '-']),
