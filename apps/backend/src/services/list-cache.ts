@@ -816,7 +816,7 @@ export async function writeCachedList(
       });
     } catch (error) {
       if (isPreconditionFailed(error)) {
-        if (options?.createOnly) {
+        if (options?.createOnly || metas.length === 0) {
           invalidateInFlightManifestRead(listId);
           if (isNewCatalog(listId)) manifestMemoryCache.delete(listId);
           pageMetas.delete(listId);

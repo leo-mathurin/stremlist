@@ -491,6 +491,31 @@ describe("R2 watchlist cache", () => {
     expect(cached?.data.metas).toEqual([GODFATHER_2]);
   });
 
+  it("never replaces the Titles of a concurrent refresh with an empty Catalog", async () => {
+    const id = watchlistId();
+    await writeCachedList(id, { metas: [MOVIE] });
+
+    beforeNextManifestWrite(id, () =>
+      writeCachedList(id, { metas: [GODFATHER] }),
+    );
+
+    await expect(
+      writeCachedList(
+        id,
+        { metas: [] },
+        new Date(),
+        undefined,
+        undefined,
+        undefined,
+        { keepEmpty: true },
+      ),
+    ).resolves.toBeNull();
+
+    expect(keysContaining(`watchlists/${id}/generations/`)).toHaveLength(2);
+    forgetMemoryCache();
+    expect((await getCachedList(id))?.data.metas).toEqual([GODFATHER]);
+  });
+
   it("reuses a concurrent instance's identical generation and cleans up its own unused upload", async () => {
     const id = watchlistId();
     await writeCachedList(id, { metas: [MOVIE] });
