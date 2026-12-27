@@ -1,5 +1,6 @@
 import { defineConfig } from "vite-plus";
 import { configDefaults } from "vite-plus/test/config";
+import { availableParallelism } from "node:os";
 
 export default defineConfig({
   pack: {
@@ -24,6 +25,11 @@ export default defineConfig({
   test: {
     environment: "node",
     testTimeout: 30000,
+    /**
+     * Each worker loads its own copy of the backend (about 200 MB). One worker
+     * per core starves other tasks on a large machine and saves few seconds.
+     */
+    maxWorkers: Math.min(6, Math.max(1, availableParallelism() - 1)),
     /**
      * The live suites call real services. Only `test:live` runs them, with
      * STREMLIST_LIVE_TESTS set, so a plain `vp test run` never finds them.

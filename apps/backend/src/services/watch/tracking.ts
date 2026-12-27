@@ -17,7 +17,7 @@ import { invalidateAccountContext } from "../account-context";
 import { listConnections } from "../connections";
 import { readStremioTrakt } from "./pace";
 import { titleName } from "./library";
-import { deleteState } from "./state";
+import { deleteState, readSealedStremioKey } from "./state";
 import { takeBaseline } from "./sweep";
 import { forgetWatchContext } from "./trigger";
 
@@ -135,14 +135,9 @@ export async function getWatchTracking(accountId: string) {
 }
 
 async function stremioKey(accountId: string) {
-  const { data, error } = await supabase
-    .from("stremio_connections")
-    .select("auth_key")
-    .eq("account_id", accountId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data) throw new WatchNeedsStremioError();
-  return data.auth_key;
+  const key = await readSealedStremioKey(accountId);
+  if (key === null) throw new WatchNeedsStremioError();
+  return key;
 }
 
 async function stopTracking(accountId: string) {

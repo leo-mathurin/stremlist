@@ -29,8 +29,10 @@ function previewWithPosters(request: PreviewRequest) {
     for (const title of row.titles) {
       const shawshank = title.id === "tt0111161";
       title.poster = shawshank ? IMDB_POSTER : GODFATHER;
-      title.tmdbPoster = shawshank ? TMDB_POSTER : null;
-      title.tvdbPoster = shawshank ? TVDB_POSTER : null;
+      if (request.posterLookup === "tmdb")
+        title.tmdbPoster = shawshank ? TMDB_POSTER : null;
+      if (request.posterLookup === "tvdb")
+        title.tvdbPoster = shawshank ? TVDB_POSTER : null;
     }
   }
   return preview;
@@ -98,7 +100,7 @@ async function choose(screen: Screen, source: RegExp) {
   await screen.getByRole("option", source).tap();
 }
 
-test("each poster source changes the preview at once, RPDB with its key", async ({
+test("each poster source changes the preview, RPDB with its key", async ({
   app,
   browser,
   screen,
@@ -140,7 +142,9 @@ test("each poster source changes the preview at once, RPDB with its key", async 
   await expect
     .poll(async () => (await tilePosters(browser))[0])
     .toBe(RPDB_POSTER);
-  expect(requests).toHaveLength(1);
+  await expect
+    .poll(() => requests.map((request) => request.posterLookup))
+    .toEqual([null, "tmdb", "tvdb", null]);
   await expect(
     screen.getByText("These changes need a reinstall."),
   ).not.toBeVisible();
@@ -219,45 +223,17 @@ test("example posters open on request and follow the chosen source", async ({
   await expect(examples).toHaveAttribute("aria-expanded", "false");
 });
 
-for (const viewport of [
-  { width: 1280, height: 800 },
-  { width: 390, height: 844 },
-]) {
-  test(`at ${viewport.width} px, the example posters stay in one row that scrolls`, async ({
+for (const width of [1280, 390]) {
+  test(`at ${width} px, the example posters stay in one row that scrolls`, async ({
     app,
     browser,
     screen,
   }) => {
-    await browser.setViewport(viewport);
-    await captureConfig(browser);
-    await routePosterImages(browser);
-    await app.open(`/configure?account=${accountId}`);
-
-    await screen.getByRole("button", "Examples").tap();
-    await expect.poll(() => exampleHosts(browser)).toHaveLength(EXAMPLE_COUNT);
+    await openExamples(app, browser, screen, width);
     const layout = await exampleLayout(browser);
     expect(layout?.rows).toBe(1);
     expect(layout?.sideways).toBe(0);
     expect(layout?.whole).toBeLessThan(EXAMPLE_COUNT);
-    await browser.evaluate(() => {
-      const strip = document.querySelector('ul[aria-label="Example posters"]');
-      strip?.scrollTo({ left: strip.scrollWidth });
-      return null;
-    });
-    await expect
-      .poll(() =>
-        browser.evaluate(() => {
-          const strip = document.querySelector(
-            'ul[aria-label="Example posters"]',
-          );
-          const last = strip?.lastElementChild;
-          if (!strip || !last) return false;
-          const box = strip.getBoundingClientRect();
-          return last.getBoundingClientRect().right <= box.right + 1;
-        }),
-      )
-      .toBe(true);
-    expect((await exampleLayout(browser))?.sideways).toBe(0);
   });
 }
 

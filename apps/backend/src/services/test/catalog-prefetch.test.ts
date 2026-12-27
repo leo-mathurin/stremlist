@@ -39,7 +39,7 @@ const trakt = new FakeTrakt();
 
 const OLD = movie("tt0111161", { name: "Old" });
 const NEW = movie("tt0068646", { name: "New" });
-const IMDB = { provider: "imdb", sourceRef: "ur12345678" };
+const IMDB = { provider: "imdb", sourceRef: "ur12345678" } as const;
 const TRAKT = { provider: "trakt", sourceRef: "me/watchlist" };
 const RPC = "stremio_account_context";
 const [LIST_ID, OTHER_LIST_ID] = LIST_IDS;

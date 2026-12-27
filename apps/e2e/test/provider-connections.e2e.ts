@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { expect } from "../integration-expect.js";
 import { test } from "../integration-browser.js";
 import type { Page } from "../integration-browser.js";
-import { BACKEND_URL, FRONTEND_URL } from "../env.js";
+import { FRONTEND_URL } from "../env.js";
 import { listInput } from "../helpers/api.js";
 import {
   fillRpdbKey,
@@ -21,6 +21,7 @@ import {
 import type { FixtureBackend } from "../helpers/fixture-backend.js";
 import { startFixtureBackend } from "../helpers/fixture-backend.js";
 import { routeToLoopback } from "../helpers/loopback-page.js";
+import { routePageTo } from "../helpers/page-backend.js";
 import { getCacheManifest } from "../helpers/r2.js";
 import { isRecord, present } from "../helpers/json.js";
 import { LEGACY_CONNECTION_USER } from "../helpers/test-data.js";
@@ -484,16 +485,6 @@ test(
 
 const DRAFT_RESTORED = "Your unsaved changes are back. Save to apply them.";
 const TRAKT_LIST = "users/fixture-user/watchlist";
-
-async function routePageTo(page: Page, url: string) {
-  await page.route(`${BACKEND_URL}/**`, async (route) => {
-    const target = new URL(route.request().url());
-    const response = await route.fetch({
-      url: `${url}${target.pathname}${target.search}`,
-    });
-    await route.fulfill({ response });
-  });
-}
 
 async function connectFromPage(
   page: Page,

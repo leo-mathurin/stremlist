@@ -192,8 +192,20 @@ describe("parseSourceLink: MDBList", () => {
     ).toBe(true);
   });
 
-  it("does not read a profile page", () => {
-    expect(parseSourceLink("https://mdblist.com/lists/leom")).toBeNull();
+  it("reads a watchlist", () => {
+    expect(parseSourceLink("mdblist.com/watchlist/leo")).toEqual(
+      parsed("mdblist", "watchlist/leo", "watchlist", {
+        suggestedTitle: "MDBList watchlist",
+      }),
+    );
+  });
+
+  it.each([
+    "https://mdblist.com/lists/leom",
+    "https://mdblist.com/lists/official/movies/justwatch-streaming-charts",
+    "https://mdblist.com/movie/2xwba-the-love-hypothesis",
+  ])("does not read %j", (input) => {
+    expect(parseSourceLink(input)).toBeNull();
   });
 });
 
@@ -202,6 +214,8 @@ describe("parseSourceLink: JustWatch", () => {
     `https://www.justwatch.com/us/lists/my-lists?id=${JUSTWATCH_ID}`,
     `https://www.justwatch.com/shared?id=${JUSTWATCH_ID}`,
     `https://www.justwatch.com/fr/lists/${JUSTWATCH_ID}`,
+    `https://www.justwatch.com/fr/lists/my-lists?inner_tab=custom_lists&list_id=${JUSTWATCH_ID}`,
+    `justwatch.com/shared?id=${JUSTWATCH_ID.toUpperCase()}`,
     JUSTWATCH_ID,
     JUSTWATCH_ID.toUpperCase(),
   ])("reads the list in %j", (input) => {
@@ -210,8 +224,18 @@ describe("parseSourceLink: JustWatch", () => {
     );
   });
 
+  it("reads a public list", () => {
+    const id = JUSTWATCH_ID.replace("tl-us-", "tl-pa-");
+    expect(
+      parseSourceLink(
+        `https://www.justwatch.com/us/lists/public-lists?list_id=${id}`,
+      ),
+    ).toEqual(parsed("justwatch", id, "list"));
+  });
+
   it.each([
     "https://www.justwatch.com/us/watchlist",
+    "https://www.justwatch.com/us/movie/inception",
     "https://example.com/shared?id=" + JUSTWATCH_ID,
     "tl-us-not-a-uuid",
   ])("does not read %j", (input) => {
@@ -221,13 +245,14 @@ describe("parseSourceLink: JustWatch", () => {
 
 describe("parseSourceLink: SensCritique", () => {
   it.each([
-    "https://www.senscritique.com/LeoM",
-    "https://www.senscritique.com/LeoM/collection?action=WISH",
-    "senscritique.com/LeoM/collection",
+    "https://www.senscritique.com/Leo_M",
+    "https://www.senscritique.com/Leo_M/collection?action=WISH",
+    "senscritique.com/Leo_M/collection",
+    "senscritique.com/Leo_M/listes",
   ])("reads the wishlist of the profile in %j", (input) => {
     expect(parseSourceLink(input)).toEqual(
-      parsed("senscritique", "users/LeoM/wishes", "watchlist", {
-        suggestedTitle: "LeoM's wishlist",
+      parsed("senscritique", "users/Leo_M/wishes", "watchlist", {
+        suggestedTitle: "Leo_M's wishlist",
       }),
     );
   });
@@ -311,6 +336,7 @@ describe("parseSourceLink: SensCritique", () => {
     "https://www.senscritique.com/film/inception/450170",
     "https://www.senscritique.com/serie/breaking_bad/507411",
     "https://www.senscritique.com/liste/films_cultes",
+    "https://www.senscritique.com/films",
     "https://www.senscritique.com/films/tops/top42",
     "https://www.senscritique.com/films/sondages",
     "https://www.senscritique.com/top/resultats/no-id",

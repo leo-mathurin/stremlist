@@ -14,9 +14,9 @@ import {
   routePreview,
   row,
   toJson,
+  PASTE,
 } from "./config.fixture";
 
-const PASTE = "Paste a link to a watchlist or list";
 const LINK = "https://letterboxd.com/someone/watchlist/";
 const TICKET = "6bde5e3d-617f-4912-950a-2f9acf815b7e";
 

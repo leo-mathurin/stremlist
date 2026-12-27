@@ -18,12 +18,9 @@ function provider({ request, url }: FixtureRequest) {
   }
   if (
     request.method === "POST" &&
-    [
-      "/sync/history",
-      "/sync/watchlist",
-      "/sync/add-to-list",
-      "/watchlist/items/add",
-    ].includes(url.pathname)
+    ["/sync/history", "/sync/watchlist", "/sync/add-to-list"].includes(
+      url.pathname,
+    )
   ) {
     return json({ added: { movies: 1, episodes: 1 }, not_found: {} });
   }

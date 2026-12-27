@@ -30,8 +30,15 @@ Markdown 404. The registry never loads private lists, Connections or tokens.
   Vercel function, `apps/frontend/api/ai.ts`. Other API paths and static assets
   bypass Markdown negotiation.
 - `apps/frontend/scripts/ai-pages.ts` uses the same handler in Vite development
-  and preview. It emits page-specific HTML shells during builds so head tags are
-  available without JavaScript. React keeps those tags current during navigation.
+  and preview. During builds it writes one HTML file for each public page, with
+  its head tags, content and styles, so the page shows without JavaScript. React
+  then takes over that content. Configure, the 404 page and addresses that open
+  an Account get an empty shell. The development server has no rendered pages.
+- `apps/frontend/src/prerender.tsx` renders a public page for the build. Its first
+  render must give the same result in Node and in the browser: read browser
+  state in an effect.
+- `apps/frontend/src/lib/early-input.ts` keeps what users type and press on a
+  rendered page until React answers.
 
 `/llms.txt`, `/llms-full.txt`, `/ai.txt`, `/robots.txt`, `/sitemap.xml` and
 `/api/md/_catalog` are generated from the shared configuration and registry.
@@ -52,7 +59,7 @@ Implement the HTML page using shared content, then add one entry to the
 Use `useSEO({ path: "/new-page" })` in its React component. The Markdown suffix,
 negotiation, direct endpoint, catalog, discovery files and HTML head generation
 then use that entry automatically. The middleware selects its generated HTML
-shell from the same registry.
+file from the same registry.
 
 A route coverage check fails if a React route has no renderer or explicit reason
 in `SKIPPED_HTML_ROUTES`. Existing Markdown assets must be listed in

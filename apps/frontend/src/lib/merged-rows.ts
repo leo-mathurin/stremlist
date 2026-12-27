@@ -4,7 +4,8 @@ import {
   isSortAllowed,
   listSources,
 } from "@stremlist/shared/list-merge";
-import { createListRow, rowTitle } from "./list-form";
+import { listTitle } from "@stremlist/shared/manifest-catalogs";
+import { createListRow } from "./list-form";
 import type { ListFormRow } from "./list-form";
 import { describeSource } from "./list-sources";
 
@@ -43,7 +44,7 @@ export function mergeRows(
   const other = rows.find((row) => row.localId === otherLocalId);
   if (!other) return rows;
   const [first, ...rest] = listSources(other);
-  const added = [{ ...first, label: rowTitle(other) }, ...rest];
+  const added = [{ ...first, label: listTitle(other) }, ...rest];
   return rows.flatMap((row) =>
     row === other
       ? []

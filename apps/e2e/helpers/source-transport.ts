@@ -1,6 +1,11 @@
 import { readFileSync } from "node:fs";
 import type { FixtureRequest } from "./fetch.fixture.js";
-import { graphql, installFetchFixture, unsupported } from "./fetch.fixture.js";
+import {
+  cinemetaWithoutTitles,
+  graphql,
+  installFetchFixture,
+  unsupported,
+} from "./fetch.fixture.js";
 import { isRecord, isString, optional, parseJson } from "./json.js";
 
 /** The Source lists that the test writes to E2E_SOURCE_FIXTURE_FILE. */
@@ -148,16 +153,6 @@ function trakt({ request, url }: FixtureRequest) {
       },
     })),
   );
-}
-
-function cinemetaWithoutTitles({ request, url }: FixtureRequest) {
-  if (
-    request.method !== "GET" ||
-    !/^\/meta\/(?:movie|series)\/tt\d+\.json$/u.test(url.pathname)
-  ) {
-    unsupported(request, "Unexpected Cinemeta request");
-  }
-  return new Response("Not found", { status: 404 });
 }
 
 installFetchFixture({

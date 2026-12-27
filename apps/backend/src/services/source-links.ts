@@ -2,14 +2,13 @@ import {
   SOURCE_LINK_MAX_LENGTH,
   SOURCE_REF_MAX_LENGTH,
 } from "@stremlist/shared/constants";
-import type { QueuedAnswer } from "@stremlist/shared/provider-queue";
 import { QUEUE_STATE_MIN_MS } from "@stremlist/shared/provider-queue";
 import {
   PROVIDERS,
   parseSourceLink,
   sourceRequiresConnection,
 } from "@stremlist/shared/providers";
-import type { ProviderId } from "@stremlist/shared/providers";
+import { scheduleBackgroundTask } from "../lib/background";
 import { readQueue, withReadPriority } from "../providers/read-priority";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import {
@@ -19,21 +18,12 @@ import {
 } from "../providers/types";
 import type { AccountAccess } from "./accounts";
 import { getConnectionAccess } from "./connections";
+import { warmPreview } from "./list-preview";
 import { forgetPublicImdbSource } from "./public-source-reads";
+import { queuedAnswer } from "./queued-answer";
 
 const CHECK_WAIT_MS = 10_000;
-
-/** The answer of a read that waits its turn in the Provider's queue. */
-export function queuedAnswer(error: SourceBusyError, provider: ProviderId) {
-  return {
-    ok: false,
-    reason: "queued",
-    provider,
-    waitMs: error.waitMs,
-    retryMs: error.retryMs ?? Math.min(error.waitMs, 5_000),
-    ticket: error.ticket,
-  } satisfies QueuedAnswer;
-}
+const IMDB_LIST_REF_PATTERN = /^(?:ls\d+|ur\d+(?:\/ratings)?)$/u;
 
 /**
  * Detect the Provider behind a pasted link and check that its Source list
@@ -44,7 +34,8 @@ export function queuedAnswer(error: SourceBusyError, provider: ProviderId) {
  * error. When the Provider's queue is long (3 s or more), the answer is the
  * queue state: ask again with its `ticket` to keep the place. A link longer
  * than the stored reference allows is refused before any read ("too_long"),
- * so every link that passes the check can be previewed and saved.
+ * so every link that passes the check can be previewed and saved. The preview
+ * of an IMDb list starts during the check.
  */
 export async function resolveSourceLink(
   input: string,
@@ -82,6 +73,10 @@ export async function resolveSourceLink(
     parsed.sourceRef,
   );
   if (requiresConnection && !connection) return refuse("needs_connection");
+
+  if (provider === "imdb" && IMDB_LIST_REF_PATTERN.test(parsed.sourceRef)) {
+    scheduleBackgroundTask(() => warmPreview(parsed));
+  }
 
   try {
     const adapter = getProvider(provider);

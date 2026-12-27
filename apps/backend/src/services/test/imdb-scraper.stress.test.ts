@@ -27,11 +27,9 @@ const MAX_ERROR_RATE = 0.05;
 const MAX_P95_MS = 8_000;
 
 interface RequestResult {
-  userId: string;
   durationMs: number;
   ok: boolean;
   error?: string;
-  itemCount?: number;
 }
 
 function pickId(index: number) {
@@ -41,16 +39,13 @@ function pickId(index: number) {
 async function runRequest(userId: string) {
   const start = performance.now();
   try {
-    const data = await fetchWatchlist(userId);
+    await fetchWatchlist(userId);
     return {
-      userId,
       durationMs: performance.now() - start,
       ok: true,
-      itemCount: data.metas.length,
     };
   } catch (err) {
     return {
-      userId,
       durationMs: performance.now() - start,
       ok: false,
       error: err instanceof Error ? err.message : String(err),

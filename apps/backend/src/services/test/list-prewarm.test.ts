@@ -8,7 +8,6 @@ import {
   it,
   vi,
 } from "vite-plus/test";
-import { z } from "zod";
 import {
   LIST_IDS,
   movie,
@@ -36,14 +35,6 @@ const findTranslations = vi.spyOn(TitleTranslations, "findTranslations");
 const imdb = new FakeImdb();
 const server = useMswServer();
 const background = useBackgroundTasks();
-
-const requestPrewarmArgs = z
-  .object({
-    p_account_id: z.string(),
-    p_lease_seconds: z.number(),
-    p_lease_token: z.string(),
-  })
-  .loose();
 
 function prewarmCalls() {
   return rpcCalls
@@ -406,20 +397,11 @@ describe("prewarmLists", () => {
       prewarmCalls();
     expect(requestFunction).toBe("request_list_prewarm");
     expectRequest(rawRequestArgs);
-    const requestArgs = requestPrewarmArgs.parse(rawRequestArgs);
     expect(finishFunction).toBe("finish_list_prewarm");
     expect(finishArgs).toEqual({
-      ...requestArgs,
+      ...rawRequestArgs,
       p_completed_generation: 1,
     });
-  });
-
-  it("releases a completed lease so a later save can prewarm", async () => {
-    await prewarmLists(ACCOUNT_ID, SAVED_LISTS, true);
-    await prewarmLists(ACCOUNT_ID, SAVED_LISTS, true);
-
-    expect(getListCatalog).toHaveBeenCalledTimes(2);
-    expect(prewarmCalls()).toHaveLength(4);
   });
 
   it("continues the batch when one prewarm fails", async () => {

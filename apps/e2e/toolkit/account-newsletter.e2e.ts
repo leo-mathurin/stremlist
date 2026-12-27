@@ -112,15 +112,12 @@ test("newsletter pending request blocks duplicate submissions", async ({
   screen,
 }) => {
   const started = Promise.withResolvers<void>();
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = Promise.withResolvers<void>();
   let attempts = 0;
   await browser.route(`${backend}/newsletter/subscribe`, async (route) => {
     attempts++;
     started.resolve();
-    await gate;
+    await gate.promise;
     await route.fulfill({
       json: { success: true, message: "Fixture subscription saved" },
     });
@@ -134,7 +131,7 @@ test("newsletter pending request blocks duplicate submissions", async ({
     await started.promise;
     expect(attempts).toBe(1);
   } finally {
-    release();
+    gate.resolve();
   }
   await expect(screen.getByText("Fixture subscription saved")).toBeVisible();
   await expect(subscribe).toBeEnabled();

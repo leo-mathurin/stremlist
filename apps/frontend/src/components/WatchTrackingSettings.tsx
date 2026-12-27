@@ -48,11 +48,8 @@ function notFoundText({ lastErrorTitle }: WatchDestinationStatus) {
   return `${title || "The last title"} was not found, so it was skipped. Other titles are still sent.`;
 }
 
-type LineIcon = "busy" | "pause" | "alert" | "wait";
-
 interface StatusLine {
-  key: string;
-  icon?: LineIcon;
+  alert?: boolean;
   text: React.ReactNode;
 }
 
@@ -63,39 +60,30 @@ function statusLine(
   const { lastTitle } = destination;
   if (change?.provider === destination.provider) {
     return {
-      key: "busy",
-      icon: "busy",
       text: change.starting
         ? "Reading what you watched in Stremio…"
         : "Saving…",
     } satisfies StatusLine;
   }
-  if (!destination.enabled && !destination.watchlistEnabled)
-    return { key: "off", text: "Off" };
   if (destination.paused && !destination.watchlistEnabled) {
     return {
-      key: "paused",
-      icon: "pause",
       text: "Paused while Stremio's own Trakt is connected",
     } satisfies StatusLine;
   }
   switch (destination.lastError) {
     case "needs_renewal":
       return {
-        key: "renew",
-        icon: "alert",
+        alert: true,
         text: "Connect this account again to send waiting updates.",
       };
     case "gave_up":
       return {
-        key: "gave-up",
-        icon: "alert",
+        alert: true,
         text: "Some titles could not be sent for 3 days.",
       };
     case "not_found":
       return {
-        key: "not-found",
-        icon: "alert",
+        alert: true,
         text: notFoundText(destination),
       };
     case null:
@@ -103,8 +91,6 @@ function statusLine(
   }
   if (destination.pending > 0) {
     return {
-      key: "pending",
-      icon: "wait",
       text:
         destination.pending === 1
           ? "1 title on its way"
@@ -114,7 +100,6 @@ function statusLine(
   if (destination.lastSuccessAt && lastTitle) {
     const episode = episodeLabel(lastTitle) && `${episodeLabel(lastTitle)}, `;
     return {
-      key: "last",
       text: (
         <>
           {destination.lastKind === "watchlist"
@@ -127,7 +112,6 @@ function statusLine(
     } satisfies StatusLine;
   }
   return {
-    key: "on",
     text: destination.enabled
       ? "On. Titles you finish from now on are marked."
       : "On. Library additions are sent from now on.",
@@ -226,16 +210,8 @@ export default function WatchTrackingSettings({
   if (locked) body = <Note className="mt-4">{locked}</Note>;
   else if (loadFailed && !destinations)
     body = (
-      <Note className="mt-4">
-        Stremlist could not load this setting.{" "}
-        <Button
-          variant="link-accent"
-          size="inline"
-          type="button"
-          onClick={onRetry}
-        >
-          Try again
-        </Button>
+      <Note className="mt-4" action={{ label: "Try again", onClick: onRetry }}>
+        Stremlist could not load this setting.
       </Note>
     );
   else if (!destinations)
@@ -310,8 +286,6 @@ export default function WatchTrackingSettings({
                   {KINDS.map(({ kind, label: choice, action }) => (
                     <Toggle
                       key={kind}
-                      variant="option"
-                      size="option"
                       pressed={
                         kind === "watched" ? d.enabled : d.watchlistEnabled
                       }
@@ -365,7 +339,7 @@ export default function WatchTrackingSettings({
                 </div>
               </div>
               {statuses
-                .filter(({ line }) => line.icon === "alert")
+                .filter(({ line }) => line.alert)
                 .map(({ destination, line }) => (
                   <p
                     key={destination.provider}
@@ -395,7 +369,7 @@ export default function WatchTrackingSettings({
               <CollapsibleContent>
                 <div className="space-y-1.5 pt-3 text-xs text-pretty text-black/50">
                   {statuses
-                    .filter(({ line }) => line.icon !== "alert")
+                    .filter(({ line }) => !line.alert)
                     .map(({ destination, line }) => (
                       <p key={destination.provider}>
                         <strong className="font-semibold text-black/60">
@@ -500,43 +474,28 @@ export default function WatchTrackingSettings({
       )}
       <div role="status">
         {loadFailed && destinations && !locked && (
-          <Note className="mt-3">
+          <Note
+            className="mt-3"
+            action={{ label: "Try again", onClick: onRetry }}
+          >
             Stremlist could not check this setting again, so it may be out of
-            date.{" "}
-            <Button
-              variant="link-accent"
-              size="inline"
-              type="button"
-              onClick={onRetry}
-            >
-              Try again
-            </Button>
+            date.
           </Note>
         )}
         {tracking && notice === "missing" && (
-          <Note className="mt-3">
-            Stremlist is not installed in your linked Stremio account.{" "}
-            <Button
-              variant="link-accent"
-              size="inline"
-              type="button"
-              onClick={onInstallAgain}
-            >
-              Install it again
-            </Button>
+          <Note
+            className="mt-3"
+            action={{ label: "Install it again", onClick: onInstallAgain }}
+          >
+            Stremlist is not installed in your linked Stremio account.
           </Note>
         )}
         {tracking && notice === "unavailable" && (
-          <Note className="mt-3">
-            Stremio did not take the update.{" "}
-            <Button
-              variant="link-accent"
-              size="inline"
-              type="button"
-              onClick={onUpdateStremio}
-            >
-              Try again
-            </Button>
+          <Note
+            className="mt-3"
+            action={{ label: "Try again", onClick: onUpdateStremio }}
+          >
+            Stremio did not take the update.
           </Note>
         )}
         {tracking &&
@@ -602,9 +561,11 @@ function SetupStep({
 function Note({
   children,
   className,
+  action,
 }: {
   children: React.ReactNode;
   className?: string;
+  action?: { label: string; onClick: () => void };
 }) {
   return (
     <p
@@ -614,6 +575,19 @@ function Note({
       )}
     >
       {children}
+      {action && (
+        <>
+          {" "}
+          <Button
+            variant="link-accent"
+            size="inline"
+            type="button"
+            onClick={action.onClick}
+          >
+            {action.label}
+          </Button>
+        </>
+      )}
     </p>
   );
 }

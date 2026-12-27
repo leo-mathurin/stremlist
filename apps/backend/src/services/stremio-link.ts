@@ -8,6 +8,7 @@ import {
   signValue,
 } from "../lib/crypto";
 import { supabase } from "../lib/supabase";
+import { sleep } from "../providers/http";
 import { getAccountContext, invalidateAccountContext } from "./account-context";
 import { buildAccountManifest } from "./addon-manifest";
 import {
@@ -144,9 +145,6 @@ export async function linkWithToken(accountId: string, token: string) {
 const UPDATE_LEASE_SECONDS = 45;
 const UPDATE_WAIT_MS = 25_000;
 const UPDATE_RETRY_MS = 250;
-
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 async function withUpdateLease<T>(accountId: string, write: () => Promise<T>) {
   const token = randomUUID();

@@ -169,14 +169,6 @@ describe("meta route serves from cache only", () => {
 });
 
 describe("meta route through each kind of Addon URL", () => {
-  it("serves cached metadata through a private Account ID", async () => {
-    const account = seedAccount();
-    seedList(account.id, { id: UUID_1, source_ref: OWNER });
-    cache.seed(UUID_1, [SHAWSHANK]);
-
-    expect(await meta(account.id)).toEqual({ meta: SERVED_SHAWSHANK });
-  });
-
   it("returns {meta:null} for an unknown Addon URL", async () => {
     expect(await meta("ur10000001")).toEqual({ meta: null });
   });

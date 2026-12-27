@@ -14,13 +14,11 @@ export async function mdblistOfficialMismatch(
   min: number,
   connection: ConnectionAccess,
 ) {
-  if (entries === 0) return `0 entries, expected at least ${min}`;
-  if (!ref.startsWith(OFFICIAL_PREFIX))
-    return `${entries} entries, expected at least ${min}`;
+  const shortfall = `${entries} entries, expected at least ${min}`;
+  if (entries === 0) return shortfall;
   const slug = ref.slice(OFFICIAL_PREFIX.length);
   const reported = await readMdblistOfficialCount(connection, slug);
-  if (reported === null || reported === 0)
-    return `${entries} entries, expected at least ${min}`;
+  if (reported === null || reported === 0) return shortfall;
   if (entries >= reported * MIN_MATCH_SHARE) return null;
   return `${entries} entries, MDBList reports ${reported}`;
 }

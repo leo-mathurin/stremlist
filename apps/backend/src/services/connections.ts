@@ -6,6 +6,7 @@ import { decryptSecret, encryptSecret, encryptStable } from "../lib/crypto";
 import { supabase, supabaseError } from "../lib/supabase";
 import { invalidateAccountContext } from "./account-context";
 import { revokePendingPlexGrants } from "./plex-grants";
+import { sleep } from "../providers/http";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type { ConnectionAccess } from "../providers/types";
 import { ConnectionExpiredError } from "../providers/types";
@@ -103,13 +104,13 @@ export async function listConnections(
 }
 
 /**
- * The Provider user and authorization of each Connection, for state that
+ * The authorization of each Connection, for state that
  * belongs to one authorization (Action membership). Server side only.
  */
 export async function listConnectionAuthorizations(accountId: string) {
   const { data, error } = await supabase
     .from("connections")
-    .select("provider, provider_username, authorization_version")
+    .select("provider, authorization_version")
     .eq("account_id", accountId);
   if (error) {
     console.error(`Failed to list connections of ${accountId}:`, error.message);
@@ -120,7 +121,6 @@ export async function listConnectionAuthorizations(accountId: string) {
       ? [
           {
             provider: row.provider,
-            username: row.provider_username,
             authorization: row.authorization_version,
           },
         ]
@@ -258,10 +258,6 @@ function isFresh(connection: StoredConnection) {
 
 function isUsable(connection: StoredConnection) {
   return !connection.expiresAt || connection.expiresAt.getTime() > Date.now();
-}
-
-function sleep(ms: number) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 async function refreshUnderLease(connection: StoredConnection) {

@@ -1,10 +1,11 @@
+import type { Tables } from "@stremlist/shared/database";
 import type { ProviderId } from "@stremlist/shared/providers";
 import { isProviderId } from "@stremlist/shared/providers";
 import { randomUUID } from "node:crypto";
 import { mapWithConcurrency } from "../../lib/concurrency";
 import { isConnectionReset } from "../../lib/connection-reset";
 import { supabase, supabaseError } from "../../lib/supabase";
-import { HttpError } from "../../providers/http";
+import { HttpError, sleep } from "../../providers/http";
 import type { ActionTarget } from "../../providers/types";
 import { isProviderEnabled } from "../../providers/registry";
 import { traktPlays } from "../../providers/trakt/actions";
@@ -32,7 +33,7 @@ const TRANSIENT_GATEWAY_STATUS = new Set([
 const TRANSIENT_ERROR_MESSAGE =
   /^(?:TimeoutError|AbortError):|<title>[^<]*\b5\d\d\b|Error code 5\d\d\b|supabase\.co\s*\|\s*5\d\d\b|\bHTTP 5\d\d\b|\b(?:502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out|52[0-4]:?\s+(?:Web Server|Connection|Origin|A Timeout))\b|\b(?:fetch failed|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|UND_ERR_CONNECT_TIMEOUT|UND_ERR_SOCKET)\b/i;
 
-function errorText(error: unknown) {
+export function errorText(error: unknown) {
   if (error instanceof Error) return error.message;
   if (
     typeof error === "object" &&
@@ -88,20 +89,10 @@ const INCONCLUSIVE_RESETS = 2;
 export const SIMKL_BACKLOG_ALERT_SECONDS = 10 * 60;
 const SIMKL_SLOW_AFTER_429_SECONDS = 3600;
 
-export interface ClaimedWrite {
-  id: number;
-  kind: string;
-  account_id: string;
-  provider: string;
-  imdb_id: string;
-  item_type: string;
-  season: number;
-  episode: number;
-  watched_at: string;
-  attempts: number;
-  first_failed_at: string | null;
-  uncertain: boolean;
-}
+type ClaimedWrite = Omit<
+  Tables<"watch_writes">,
+  "detected_at" | "due_at" | "last_error" | "lease_token" | "locked_until"
+>;
 
 type WriteResult = {
   id: number;
@@ -111,17 +102,8 @@ type WriteResult = {
   uncertain: boolean;
 };
 
-export interface WriteStats {
-  sent: number;
-  failed: number;
-  needsRenewal: number;
-  gaveUp: number;
-  /** Writes whose send lost its connection to a reset; they are retried. */
-  resets: number;
-  rateLimited: boolean;
-}
-
-function newStats() {
+/** `resets` counts the writes whose send lost its connection to a reset; they are retried. */
+export function newWriteStats() {
   return {
     sent: 0,
     failed: 0,
@@ -131,6 +113,7 @@ function newStats() {
     rateLimited: false,
   };
 }
+export type WriteStats = ReturnType<typeof newWriteStats>;
 
 function watchedAt(write: ClaimedWrite) {
   return new Date(write.watched_at).toISOString();
@@ -167,11 +150,6 @@ function groupSends(writes: ClaimedWrite[]) {
   return sends;
 }
 
-interface CappedSends {
-  kept: ClaimedWrite[][];
-  later: Map<number, number[]>;
-}
-
 /**
  * The sends of one claim, at most SENDS_PER_DESTINATION per Destination.
  * The others wait one cron interval per SENDS_PER_DESTINATION before them
@@ -205,7 +183,7 @@ export function capPerDestination(sends: ClaimedWrite[][]) {
         group,
       );
   }
-  return { kept, later } satisfies CappedSends;
+  return { kept, later };
 }
 
 function targetOf(writes: ClaimedWrite[]) {
@@ -266,9 +244,6 @@ async function send(writes: ClaimedWrite[], lease: string, stats: WriteStats) {
   let rows = writes;
   let requested = false;
   try {
-    if (!isProviderEnabled(provider)) {
-      throw new Error(`${provider} is turned off`);
-    }
     const connection = await getConnectionAccess(first.account_id, provider, {
       throwOnReadError: true,
     });
@@ -356,7 +331,6 @@ async function claimWrites(
   limit: number,
   lease: string,
 ) {
-  if (limit <= 0) return [];
   const { data, error, status } = await supabase.rpc("claim_watch_writes", {
     p_provider: provider,
     p_exclude: exclude,
@@ -426,18 +400,14 @@ async function sendAll(
     });
   } finally {
     await finishWrites(lease, results);
-    const answered = new Set(results.map((r) => r.id));
-    await releaseWrites(
-      lease,
-      unsent.filter((id) => !answered.has(id)),
-    );
+    await releaseWrites(lease, unsent);
   }
   return unsentGroups;
 }
 
 /** Trakt and MDBList writes that are due, until `deadline`. */
 export async function processWrites(deadline: number) {
-  const stats = newStats();
+  const stats = newWriteStats();
   const lease = randomUUID();
   while (Date.now() < deadline) {
     const writes = await claimWrites("simkl", true, OTHERS_BATCH, lease);
@@ -456,9 +426,6 @@ export async function processWrites(deadline: number) {
   return stats;
 }
 
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
-
 /**
  * Simkl writes through the global limiter, until `deadline`. Each group
  * waits for its own slot, so the fast rate is reached even when one answer
@@ -468,7 +435,7 @@ export async function processSimklWrites(
   deadline: number,
   backlogSeconds: number,
 ) {
-  const stats = newStats();
+  const stats = newWriteStats();
   const windowSeconds = (deadline - Date.now()) / 1000 - 2;
   if (windowSeconds <= 1) return stats;
   const wanted =
@@ -501,7 +468,7 @@ export async function processSimklWrites(
       groups.slice(gate.granted).flatMap((g) => g.map((w) => w.id)),
     );
     unused -= sendable.length;
-    const skipped = await sendAll(
+    unused += await sendAll(
       sendable,
       lease,
       deadline,
@@ -514,7 +481,6 @@ export async function processSimklWrites(
         return go();
       },
     );
-    unused += Math.min(skipped, sendable.length);
   } finally {
     if (unused > 0 || stats.rateLimited) {
       const { error: returnError } = await supabase.rpc("return_simkl_slots", {
