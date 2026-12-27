@@ -820,7 +820,11 @@ export async function writeCachedList(
           invalidateInFlightManifestRead(listId);
           if (isNewCatalog(listId)) manifestMemoryCache.delete(listId);
           pageMetas.delete(listId);
-          if (uploaded) {
+          if (
+            uploaded &&
+            (await readManifestFromR2(listId)).manifest?.catalogKey !==
+              uploaded.catalogKey
+          ) {
             await deleteObsoleteGeneration(listId, uploaded.catalogKey);
           }
           return null;
