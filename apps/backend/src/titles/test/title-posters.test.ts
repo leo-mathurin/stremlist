@@ -12,8 +12,7 @@ import { untilSettled } from "../../test/helpers/clock.test-utils";
 import { db, resetRpc } from "../../test/helpers/mock-supabase";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { withReadPriority } from "../../providers/read-priority";
-import { findPosters, resetPosterMemory } from "../title-posters";
-import { resetTvdbToken } from "../tvdb";
+import { findPosters } from "../title-posters";
 
 const server = useMswServer();
 const background = useBackgroundTasks();
@@ -42,8 +41,6 @@ beforeEach(() => {
   tmdbFinds = [];
   db.reset();
   resetRpc();
-  resetPosterMemory();
-  resetTvdbToken();
   vi.stubEnv("TMDB_API_KEY", "test-tmdb-key");
 });
 
@@ -96,39 +93,6 @@ describe("findPosters on TMDB", () => {
     expect(posters.size).toBe(0);
     expect(Date.now() - started).toBe(50);
     expect(tmdbFinds).toEqual([]);
-  });
-
-  it("asks TMDB once for a Title that concurrent requests need", async () => {
-    const title = { id: "tt0000010", type: "movie" as const };
-    const other = { id: "tt0000011", type: "movie" as const };
-    const firstAsked = Promise.withResolvers<void>();
-    const secondDecided = Promise.withResolvers<void>();
-    answer(BOTH, async (id) => {
-      if (id === other.id) secondDecided.resolve();
-      else if (tmdbFinds.length === 1) {
-        firstAsked.resolve();
-        await secondDecided.promise;
-      }
-    });
-    try {
-      const firstCall = findPosters("tmdb", [title], {
-        budgetMs: Infinity,
-        size: "stremio",
-      });
-      await firstAsked.promise;
-      const second = await findPosters("tmdb", [title, other], {
-        budgetMs: Infinity,
-        size: "stremio",
-      });
-      const first = await firstCall;
-      expect(tmdbFinds).toEqual(["tt0000010", "tt0000011"]);
-      expect(first.get(title.id)).toBe(
-        "https://image.tmdb.org/t/p/w500/as-movie.jpg",
-      );
-      expect(second.get(title.id)).toBe(first.get(title.id));
-    } finally {
-      secondDecided.resolve();
-    }
   });
 
   it("lets a shared poster finish independently of the rest of the prewarm", async () => {

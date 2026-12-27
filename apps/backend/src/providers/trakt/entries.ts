@@ -4,7 +4,6 @@ import type { SourceEntry } from "../types";
 
 const traktIdsSchema = z.object({
   trakt: z.number().nullish(),
-  slug: z.string().nullish(),
   imdb: z.string().nullish(),
   tmdb: z.number().nullish(),
 });
@@ -84,14 +83,6 @@ export function itemToEntry(item: TraktItem) {
   return null;
 }
 
-/** The entry with the date it joined the Source list, when Trakt gives one. */
-export function withAddedAt(
-  entry: SourceEntry,
-  date: string | null | undefined,
-) {
-  return date ? { ...entry, addedAt: date } : entry;
-}
-
 /** Same Title twice (several seasons of one show in a list) keeps the first. */
 export function uniqueEntries(entries: SourceEntry[]) {
   const seen = new Set<string>();
@@ -107,25 +98,6 @@ export function uniqueEntries(entries: SourceEntry[]) {
     seen.add(key);
     return true;
   });
-}
-
-/**
- * Sort by a date ascending (oldest first, the canonical order). The sort is
- * stable, so items with the same or no date keep the Provider's order.
- */
-export function oldestFirst<T>(
-  items: T[],
-  dateOf: (item: T) => string | null | undefined,
-) {
-  const time = (item: T) => {
-    const value = dateOf(item);
-    const parsed = value ? Date.parse(value) : NaN;
-    return Number.isFinite(parsed) ? parsed : Number.POSITIVE_INFINITY;
-  };
-  return items
-    .map((item, index) => ({ item, index, at: time(item) }))
-    .sort((a, b) => (a.at === b.at ? a.index - b.index : a.at < b.at ? -1 : 1))
-    .map(({ item }) => item);
 }
 
 /** m1, s1, m2, s2…: keeps each chart's rank while mixing both kinds. */

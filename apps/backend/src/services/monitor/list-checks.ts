@@ -1,6 +1,7 @@
 import type { ProviderId } from "@stremlist/shared/providers";
 import { PROVIDER_IDS } from "@stremlist/shared/providers";
 import { isConnectionReset } from "../../lib/connection-reset";
+import { envValue } from "../../lib/env-value";
 import {
   heartbeatUrl,
   isHeartbeatUrl,
@@ -20,23 +21,18 @@ const RUN_NAME = "list-checks";
 // WARNING: The monitor Account spends its owner's 1,000 MDBList requests a day.
 const MDBLIST_CANARY_INTERVAL_SECONDS = 60 * 60;
 
-function env(name: string) {
-  const value = process.env[name]?.trim();
-  return value === "" ? undefined : value;
-}
-
 export function providerHeartbeatUrl(provider: ProviderId) {
   if (
-    env("BACKEND_PUBLIC_URL")?.replace(/\/+$/, "") ===
+    envValue("BACKEND_PUBLIC_URL")?.replace(/\/+$/, "") ===
       "https://api.stremlist.com" &&
     ["simkl", "mdblist", "bingers"].includes(provider)
   ) {
-    const shared = env("BETTERSTACK_HEARTBEAT_URL_TRAKT");
+    const shared = envValue("BETTERSTACK_HEARTBEAT_URL_TRAKT");
     if (shared) return shared;
   }
   return (
-    env(`BETTERSTACK_HEARTBEAT_URL_${provider.toUpperCase()}`) ??
-    (provider === "imdb" ? env("BETTERSTACK_HEARTBEAT_URL") : undefined)
+    envValue(`BETTERSTACK_HEARTBEAT_URL_${provider.toUpperCase()}`) ??
+    (provider === "imdb" ? envValue("BETTERSTACK_HEARTBEAT_URL") : undefined)
   );
 }
 

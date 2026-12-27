@@ -18,8 +18,6 @@ import { hcWithType } from "@stremlist/backend/client";
 import { BACKEND_URL } from "../env.js";
 import { type Guard, isRecord, isString, optional, parsed } from "./json.js";
 
-export type CatalogMeta = StremioMeta;
-
 interface ApiResponse<T> {
   status: number;
   body: T;
@@ -135,7 +133,7 @@ function isAccountAnswer(
   );
 }
 
-export function isCatalog(value: unknown): value is { metas: CatalogMeta[] } {
+export function isCatalog(value: unknown): value is { metas: StremioMeta[] } {
   return (
     isRecord(value) &&
     Array.isArray(value.metas) &&
@@ -145,7 +143,7 @@ export function isCatalog(value: unknown): value is { metas: CatalogMeta[] } {
 
 export function isMetaAnswer(
   value: unknown,
-): value is { meta: CatalogMeta | null } {
+): value is { meta: StremioMeta | null } {
   return isRecord(value) && (value.meta === null || isRecord(value.meta));
 }
 
@@ -398,14 +396,10 @@ export function apiAt(baseUrl: string) {
       return send(`/${accountKey}/connections/${provider}/sources`, isSources);
     },
 
-    async startConnection(accountKey: string | null, provider: ProviderId) {
-      return send(
-        accountKey
-          ? `/${accountKey}/connections/${provider}/start`
-          : `/connections/${provider}/start`,
-        isStart,
-        { method: "POST" },
-      );
+    async startConnection(accountKey: string, provider: ProviderId) {
+      return send(`/${accountKey}/connections/${provider}/start`, isStart, {
+        method: "POST",
+      });
     },
 
     async completeConnection(
@@ -414,7 +408,6 @@ export function apiAt(baseUrl: string) {
         state: string;
         code: string;
         browserKey: string;
-        setup?: { lists: ConfigListInput[] };
       },
     ) {
       return send(`/connections/${provider}/complete`, isCompletion, {

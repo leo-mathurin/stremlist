@@ -3,6 +3,7 @@ import { useRef } from "react";
 import { Link } from "react-router";
 import type { ProviderId } from "@stremlist/shared/providers";
 import { PROVIDER_LOGOS } from "@/lib/list-sources";
+import { preloadChangelog, preloadHome, preloadTerms } from "@/lib/pages";
 import { cn } from "@/lib/utils";
 import { useSafariEdges } from "@/hooks/useSafariEdges";
 
@@ -22,6 +23,8 @@ export function Wordmark() {
   return (
     <Link
       to="/"
+      onPointerEnter={preloadHome}
+      onFocus={preloadHome}
       className="flex w-fit items-center gap-2.5"
       aria-label="Stremlist home"
     >
@@ -75,8 +78,8 @@ export function ProviderMark({
 }
 
 const SITE_LINKS = [
-  { label: "Terms", to: "/terms" },
-  { label: "Changelog", to: "/changelog" },
+  { label: "Terms", to: "/terms", preload: preloadTerms },
+  { label: "Changelog", to: "/changelog", preload: preloadChangelog },
 ];
 
 /**
@@ -116,6 +119,8 @@ export function SplitLayout({
               <Link
                 key={link.to}
                 to={link.to}
+                onPointerEnter={link.preload}
+                onFocus={link.preload}
                 className="transition-colors hover:text-stremlist"
               >
                 {link.label}

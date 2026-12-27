@@ -134,21 +134,16 @@ describe("Trakt read errors", () => {
     ).toBe("needs_connection");
   });
 
-  it("lets an expired Connection through, for the caller to ask for renewal", async () => {
-    const conn = expiredConnection();
-    await expect(fetchEntries("me/history", conn)).rejects.toBeInstanceOf(
-      ConnectionExpiredError,
-    );
-  });
-
-  it("a public Source list read with a refused token tries without it", async () => {
+  it("a public Source list read with a refused token reports it and tries without it", async () => {
     route("GET /users/sean/watchlist", (call) =>
       call.headers.has("Authorization")
         ? status(401)
         : json([listed("movie", clerks, "2022-10-14T03:19:22.000Z", 1)]),
     );
-    const entries = await fetchEntries("users/sean/watchlist", connection());
+    const conn = connection();
+    const entries = await fetchEntries("users/sean/watchlist", conn);
     expect(entries.map((e) => e.imdbId)).toEqual(["tt11128440"]);
+    expect(conn.refusals).toBeGreaterThan(0);
   });
 
   it("a public Source list reads without a Connection that lost its token", async () => {
@@ -179,14 +174,17 @@ describe("Trakt read errors", () => {
     await expect(fetchEntries("trending", conn)).resolves.toEqual([]);
   });
 
-  it("a private Source list with a Connection that lost its token still needs renewal", async () => {
-    const conn = expiredConnection();
+  it.each(["me/watchlist", "me/history"])(
+    "%s with a Connection that lost its token still needs renewal",
+    async (ref) => {
+      const conn = expiredConnection();
 
-    await expect(fetchEntries("me/watchlist", conn)).rejects.toBeInstanceOf(
-      ConnectionExpiredError,
-    );
-    expect(calls).toHaveLength(0);
-  });
+      await expect(fetchEntries(ref, conn)).rejects.toBeInstanceOf(
+        ConnectionExpiredError,
+      );
+      expect(calls).toHaveLength(0);
+    },
+  );
 
   it("a private user stays private with a Connection that lost its token", async () => {
     route("GET /users/hidden/watchlist", status(401));
@@ -197,17 +195,6 @@ describe("Trakt read errors", () => {
     ).toBe("private");
   });
 
-  it("reports a refused token when a public read works without it", async () => {
-    route("GET /users/sean/watchlist", (call) =>
-      call.headers.has("Authorization") ? status(401) : json([]),
-    );
-    const conn = connection();
-
-    await fetchEntries("users/sean/watchlist", conn);
-
-    expect(conn.refusals).toBeGreaterThan(0);
-  });
-
   it("does not report the token for a private user's list", async () => {
     route("GET /users/hidden/watchlist", status(401));
     const conn = connection();
@@ -216,15 +203,6 @@ describe("Trakt read errors", () => {
       await unavailableReason(fetchEntries("users/hidden/watchlist", conn)),
     ).toBe("private");
     expect(conn.refusals).toBe(0);
-  });
-
-  it("a private user stays private with a Connection", async () => {
-    route("GET /users/hidden/watchlist", status(401));
-    expect(
-      await unavailableReason(
-        fetchEntries("users/hidden/watchlist", connection()),
-      ),
-    ).toBe("private");
   });
 
   it("an unknown ref is not_found", async () => {

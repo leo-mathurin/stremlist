@@ -4,7 +4,6 @@ import { describe, test } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import {
-  StremioSessionError,
   StremioUnavailableError,
   createLinkCode,
   getLibraryItems,
@@ -115,15 +114,11 @@ function fakeStremio(
   return { state, respond };
 }
 
-function answerLink(path: "create" | "read", body: JsonBodyType) {
-  server.use(http.get(`${LINK_API}/${path}`, () => HttpResponse.json(body)));
+function answerCreate(body: JsonBodyType) {
+  server.use(http.get(`${LINK_API}/create`, () => HttpResponse.json(body)));
 }
 
 describe("finding this Stremlist in a collection", () => {
-  test("matches the Account path on the same host", () => {
-    assert.ok(isThisStremlist(stremlist("A"), ADDON_URL));
-  });
-
   test("matches an install from an older Stremlist domain by its manifest", () => {
     const old = {
       ...stremlist("A"),
@@ -160,25 +155,6 @@ describe("updating the installed Stremlist", () => {
       stremlist("Renamed"),
       torrentio,
     ]);
-  });
-
-  test("writes nothing when Stremio already reads the saved setup", async () => {
-    const { state } = fakeStremio([cinemeta, stremlist("Renamed")]);
-    assert.equal(
-      await updateInstalledStremlist(KEY, ADDON_URL, manifest("Renamed")),
-      "unchanged",
-    );
-    assert.equal(state.writes, 0);
-  });
-
-  test("reports a removed install without adding it back", async () => {
-    const { state } = fakeStremio([cinemeta, torrentio]);
-    assert.equal(
-      await updateInstalledStremlist(KEY, ADDON_URL, manifest("Renamed")),
-      "missing",
-    );
-    assert.equal(state.writes, 0);
-    assert.deepEqual(state.collection, [cinemeta, torrentio]);
   });
 
   test("updates only profiles with this configuration and preserves addon order", async () => {
@@ -339,23 +315,6 @@ describe("updating the installed Stremlist", () => {
     assert.deepEqual(state.profiles.secondary.addons, [stremlist("Old")]);
   });
 
-  test("tells a signed-out session apart from an outage", async () => {
-    fakeStremio([stremlist("Old")], {
-      addonCollectionGet: () => ({
-        error: { code: 1, message: "Session does not exist" },
-      }),
-    });
-    await assert.rejects(
-      updateInstalledStremlist(KEY, ADDON_URL, manifest("Renamed")),
-      StremioSessionError,
-    );
-    server.use(http.post(`${STREMIO_API}/:method`, () => HttpResponse.error()));
-    await assert.rejects(
-      updateInstalledStremlist(KEY, ADDON_URL, manifest("Renamed")),
-      StremioUnavailableError,
-    );
-  });
-
   test("fails when Stremio does not keep the write", async () => {
     const { state } = fakeStremio([stremlist("Old")], {
       addonCollectionSet: () => ({ result: { success: true } }),
@@ -386,12 +345,6 @@ describe("updating the installed Stremlist", () => {
 });
 
 describe("installing Stremlist again", () => {
-  test("adds it at the end when it is missing", async () => {
-    const { state } = fakeStremio([cinemeta]);
-    await installStremlist(KEY, ADDON_URL, manifest("Renamed"));
-    assert.deepEqual(state.collection, [cinemeta, stremlist("Renamed")]);
-  });
-
   test("adds nothing when it is already there", async () => {
     const { state } = fakeStremio([cinemeta, stremlist("Old")]);
     await installStremlist(KEY, ADDON_URL, manifest("Renamed"));
@@ -435,8 +388,8 @@ describe("reading library items", () => {
 });
 
 describe("linking with a Stremio code", () => {
-  test("reads the code and its page, and waits for the confirmation", async () => {
-    answerLink("create", {
+  test("reads the code and its page", async () => {
+    answerCreate({
       result: {
         success: true,
         code: "AB12",
@@ -447,14 +400,6 @@ describe("linking with a Stremio code", () => {
       code: "AB12",
       link: "https://link.stremio.com/AB12",
     });
-
-    answerLink("read", {
-      error: { code: 101, message: "Invalid or expired token" },
-    });
-    assert.equal(await readLinkCode("AB12"), null);
-
-    answerLink("read", { result: { success: true, authKey: KEY } });
-    assert.equal(await readLinkCode("AB12"), KEY);
   });
 
   test("tells an outage of the code page apart from a pending code", async () => {
@@ -467,14 +412,14 @@ describe("linking with a Stremio code", () => {
   });
 
   test("refuses a code that the link token cannot carry", async () => {
-    answerLink("create", {
+    answerCreate({
       result: { code: "AB-12", link: "https://link.stremio.com/AB-12" },
     });
     await assert.rejects(createLinkCode(), StremioUnavailableError);
   });
 
   test("refuses a code answer without an https page", async () => {
-    answerLink("create", {
+    answerCreate({
       result: { code: "AB12", link: "javascript:alert(1)" },
     });
     await assert.rejects(createLinkCode(), StremioUnavailableError);

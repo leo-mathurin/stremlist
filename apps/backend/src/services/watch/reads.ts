@@ -44,15 +44,18 @@ const claimedReadSchema = z.object({
 });
 type ClaimedRead = z.infer<typeof claimedReadSchema>;
 
-export interface ReadStats {
-  claimed: number;
-  read: number;
-  failed: number;
-  expiredSessions: number;
-  detected: number;
-  /** The most a due read waited, in ms. */
-  maxLagMs: number;
+/** `maxLagMs` is the most a due read waited. */
+export function newReadStats() {
+  return {
+    claimed: 0,
+    read: 0,
+    failed: 0,
+    expiredSessions: 0,
+    detected: 0,
+    maxLagMs: 0,
+  };
 }
+export type ReadStats = ReturnType<typeof newReadStats>;
 
 const time = (value: string | null) => (value ? Date.parse(value) : null);
 const iso = (value: number | null) =>
@@ -126,14 +129,7 @@ async function readOne(claimed: ClaimedRead, stats: ReadStats) {
 
 /** Reads due items until none is left or `deadline` passes. */
 export async function processReads(deadline: number) {
-  const stats: ReadStats = {
-    claimed: 0,
-    read: 0,
-    failed: 0,
-    expiredSessions: 0,
-    detected: 0,
-    maxLagMs: 0,
-  };
+  const stats = newReadStats();
   const lease = randomUUID();
   while (Date.now() < deadline) {
     const { data, error, status } = await supabase.rpc("claim_watch_reads", {

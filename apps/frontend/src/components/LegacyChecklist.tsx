@@ -19,7 +19,7 @@ import type { ProviderId } from "@stremlist/shared/providers";
 import AddonInstallActions from "./AddonInstallActions";
 import { ProviderMark } from "./brand";
 import { ACTION_PROVIDERS, CONNECTABLE_PROVIDERS } from "@/lib/provider-groups";
-import { cn } from "@/lib/utils";
+import { cn, scrollBehavior } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -465,10 +465,4 @@ function ProgressRing({ done, total }: { done: number; total: number }) {
       </span>
     </span>
   );
-}
-
-function scrollBehavior() {
-  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
-    ? "auto"
-    : "smooth";
 }

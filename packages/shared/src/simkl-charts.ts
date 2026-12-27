@@ -191,13 +191,6 @@ export function simklGenreRef(type: SimklChartType, slug: string) {
   return `trending/${type}/genre/${slug}`;
 }
 
-export interface SimklGenreChart {
-  type: SimklChartType;
-  slug: string;
-  /** Such as "Simkl Trending Horror Movies". */
-  title: string;
-}
-
 export function isSimklChartType(value: string): value is SimklChartType {
   return (SIMKL_CHART_TYPES as readonly string[]).includes(value);
 }
@@ -221,5 +214,5 @@ export function simklGenreChartOf(ref: string) {
     type,
     slug,
     title: `Simkl Trending ${name} ${SIMKL_CHART_TYPE_INFO[type].noun}`,
-  } satisfies SimklGenreChart;
+  };
 }

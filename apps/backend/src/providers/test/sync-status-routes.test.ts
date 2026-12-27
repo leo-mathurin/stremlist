@@ -68,13 +68,10 @@ beforeEach(() => {
   imdb.reset();
   useTraktApp();
   server.use(trakt.handler, imdb.handler, cinemetaWithoutTitles);
-  vi.spyOn(console, "log");
-  vi.spyOn(console, "error");
 });
 
 afterEach(() => {
   vi.unstubAllEnvs();
-  vi.restoreAllMocks();
 });
 
 describe("sync status on the configure page", () => {

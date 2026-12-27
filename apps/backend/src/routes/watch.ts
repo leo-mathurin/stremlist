@@ -2,21 +2,13 @@ import { ACCOUNT_ID_PATTERN } from "@stremlist/shared/constants";
 import { Hono } from "hono";
 import { z } from "zod";
 import { supabase } from "../lib/supabase";
-import { timingSafeEqual } from "node:crypto";
 import { scheduleBackgroundTask } from "../lib/background";
+import { hasBearerToken } from "../lib/crypto";
 import { runWatchCron } from "../services/watch/cron";
 import {
   onLibraryWatchedEvent,
   onPlayerEvent,
 } from "../services/watch/trigger";
-
-function isCron(header: string | undefined) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || !header) return false;
-  const given = Buffer.from(header);
-  const expected = Buffer.from(`Bearer ${secret}`);
-  return given.length === expected.length && timingSafeEqual(given, expected);
-}
 
 function extraOf(extra: string) {
   return new URLSearchParams(extra.replace(/\.json$/u, ""));
@@ -31,7 +23,9 @@ const TITLE_ID = /^tt\d+(?::\d+:\d+)?$/u;
  */
 const watch = new Hono()
   .get("/watch/cron", async (c) => {
-    if (!isCron(c.req.header("Authorization"))) {
+    if (
+      !hasBearerToken(c.req.header("Authorization"), process.env.CRON_SECRET)
+    ) {
       return c.json({ error: "Unauthorized" }, 401);
     }
     const report = await runWatchCron();

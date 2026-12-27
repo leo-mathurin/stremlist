@@ -7,8 +7,6 @@
 
 # Dependencies
 node_modules/
-.yarn/
-!.yarn/releases
 
 # Build outputs
 dist/
@@ -25,9 +23,6 @@ dist-ssr/
 logs/
 *.log
 npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-lerna-debug.log*
 
 # Editor / IDE
 .vscode/*
@@ -39,6 +34,7 @@ lerna-debug.log*
 # Misc
 .DS_Store
 .vercel
+.cloudflare/
 *.local
 *.suo
 *.ntvs*
@@ -48,7 +44,8 @@ lerna-debug.log*
 *.txt
 !robots.txt
 # Supabase CLI local state
-supabase/.temp/
+supabase/**/.temp
+supabase/**/.branches
 
 # Test artifacts
 test-results/

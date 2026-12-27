@@ -1,6 +1,5 @@
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, expect, it, vi } from "vite-plus/test";
-import { resetSimklState } from "../../../providers/simkl";
 import {
   calls,
   connection,
@@ -46,7 +45,6 @@ function mockCinemeta(completed = 5, partial = 2) {
 beforeEach(() => {
   useFreshLimiters();
   resetR2();
-  resetSimklState();
   vi.stubEnv("TRAKT_CLIENT_ID", "trakt-id");
   vi.stubEnv("SIMKL_CLIENT_ID", "simkl-id");
   vi.stubEnv("MDBLIST_CLIENT_ID", "mdb-id");

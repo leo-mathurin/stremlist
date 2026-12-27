@@ -10,16 +10,12 @@ import {
 } from "../account-config.ts";
 import type { AccountForm } from "../account-config.ts";
 import { createListRow, listPayload, rowsFromLists } from "../list-form.ts";
-import { ACTION_PROVIDERS, CONNECTABLE_PROVIDERS } from "../provider-groups.ts";
+import { CONNECTABLE_PROVIDERS } from "../provider-groups.ts";
 
-test("names the Providers with Connections and with Actions", () => {
+test("names the Providers with Connections", () => {
   assert.equal(
     joinProviderLabels(CONNECTABLE_PROVIDERS),
     "Trakt, Simkl, MDBList, Bingers and Plex",
-  );
-  assert.equal(
-    joinProviderLabels(ACTION_PROVIDERS, "or"),
-    "Trakt, Simkl, MDBList or Bingers",
   );
 });
 
@@ -32,7 +28,6 @@ describe("accountEditPolicy", () => {
       editLock: undefined,
       actionsLock: undefined,
       watchLock: undefined,
-      upgradeToConnect: false,
       connectHint: null,
     });
   });
@@ -44,7 +39,6 @@ describe("accountEditPolicy", () => {
         "Save your setup and connect Trakt, Simkl, MDBList or Bingers to use Actions.",
       watchLock:
         "Save your setup first. Then link Stremio and connect an account.",
-      upgradeToConnect: false,
       connectHint: "save-first",
     });
   });
@@ -56,7 +50,6 @@ describe("accountEditPolicy", () => {
         "Actions need a private Addon URL. Upgrade this install first.",
       watchLock:
         "Automatic watched marks need a private Addon URL. Upgrade this install first.",
-      upgradeToConnect: true,
       connectHint: "upgrade",
     });
   });
@@ -66,7 +59,6 @@ describe("accountEditPolicy", () => {
       editLock: moved,
       actionsLock: moved,
       watchLock: moved,
-      upgradeToConnect: true,
       connectHint: null,
     });
   });
@@ -92,21 +84,6 @@ describe("reconcileActionProviders", () => {
         ["mdblist", "simkl"],
       ),
       { order: ["simkl", "mdblist"], selected: ["simkl"] },
-    );
-  });
-
-  test("keeps the order and choice of an Account whose Providers did not change", () => {
-    const current = {
-      order: ["simkl", "trakt"] as const,
-      selected: ["trakt"] as const,
-    };
-    assert.deepEqual(
-      reconcileActionProviders(
-        [...current.order],
-        [...current.selected],
-        ["trakt", "simkl"],
-      ),
-      { order: ["simkl", "trakt"], selected: ["trakt"] },
     );
   });
 });

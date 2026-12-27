@@ -2,9 +2,13 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { readFile, readdir } from "node:fs/promises";
 import { createServer } from "node:http";
+import path from "node:path";
 import { test } from "node:test";
+import vm from "node:vm";
 import middleware from "../middleware";
-import { pageHtml } from "./ai-pages";
+import { pageHtml, preloadPage, prerenderedHtml } from "./ai-pages";
+import { loadRenderer } from "./prerender";
+import { markdownPath } from "../src/content/page-heads";
 import { SITE, absoluteUrl, structuredData } from "../src/content/site";
 import { VERSIONS } from "../src/content/changelog";
 import { LEGAL_SECTIONS } from "../src/content/terms";
@@ -15,9 +19,9 @@ import {
   prefersMarkdown,
 } from "../src/lib/md/http";
 import { sitemap } from "../src/lib/md/discovery";
+import type { canPreloadUnasked } from "../src/lib/page-loading";
 import {
   listMarkdownRoutes,
-  markdownPath,
   PASSTHROUGH_MARKDOWN_ROUTES,
   SKIPPED_HTML_ROUTES,
 } from "../src/lib/md/registry";
@@ -60,15 +64,127 @@ for (const [accept, expected] of cases) {
   });
 }
 
+const ENTRY_HTML =
+  '<head><script type="module" src="/assets/entry.js"></script></head>';
+
+function builtChunk(fileName: string, module: string, imports: string[]) {
+  return {
+    type: "chunk" as const,
+    fileName,
+    facadeModuleId: `/app/${module}`,
+    imports,
+  };
+}
+
+const BUILD = [
+  builtChunk("assets/entry.js", "index.html", []),
+  builtChunk("assets/home.js", "src/pages/Home.tsx", [
+    "assets/entry.js",
+    "assets/shared.js",
+  ]),
+  builtChunk("assets/configure.js", "src/pages/ConfigureRoute.tsx", [
+    "assets/entry.js",
+    "assets/shared.js",
+    "assets/form.js",
+  ]),
+  builtChunk("assets/shared.js", "shared", ["assets/deep.js"]),
+  builtChunk("assets/deep.js", "deep", []),
+  builtChunk("assets/form.js", "form", []),
+];
+
+function preloadLinks(html: string) {
+  return [
+    ...html.matchAll(/rel="modulepreload" crossorigin href="([^"]+)"/g),
+  ].map((match) => match[1]);
+}
+
+test("a page's document preloads its own files, without those of the entry", () => {
+  assert.deepEqual(preloadLinks(preloadPage(ENTRY_HTML, "/", BUILD)), [
+    "/assets/home.js",
+    "/assets/shared.js",
+    "/assets/deep.js",
+  ]);
+  const configure = preloadPage(ENTRY_HTML, "/configure", BUILD);
+  assert.deepEqual(preloadLinks(configure), [
+    "/assets/configure.js",
+    "/assets/shared.js",
+    "/assets/form.js",
+    "/assets/deep.js",
+  ]);
+  assert.doesNotMatch(configure, /<script>/);
+  assert.equal(preloadPage(ENTRY_HTML, "/404", BUILD), ENTRY_HTML);
+});
+
+interface ResourceReport {
+  getEntries: () => { name: string }[];
+}
+
+function runHomeScript(connection: Parameters<typeof canPreloadUnasked>[0]) {
+  const script = /<script>([\s\S]*?)<\/script>/.exec(
+    preloadPage(ENTRY_HTML, "/", BUILD),
+  )?.[1];
+  assert.ok(script);
+  const added: string[] = [];
+  let report: ((list: ResourceReport) => void) | undefined;
+  class PerformanceObserver {
+    constructor(callback: (list: ResourceReport) => void) {
+      report = callback;
+    }
+    observe() {}
+    disconnect() {
+      report = undefined;
+    }
+  }
+  vm.runInNewContext(script, {
+    PerformanceObserver,
+    URL,
+    document: {
+      createElement: () => ({ setAttribute: () => {} }),
+      head: { append: (link: { href: string }) => added.push(link.href) },
+    },
+    navigator: { connection },
+  });
+  const arrive = (...files: string[]) =>
+    report?.({
+      getEntries: () =>
+        files.map((file) => ({ name: `https://stremlist.test${file}` })),
+    });
+  return { arrive, added };
+}
+
+const HOME_FILES = [
+  "/assets/entry.js",
+  "/assets/home.js",
+  "/assets/shared.js",
+  "/assets/deep.js",
+];
+
+test("Home downloads the files of Configure once it has all of its own", () => {
+  const { arrive, added } = runHomeScript({ effectiveType: "4g" });
+  arrive(...HOME_FILES.slice(1), "/assets/index.css");
+  assert.deepEqual(added, []);
+  arrive("/assets/entry.js");
+  arrive("/stremio.png");
+  assert.deepEqual(added, ["/assets/configure.js", "/assets/form.js"]);
+});
+
+test("Home does not download Configure unasked on a slow or saving connection", () => {
+  for (const connection of [{ effectiveType: "2g" }, { saveData: true }]) {
+    const { arrive, added } = runHomeScript(connection);
+    arrive(...HOME_FILES);
+    assert.deepEqual(added, []);
+  }
+});
+
 test("every React HTML route is registered or has an explicit exclusion reason", async () => {
   const app = await readFile(
-    new URL("../src/App.tsx", import.meta.url),
+    new URL("../src/routes.tsx", import.meta.url),
     "utf8",
   );
   const routes = [...app.matchAll(/<Route\s+path="([^"]+)"/g)].map(
     (match) => match[1],
   );
-  const layoutRoutes = [...app.matchAll(/<Route\s+element=\{<\w+ \/>\}>/g)];
+  const layoutRoutes = [...app.matchAll(/<Route\s+element=\{<\w+ \/>\}/g)];
   assert.equal(
     routes.length + layoutRoutes.length,
     [...app.matchAll(/<Route\s/g)].length,
@@ -128,6 +244,14 @@ test("middleware rewrites only explicit Markdown and allowlisted negotiated page
     assert.equal(html.headers.get("vary"), "Accept");
     assert.match(html.headers.get("link") ?? "", /llms-full\.txt/);
   }
+  const accountPage = middleware(
+    new Request("https://preview.example/?userId=ur12345678"),
+  );
+  assert.equal(
+    new URL(accountPage.headers.get("x-middleware-rewrite") ?? "").pathname,
+    "/configure/index.html",
+    "an address that opens an account must not show the content of Home first",
+  );
   const privateRequest = middleware(
     new Request("https://preview.example/index.md?account=secret"),
   );
@@ -339,4 +463,36 @@ test("initial HTML has page-specific discovery tags and consistent homepage iden
   }
   assert.ok(!sitemap().includes(".md"));
   assert.ok(!sitemap().includes("configure"));
+});
+
+test("every public page has its content and styles in its HTML", async () => {
+  const root = path.resolve(import.meta.dirname, "..");
+  const render = await loadRenderer(root, {
+    resolve: { alias: { "@": path.join(root, "src") } },
+    define: { "import.meta.env.VITE_BACKEND_URL": '"http://localhost"' },
+  });
+  const template =
+    '<head><link rel="stylesheet" crossorigin href="/assets/index.css"></head><body><div id="root"></div></body>';
+  const expected = [
+    ["/", "Build my Stremlist"],
+    ["/terms", LEGAL_SECTIONS[0].label],
+    ["/changelog", VERSIONS[0].version],
+  ];
+  assert.deepEqual(
+    expected.map(([page]) => page).sort(),
+    listMarkdownRoutes()
+      .map((page) => page.path)
+      .sort(),
+  );
+  for (const [page, text] of expected) {
+    const html = prerenderedHtml(
+      template,
+      await render(page),
+      (file) => `/* ${file} */`,
+    );
+    assert.ok(html.includes(text), page);
+    assert.ok(html.includes("<style>/* assets/index.css */</style>"), page);
+    assert.doesNotMatch(html, /rel="stylesheet"/, page);
+  }
+  assert.throws(() => prerenderedHtml(template, "", () => ""));
 });

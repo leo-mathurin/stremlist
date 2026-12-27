@@ -144,7 +144,6 @@ interface UserResult {
   firstPageMs: number | null;
   totalMs: number | null;
   queueState: boolean;
-  longestEstimateMs: number;
   firstEstimateErrorMs: number | null;
 }
 const sends: number[] = [];
@@ -162,7 +161,6 @@ async function user(index: number) {
     firstPageMs: null,
     totalMs: null,
     queueState: false,
-    longestEstimateMs: 0,
     firstEstimateErrorMs: null,
   };
   let ticket: string | null = null;
@@ -184,7 +182,6 @@ async function user(index: number) {
       }
       ticket = typeof slot.ticket === "string" ? slot.ticket : null;
       const wait = Number(slot.wait_ms);
-      result.longestEstimateMs = Math.max(result.longestEstimateMs, wait);
       if (page === 0) {
         firstEstimate ??= elapsed() - began + wait + PAGE_MS;
         if (wait >= QUEUE_STATE_MS) result.queueState = true;

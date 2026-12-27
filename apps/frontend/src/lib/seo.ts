@@ -4,7 +4,7 @@ import {
   absoluteUrl,
   structuredData,
 } from "../content/site";
-import { getMarkdownPage, markdownPath } from "./md/registry";
+import { markdownPath, pageHead } from "../content/page-heads";
 
 type HeadTag =
   | { tag: "meta" | "link"; attrs: Record<string, string> }
@@ -19,7 +19,7 @@ function meta(attr: "name" | "property", values: Record<string, string>) {
 }
 
 export function headTags(path: string) {
-  const page = getMarkdownPage(path);
+  const page = pageHead(path);
   const { title, description, robots } = page
     ? {
         title: page.seoTitle,

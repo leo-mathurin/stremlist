@@ -3,7 +3,6 @@ import { describe, test } from "node:test";
 import { DEFAULT_NEW_TITLES_SETTINGS } from "@stremlist/shared/manifest-catalogs";
 import { createListRow } from "../list-form.ts";
 import {
-  addedNewTitles,
   catalogRows,
   followListChange,
   keptNewTitles,
@@ -108,10 +107,6 @@ describe("the form", () => {
     });
     const kept = at(3);
     assert.deepEqual(keptNewTitles({ lists, newTitles: kept }), kept);
-  });
-
-  test("adding it from Quick add puts it first with the defaults", () => {
-    assert.deepEqual(addedNewTitles(), at(0));
   });
 
   test("a save sends the settings only while it is on", () => {

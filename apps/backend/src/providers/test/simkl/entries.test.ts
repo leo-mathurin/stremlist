@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
 import { useMswServer } from "../../../test/helpers/msw.test-utils";
 import { simklProvider } from "../../simkl";
-import { simklItemUrl } from "../../simkl/entries";
 import { calls, ctx, resetSimklTest, restoreStubs } from "./harness";
 
 const server = useMswServer();
@@ -109,22 +108,5 @@ describe("simkl entries", () => {
     await expect(
       simklProvider.validateSource("me/ratings", ctx()),
     ).resolves.toMatchObject({ ok: true, suggestedTitle: "Ratings" });
-  });
-
-  it("links every entry back to its Simkl page", async () => {
-    const { entries } = await simklProvider.fetchSource("me/completed", ctx());
-    expect(entries.map((entry) => entry.sourceUrl)).toContain(
-      "https://simkl.com/tv/17465/game-of-thrones",
-    );
-    expect(entries.every((entry) => entry.sourceUrl)).toBe(true);
-  });
-
-  it("builds the link back to a Simkl title page", () => {
-    expect(simklItemUrl({ simkl: 17465, kind: "shows", slug: "got" })).toBe(
-      "https://simkl.com/tv/17465/got",
-    );
-    expect(simklItemUrl({ simkl: 53434, kind: "movies" })).toBe(
-      "https://simkl.com/movies/53434/",
-    );
   });
 });

@@ -14,6 +14,7 @@ import type {
 } from "@stremlist/shared/stremio.types";
 import type { ProviderAdapter, SourceEntry } from "../providers/types";
 import type { DigitalRelease } from "../titles/digital-release";
+import { withDigitalReleases } from "../titles/digital-release";
 import type { AccountAccess } from "./accounts";
 import { getVisibleLists, visibleLists } from "./accounts";
 import type { KnownAuthorizations } from "./connection-identity";
@@ -251,10 +252,12 @@ function withDetectionLine(
  * newest detection first, without duplicates. Reads only the cached Catalogs
  * of the Source lists for metadata, never a Provider, like the meta route: a
  * Title whose Source list has no cached Catalog yet waits for the next
- * request.
+ * request. The digital release dates are asked for when the filter needs them,
+ * because a cached Catalog has them only when its own List does.
  */
 export async function getDetectedMetas(
   access: AccountAccess,
+  { catalogSettings }: Pick<NewTitlesSettings, "catalogSettings">,
   draftSources?: SourceId[],
   context?: { lists: ConfigList[]; authorizations: KnownAuthorizations },
 ) {
@@ -293,7 +296,7 @@ export async function getDetectedMetas(
   );
   const metasBySource = new Map(cached);
 
-  return detections.flatMap((detection) => {
+  const metas = detections.flatMap((detection) => {
     const meta =
       metasBySource.get(sourceKey(detection.source))?.get(detection.imdbId) ??
       [...metasBySource.values()]
@@ -304,6 +307,9 @@ export async function getDetectedMetas(
     delete filterable.nextEpisodeRuntimeMinutes;
     return [withDetectionLine(filterable, detection)];
   });
+  return catalogSettings?.hideUnreleased === "digital"
+    ? withDigitalReleases(metas, () => undefined)
+    : metas;
 }
 
 /** Date Added sorts by input position. Detected metas arrive newest first. */

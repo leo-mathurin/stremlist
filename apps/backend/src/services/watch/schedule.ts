@@ -34,14 +34,6 @@ export interface ReadRow {
   failures: number;
 }
 
-type StopReason = "detected" | "never_started" | "stalled_end" | "after_end";
-
-interface Plan {
-  next: number | null;
-  row: ReadRow;
-  stopReason?: StopReason;
-}
-
 function startStateOf(item: LibraryItem | undefined) {
   return {
     timesWatched: item?.state?.timesWatched ?? 0,
@@ -84,8 +76,7 @@ export function planAfterRead(
   now: number,
 ) {
   const row: ReadRow = { ...input, reads: input.reads + 1, failures: 0 };
-  if (detected)
-    return { next: null, row, stopReason: "detected" } satisfies Plan;
+  if (detected) return { next: null, row };
 
   const state = item?.state ?? {};
   const timeWatched = state.timeWatched ?? 0;
@@ -105,9 +96,9 @@ export function planAfterRead(
 
   if (!playing && row.phase === "warmup") {
     if (now - row.cycleStartedAt < WARMUP_MS) {
-      return { next: now + 2 * MINUTE, row } satisfies Plan;
+      return { next: now + 2 * MINUTE, row };
     }
-    return { next: null, row, stopReason: "never_started" } satisfies Plan;
+    return { next: null, row };
   }
   if (row.expectedEndAt === null) {
     const duration = DEFAULT_DURATION_MS[row.itemType];
@@ -119,29 +110,28 @@ export function planAfterRead(
 
   if (!moved && now - (row.lastMovedAt ?? now) >= STALL_MS) {
     row.phase = "stalled";
-    if (now >= endAt)
-      return { next: null, row, stopReason: "stalled_end" } satisfies Plan;
-    return { next: Math.min(now + 30 * MINUTE, endAt), row } satisfies Plan;
+    if (now >= endAt) return { next: null, row };
+    return { next: Math.min(now + 30 * MINUTE, endAt), row };
   }
   if (now > endAt + AFTER_END_MS) {
-    return { next: null, row, stopReason: "after_end" } satisfies Plan;
+    return { next: null, row };
   }
   if (now < flipAt - 2 * MINUTE) {
     row.phase = "wait";
-    return { next: flipAt, row } satisfies Plan;
+    return { next: flipAt, row };
   }
   row.phase = "flip";
   const step = now < flipAt + 30 * MINUTE ? 2 * MINUTE : 5 * MINUTE;
-  return { next: now + step, row } satisfies Plan;
+  return { next: now + step, row };
 }
 
 /** After a failed read: again in 1 minute, for at most 3 hours. */
 export function planAfterFailure(input: ReadRow, now: number) {
   const row = { ...input, failures: input.failures + 1 };
   if (now - row.cycleStartedAt > AFTER_END_MS + DEFAULT_DURATION_MS.movie) {
-    return { next: null, row, stopReason: "after_end" } satisfies Plan;
+    return { next: null, row };
   }
-  return { next: now + MINUTE, row } satisfies Plan;
+  return { next: now + MINUTE, row };
 }
 
 /** When to try a failed Destination write again; null after 72 hours. */

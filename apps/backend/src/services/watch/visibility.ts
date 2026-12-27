@@ -8,13 +8,16 @@ import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
 import { mapWithConcurrency } from "../../lib/concurrency";
 import { decryptSecret } from "../../lib/crypto";
 import { LruCache } from "../../lib/lru";
-import { supabase } from "../../lib/supabase";
 import type { LibraryItem } from "../stremio";
 import type { SeriesVideo } from "./bitfield";
 import { watchedVideos } from "./bitfield";
-import { movieWatched, seriesVideos } from "./library";
+import {
+  CATALOG_SERIES_READS,
+  catalogSeriesVideos,
+  movieWatched,
+} from "./library";
 import { readLibraryItems, readLibraryMeta } from "./pace";
-import { linkOf } from "./state";
+import { linkOf, readSealedStremioKey } from "./state";
 
 type Title = Pick<StremioMeta, "id" | "type">;
 type Status = NonNullable<CatalogPreview["watched"]>["status"];
@@ -56,7 +59,7 @@ const libraryItems = new LruCache<string, LibraryItem>({
 export async function fromLibrary(
   titles: Title[],
   items: LibraryItem[],
-  episodes = seriesVideos,
+  episodes = catalogSeriesVideos,
   now = Date.now(),
   signal?: AbortSignal,
   history?: { watched: Set<string>; episodes: Set<string> },
@@ -81,7 +84,7 @@ export async function fromLibrary(
     new Promise<SeriesVideo[]>((resolve) => {
       signal.addEventListener("abort", () => resolve([]), { once: true });
     });
-  await mapWithConcurrency(shows, 5, async (title) => {
+  await mapWithConcurrency(shows, CATALOG_SERIES_READS, async (title) => {
     const item = byId.get(title.id);
     const marked = history?.watched.has(title.id);
     const field = item?.type === "series" ? item.state?.watched : undefined;
@@ -116,16 +119,11 @@ async function stremioItems(
   titles: Title[],
   signal: AbortSignal,
 ) {
-  const { data, error } = await supabase
-    .from("stremio_connections")
-    .select("auth_key")
-    .eq("account_id", accountId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data) return null;
+  const sealedKey = await readSealedStremioKey(accountId);
+  if (sealedKey === null) return null;
   signal.throwIfAborted();
-  const link = linkOf(data.auth_key);
-  const auth = decryptSecret(data.auth_key);
+  const link = linkOf(sealedKey);
+  const auth = decryptSecret(sealedKey);
   let snapshot = snapshots.get(link);
   if (!snapshot) {
     snapshot = readLibraryMeta(auth)
@@ -230,7 +228,7 @@ async function current(
   const result = await fromLibrary(
     titles,
     items,
-    seriesVideos,
+    catalogSeriesVideos,
     Date.now(),
     signal,
     history,

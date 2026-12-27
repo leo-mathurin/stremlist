@@ -9,7 +9,7 @@ The eight enabled rules, their tests, and their local helpers are copied from `s
 The policy is in the root `vite.config.ts`. These upstream rules are intentionally omitted:
 
 - `no-unknown-parameters`, `no-unknown-returns`, `no-runtime-typeof` and `no-unsafe-dictionary-type`: they reject valid boundary validation of provider responses and request bodies.
-- `no-module-mocking`: the backend tests mock modules on purpose.
+- `no-module-mocking`: Landmines `no-test-doubles` and the local `no-vite-plus-test-doubles` rule already report module mocks.
 - `no-conditional-empty-object-spread`: omitting a field is not the same as setting it to `undefined` for Supabase and provider payloads.
 - `no-array-filter-map` and `no-shape-in-symbol-names`: style rules with no correctness benefit here.
 - `require-safety-comment-for-type-assertion` and `require-readable-spacing`: Oxfmt owns whitespace, and comments explain why, not what.

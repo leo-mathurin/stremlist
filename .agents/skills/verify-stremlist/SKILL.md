@@ -26,7 +26,7 @@ bun run --cwd apps/e2e e2e-web install chromium
 
 Choose one mode. Never run both modes or two copies of a mode against shared state.
 
-- **UI replay** needs no database, Provider credentials, or model login. `bun run test:toolkit:replay` launches Vite on `127.0.0.1:4311`. Each test seeds its own API responses at the existing HTTP boundary, `127.0.0.1:4314`. Nothing listens on 4314. A test's first visible-state assertion proves readiness and fixture loading. Browser contexts and the frontend stop when the runner exits.
+- **UI replay** needs no database, Provider credentials, or model login. `bun run test:toolkit:replay` builds the frontend and serves it on `127.0.0.1:4311`. Each test seeds its own API responses at the existing HTTP boundary, `127.0.0.1:4314`. Nothing listens on 4314. A test's first visible-state assertion proves readiness and fixture loading. Browser contexts and the frontend stop when the runner exits.
 - **Integration** uses the real backend, database, and S3-compatible store. Follow [the E2E setup](../../../apps/e2e/README.md). On a host reserved for this run, start the stack below. Supabase applies `supabase/migrations` to a fresh database. Require successful startup, then run preflight. Tests seed their own data. e2e integration owns backend port 7301 and frontend port 7302.
 
 Before integration setup, use a shell with no E2E dotenv files in `apps/e2e`. Clear inherited target overrides and disable Provider clients on the main backend. Keep this environment for preflight and every integration command. Reapply the block in each fresh terminal or tool call, as exports from an earlier shell do not persist.
@@ -73,7 +73,7 @@ ss -ltnp '( sport = :4311 or sport = :4314 or sport = :7301 or sport = :7302 or 
 
 Before launch, require the selected mode's ports to be free. While running, compare each listener PID and working directory with the process this run started. For UI replay, 4314 must remain unused. For integration, require the disposable containers started by this run. `docker ps` and `docker inspect` can identify them without printing their environment.
 
-Once Vite starts, `curl --fail --max-time 5 http://127.0.0.1:4311/` must return the frontend document. For integration, use port 7302 and require `curl --fail --max-time 5 http://127.0.0.1:7301/health` to succeed. These responses prove liveness only. Require the journey's visible assertions and saved-state reads to prove usability. If a command hangs, preserve its output and report the prerequisite as blocked.
+Once the frontend starts, `curl --fail --max-time 5 http://127.0.0.1:4311/` must return the frontend document. For integration, use port 7302 and require `curl --fail --max-time 5 http://127.0.0.1:7301/health` to succeed. These responses prove liveness only. Require the journey's visible assertions and saved-state reads to prove usability. If a command hangs, preserve its output and report the prerequisite as blocked.
 
 If unrelated tools stall even on `--version`, inspect memory pressure before reinstalling. Follow the current process's cgroup ancestors to the shared finite `memory.high` limit. Read `memory.current`, `memory.events`, and `memory.pressure` there. Compare two samples, as historical event totals alone do not establish active throttling. A sibling task can throttle this run while its own leaf cgroup has no limit. Identify the exact workload and its owner before changing anything. The host recovery is recorded in the [coverage reference](references/coverage.md).
 
@@ -142,6 +142,6 @@ Use executable `scripts/run-check.sh NEW_EVIDENCE_DIR TIMEOUT_SECONDS SERVER_POR
 
 Reuse `apps/e2e/toolkit-cache.ts` through `bun run test:toolkit:replay`, `apps/e2e/preflight.ts`, and the existing e2e integration config and fixtures. The helper supervises these runners and does not replace them. For implementation checks, SQL commands, and delivery gates, read [coverage and delivery criteria](references/coverage.md).
 
-When changing the command supervisor or its fixtures, run `python3 .agents/skills/verify-stremlist/tests/run-check.py`. The committed [helper tests](tests/run-check.py) use Python 3's standard library and the same Linux tools as the helper. Each run keeps its reports under a unique `test-results/verify-stremlist-helper/` directory. It needs no application dependencies or running services.
+When changing the command supervisor or its fixtures, run `python3 .agents/skills/verify-stremlist/tests/run-check.py`. The committed [helper tests](tests/run-check.py) use Python 3's standard library and the same Linux tools as the helper. Each run keeps its reports under a unique `test-results/verify-stremlist-helper/` directory. It needs no application dependencies or running services. It also checks the skill's local Markdown links, so run it when these documents change.
 
-Keep the feature map current with `/maintain-verification-skill` when user journeys change.
+Update the feature map in the same change when user journeys change.

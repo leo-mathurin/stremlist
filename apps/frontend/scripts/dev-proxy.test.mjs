@@ -27,6 +27,23 @@ afterEach(() => {
   }
 });
 
+async function startDevServer(t) {
+  const cacheDir = await mkdtemp(join(tmpdir(), "stremlist-vite-cache-"));
+  const vite = await createServer({
+    mode: "test",
+    logLevel: "silent",
+    cacheDir,
+    server: { host: "127.0.0.1", port: 0, watch: null },
+    optimizeDeps: { noDiscovery: true, include: [] },
+  });
+  t.after(async () => {
+    await vite.close();
+    await rm(cacheDir, { recursive: true, force: true });
+  });
+  await vite.listen();
+  return vite;
+}
+
 test("Portless proxies API paths and keeps Stremio configure redirects on the frontend", async (t) => {
   const upstream = createHttpServer((request, response) => {
     if (request.url === "/ur00000001/configure") {
@@ -49,14 +66,7 @@ test("Portless proxies API paths and keeps Stremio configure redirects on the fr
   process.env.VITE_BACKEND_URL = "http://stale-host.invalid:7001";
   process.env.DEV_BACKEND_URL = target;
 
-  const vite = await createServer({
-    mode: "test",
-    logLevel: "silent",
-    server: { host: "127.0.0.1", port: 0, watch: null },
-    optimizeDeps: { noDiscovery: true, include: [] },
-  });
-  t.after(() => vite.close());
-  await vite.listen();
+  const vite = await startDevServer(t);
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
   assert.equal(
     vite.config.define["import.meta.env.VITE_BACKEND_URL"],
@@ -108,14 +118,7 @@ test("public Markdown, negotiation and discovery work through the real Vite serv
   await once(upstream, "listening");
   t.after(() => new Promise((resolve) => upstream.close(resolve)));
   process.env.DEV_BACKEND_URL = `http://127.0.0.1:${upstream.address().port}`;
-  const vite = await createServer({
-    mode: "test",
-    logLevel: "silent",
-    server: { host: "127.0.0.1", port: 0, watch: null },
-    optimizeDeps: { noDiscovery: true, include: [] },
-  });
-  t.after(() => vite.close());
-  await vite.listen();
+  const vite = await startDevServer(t);
   const origin = `http://127.0.0.1:${vite.httpServer.address().port}`;
   for (const path of ["/", "/terms", "/changelog"]) {
     for (const accept of [

@@ -340,10 +340,7 @@ test(
       unresolved: { count: 0, notCheckedYet: 0, entries: [] },
       withoutDetails: 0,
     };
-    let release = () => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
     let previews = 0;
     await page.route(`${BACKEND_URL}/lists/preview`, async (route) => {
       if (route.request().method() !== "POST") {
