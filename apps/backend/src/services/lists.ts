@@ -26,6 +26,7 @@ import type {
   ReadPriority,
   ReadQueue,
 } from "../providers/read-priority";
+import { OWN_LIST_FRESHNESS_MS } from "../providers/freshness";
 import { readQueue, withReadPriority } from "../providers/read-priority";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type {
@@ -757,6 +758,10 @@ async function readAndCacheList(
           {
             onlyUpdateExisting: read.backgroundWrite === "replace",
             createOnly,
+            keepEmpty:
+              connection !== null &&
+              built.snapshot.complete &&
+              built.snapshot.entries.length === 0,
           },
         );
       } catch (error) {
@@ -1248,9 +1253,13 @@ async function loadSourceCatalog(
       explicitlyInvalidated ||
       (publicImdbSource && !cached && !manifest && !isNewCatalog(cacheKey));
     servable = !rules.noCacheFallback && (cached?.data.metas.length ?? 0) > 0;
-    if (cached && cached.data.metas.length > 0 && !revalidateSource) {
+    if (cached && !revalidateSource) {
       const age = now - cached.cachedAt.getTime();
-      if (age < freshnessMs) {
+      const freshForMs =
+        cached.data.metas.length > 0
+          ? freshnessMs
+          : Math.min(freshnessMs, OWN_LIST_FRESHNESS_MS);
+      if (age < freshForMs) {
         report({
           provider: source.provider,
           cache: "ready",
@@ -1322,7 +1331,12 @@ async function loadSourceCatalog(
           stale: true,
         };
       }
-      if (read.policy === "catalog" && !publicImdb && age <= STALE_MAX_AGE_MS) {
+      if (
+        servable &&
+        read.policy === "catalog" &&
+        !publicImdb &&
+        age <= STALE_MAX_AGE_MS
+      ) {
         expired = { data: cached.data, generation: cached.generation };
       }
     }

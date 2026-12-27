@@ -595,7 +595,6 @@ export async function getCachedList(
     const current = await readCatalogWithManifestRefresh(listId, manifest);
     if (
       !current ||
-      current.catalog.metas.length === 0 ||
       !(await servesSource(listId, current.manifest, source, authorizations))
     ) {
       return null;
@@ -663,6 +662,8 @@ export interface WriteCachedListOptions {
    * a newer generation.
    */
   createOnly?: boolean;
+  /** Save a Catalog with no Titles, which otherwise deletes the saved one. */
+  keepEmpty?: boolean;
 }
 
 export async function writeCachedList(
@@ -682,7 +683,7 @@ export async function writeCachedList(
       manifest.source === sourceKey(source));
 
   const metas = uniqueMetas(listData.metas);
-  if (metas.length === 0) {
+  if (metas.length === 0 && !options?.keepEmpty) {
     if (options?.createOnly) {
       const current = await readManifestFromR2(listId);
       if (current.manifest !== null || current.etag !== undefined) return null;
@@ -815,11 +816,15 @@ export async function writeCachedList(
       });
     } catch (error) {
       if (isPreconditionFailed(error)) {
-        if (options?.createOnly) {
+        if (options?.createOnly || metas.length === 0) {
           invalidateInFlightManifestRead(listId);
           if (isNewCatalog(listId)) manifestMemoryCache.delete(listId);
           pageMetas.delete(listId);
-          if (uploaded) {
+          if (
+            uploaded &&
+            (await readManifestFromR2(listId)).manifest?.catalogKey !==
+              uploaded.catalogKey
+          ) {
             await deleteObsoleteGeneration(listId, uploaded.catalogKey);
           }
           return null;
