@@ -121,6 +121,7 @@ function describeLinkProblem(
     case "premium_only":
     case "not_titles":
     case "plex_server_unreachable":
+    case "rate_limited":
     case "unavailable":
       return { provider, message: `${title}. ${fix}` } satisfies LinkProblem;
   }

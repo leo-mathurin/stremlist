@@ -700,6 +700,43 @@ describe("information cards for Lists that cannot be read", () => {
     ]);
   });
 
+  it("explains the MDBList request limit unless searching or a saved copy exists", async () => {
+    const sourceRef = "me/ratings";
+    const { id: key } = seedAccount();
+    seedConnection(key, "mdblist");
+    seedList(key, { id: UUID_1, provider: "mdblist", source_ref: sourceRef });
+    server.use(
+      http.get("https://api.mdblist.com/*", () =>
+        HttpResponse.json(
+          { error: "Rate limit" },
+          { status: 429, headers: { "Retry-After": "3600" } },
+        ),
+      ),
+    );
+
+    const { res, body } = await catalog(".json", { key });
+    expect(res.status).toBe(200);
+    expect(body.metas).toMatchObject([
+      {
+        id: "stremlist:unavailable:rate_limited",
+        name: "⚠️ Your MDBList account reached its request limit",
+        description:
+          "All the apps connected to your MDBList account share this limit. Try again later.",
+      },
+    ]);
+    const search = await catalog("/search=alien.json", { key });
+    expect(search.res.status).toBe(200);
+    expect(search.body.metas).toEqual([]);
+
+    cache.seed(UUID_1, [CACHED_MOVIE], twoDaysAgo(), {
+      provider: "mdblist",
+      sourceRef,
+    });
+    expect(ids((await catalog(".json", { key })).body)).toEqual([
+      CACHED_MOVIE.id,
+    ]);
+  });
+
   it("drops cached Plex titles after a denied read, keeping fallback only while access is uncertain", async () => {
     const sourceRef = "users/test/lists/abcd";
     const id = seedPlexList(sourceRef);

@@ -228,6 +228,15 @@ async function mdblistRequest(
       limiter: method === "GET" ? limiters.read : limiters.write,
     });
   } catch (error) {
+    if (
+      method === "GET" &&
+      error instanceof HttpError &&
+      error.status === 429
+    ) {
+      throw new SourceUnavailableError("rate_limited", error.message, {
+        cause: error,
+      });
+    }
     throwSourceError(error);
   }
 }

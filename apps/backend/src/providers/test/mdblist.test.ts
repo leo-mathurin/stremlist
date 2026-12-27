@@ -805,6 +805,14 @@ describe("mdblistProvider.actions", () => {
     ).rejects.toThrow(/does not know/);
   });
 
+  it("keeps the HTTP 429 of a limited write, so Watch tracking slows down", async () => {
+    method = "POST";
+    handler = () => Response.json({ error: "Rate limit" }, { status: 429 });
+    await expect(
+      actions.perform(connection(), { kind: "watchlist", add: true }, movie),
+    ).rejects.toMatchObject({ name: "HttpError", status: 429 });
+  });
+
   describe("episodes", () => {
     const at = "2026-11-27T22:40:00.000Z";
     const watched: ActionIntent = { kind: "watched", add: true, watchedAt: at };

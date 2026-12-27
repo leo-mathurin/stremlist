@@ -232,7 +232,11 @@ export default function CatalogPreview({
 }
 
 function isTemporaryProblem(reason: SourceProblemReason) {
-  return reason === "unavailable" || reason === "plex_server_unreachable";
+  return (
+    reason === "unavailable" ||
+    reason === "plex_server_unreachable" ||
+    reason === "rate_limited"
+  );
 }
 
 function problemMessage(source: SourceId, reason: SourceProblemReason) {
