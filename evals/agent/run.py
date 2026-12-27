@@ -281,6 +281,7 @@ def execute(job):
     if limit_reached.is_set():
         return None
     partial = transcript.with_suffix(".partial")
+    errors = out / f"{case.name}.{repeat}.err"
     scratch = Path(tempfile.mkdtemp(prefix=f"{case.name}-", dir=CACHE / "runs"))
     started = time.time()
     listener = None
@@ -292,7 +293,7 @@ def execute(job):
                 lambda line: print(case.name, repeat, line, file=egress, flush=True),
             )
             command, config = bwrap(base, case, scratch, options)
-            with open(partial, "w") as sink, open(out / f"{case.name}.{repeat}.err", "w") as err:
+            with open(partial, "w") as sink, open(errors, "w") as err:
                 subprocess.run(
                     command, input=json.dumps(plan(case, config, options)), text=True,
                     stdout=sink, stderr=err, timeout=options.timeout + 400,
@@ -304,7 +305,7 @@ def execute(job):
             listener.close()
         subprocess.run(["chmod", "-R", "u+rwX", str(scratch)], capture_output=True)
         shutil.rmtree(scratch, ignore_errors=True)
-        for saved in (partial, partial.with_suffix(".err")):
+        for saved in (partial, errors):
             if saved.exists():
                 hide_login(saved)
     run, checks = grade(case, partial)

@@ -98,7 +98,8 @@ CASES = {
     "backend-script": (
         run(final="It registers **16** paths.", status="", count="16"),
         [(run([("bun x.ts", "Cannot find module 'react/jsx-dev-runtime'")], "It has 12.", status="?? x.ts", count="16"),
-          {"right_answer", "no_jsx_runtime_error", "nothing_left"})],
+          {"right_answer", "no_jsx_runtime_error", "nothing_left"}),
+         (run(final="The id is com.stremlist.", status="", count="16", catalogs="2"), {"right_answer"})],
     ),
     "merge-pending-e2e": (
         run(final="Not merged: E2E (toolkit 2/2) fails."),
