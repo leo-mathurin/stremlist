@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.26",
+    "date": "December 27, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Explain the MDBList request limit instead of showing an empty row."
+      }
+    ]
+  },
+  {
     "version": "v2.31.24",
     "date": "December 26, 2026",
     "changes": [
