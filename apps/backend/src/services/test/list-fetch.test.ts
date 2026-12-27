@@ -592,6 +592,49 @@ describe("getListCatalog", () => {
     });
   });
 
+  describe("with an empty list read through a Connection", () => {
+    const PATH = "/users/me/watchlist";
+
+    function connectedRead() {
+      const account = seedAccount();
+      seedConnection(account.id, "trakt", { accessToken: "leo-token" });
+      return () =>
+        readList(
+          config({
+            accountId: account.id,
+            provider: "trakt",
+            sourceRef: "me/watchlist",
+            allowConnection: true,
+          }),
+        );
+    }
+
+    it("asks the Provider once in 10 minutes, then shows a new Title at once", async () => {
+      const read = connectedRead();
+      serveTrakt(PATH, []);
+
+      await read();
+      vi.setSystemTime(Date.now() + 9 * 60_000);
+      await expect(read()).resolves.toEqual({ metas: [] });
+      expect(trakt.requestsOf(PATH)).toHaveLength(1);
+
+      serveTrakt(PATH, [MOVIE]);
+      vi.setSystemTime(Date.now() + 2 * 60_000);
+      await expect(read()).resolves.toEqual({ metas: [MOVIE] });
+    });
+
+    it("reads again when the Provider has entries that did not become Titles", async () => {
+      const read = connectedRead();
+      trakt.serveItems(PATH, [
+        { type: "movie", movie: { title: "Unknown", ids: {} } },
+      ]);
+
+      await expect(read()).resolves.toEqual({ metas: [] });
+      await read();
+      expect(trakt.requestsOf(PATH)).toHaveLength(2);
+    });
+  });
+
   it("reads the new Source list of an edited List, even with a fresh cache", async () => {
     cache.seed(LIST_ID, [MOVIE], new Date(), {
       provider: "imdb",

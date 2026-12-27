@@ -75,6 +75,10 @@ Merged Lists allow date-added sorting only when every Source list supplies dates
 per List, 20 per Account and no duplicate Source list in an Account. Saves remove
 unused caches and stale clients cannot silently overwrite merged Sources.
 
+An empty list that is read through a Connection is saved for at most 10 minutes,
+so that opening Stremio does not use the user's Provider quota each time. Its
+copy never replaces a failed read. Other empty lists are not saved.
+
 ## ADR 0007: Detections compare complete Synchronizations
 
 Only successful reads that reach the last page are compared. The first is a
