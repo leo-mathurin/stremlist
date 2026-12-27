@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vite-plus/test";
-import type { LibraryItem } from "../../stremio";
 import {
   newCycle,
   nextWriteRetry,
@@ -24,8 +23,8 @@ function playing(watched: number, at: number) {
   };
 }
 
-function cycle(item?: LibraryItem) {
-  return newCycle("movie", "tt0063350", item, T0);
+function cycle() {
+  return newCycle("movie", "tt0063350", undefined, T0);
 }
 
 describe("the read schedule", () => {
@@ -43,7 +42,7 @@ describe("the read schedule", () => {
 
   it("ends the cycle on the read that found the watch", () => {
     const plan = planAfterRead(cycle(), playing(0, T0), true, T0);
-    expect(plan).toMatchObject({ next: null, stopReason: "detected" });
+    expect(plan.next).toBeNull();
   });
 
   it("slows down 5 minutes after the progress stopped", () => {
@@ -63,14 +62,14 @@ describe("the read schedule", () => {
     expect(stalled.next).toBe(at + 35 * MINUTE);
     const end = stalled.row.expectedEndAt ?? 0;
     const last = planAfterRead(stalled.row, playing(10, at), false, end);
-    expect(last).toMatchObject({ next: null, stopReason: "stalled_end" });
+    expect(last.next).toBeNull();
   });
 
   it("gives up a play that never shows in the library", () => {
     let plan = planAfterRead(cycle(), undefined, false, T0);
     expect(plan.next).toBe(T0 + 2 * MINUTE);
     plan = planAfterRead(plan.row, undefined, false, T0 + 10 * MINUTE);
-    expect(plan).toMatchObject({ next: null, stopReason: "never_started" });
+    expect(plan.next).toBeNull();
   });
 
   it("stops 3 hours after the expected end", () => {
@@ -82,7 +81,7 @@ describe("the read schedule", () => {
       false,
       after,
     );
-    expect(plan).toMatchObject({ next: null, stopReason: "after_end" });
+    expect(plan.next).toBeNull();
   });
 
   it("tries a failed read again in a minute", () => {

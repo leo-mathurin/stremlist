@@ -1,11 +1,6 @@
+import { envValue } from "../lib/env-value";
 import type { RateLimiter } from "./http";
 import { ensureOk, providerFetch } from "./http";
-
-function envValue(name: string) {
-  const value = process.env[name]?.trim();
-  if (!value) return undefined;
-  return value;
-}
 
 /**
  * A Provider app's credentials, read from `{PREFIX}_CLIENT_ID` and

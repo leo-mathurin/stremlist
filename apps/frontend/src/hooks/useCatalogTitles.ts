@@ -3,6 +3,7 @@ import type {
   CatalogPreviewRow,
   PreviewTitle,
 } from "@stremlist/shared/catalog-preview";
+import type { PosterSource } from "@stremlist/shared/poster";
 import { api } from "@/lib/api";
 import { retryDelay } from "@/lib/provider-queue";
 import { previewBody } from "./useCatalogPreview";
@@ -19,17 +20,19 @@ type LoadStatus = "idle" | "loading" | "error";
 export function useCatalogTitles({
   subject,
   accountKey,
+  posterSource,
   row,
 }: {
   subject: PreviewSubject;
   accountKey: string | null;
+  posterSource: PosterSource;
   row: CatalogPreviewRow;
 }) {
   const [titles, setTitles] = useState<PreviewTitle[]>(row.titles);
   const [total, setTotal] = useState(row.total);
   const [next, setNext] = useState(row.titles.length);
   const [status, setStatus] = useState<LoadStatus>("idle");
-  const [body] = useState(() => previewBody(subject, accountKey));
+  const [body] = useState(() => previewBody(subject, accountKey, posterSource));
   const loading = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const mounted = useRef(true);

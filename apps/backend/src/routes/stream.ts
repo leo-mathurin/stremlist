@@ -35,7 +35,6 @@ stream.get("/:accountKey/stream/:type/:id.json", async (c) => {
       target,
       (kind, op) =>
         `${origin}/${accountId}/actions/${kind}/${op}/${type}/${encodeURIComponent(id)}`,
-      undefined,
       context.connections,
     );
     return c.json({ streams, cacheMaxAge: 0 });

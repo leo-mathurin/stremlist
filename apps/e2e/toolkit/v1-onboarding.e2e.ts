@@ -11,11 +11,11 @@ import {
   routeConfig,
   routeCreateAccount,
   routeResolve,
+  PASTE,
 } from "./config.fixture";
 
 const TITLE = "Stremlist 2.0 is here. Your install still works.";
 const HOME_TITLE = "Found your install. It still works.";
-const PASTE = "Paste a link to a watchlist or list";
 const LETTERBOXD = "https://letterboxd.com/someone/watchlist/";
 const PRIVATE_STEP = /^Get a private Addon URL/;
 

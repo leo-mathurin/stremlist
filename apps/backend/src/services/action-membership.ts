@@ -37,7 +37,6 @@ const storedMembershipSchema = z.object({
   fetchedAt: z.string(),
   revision: z.string().optional(),
   authorization: z.string().optional(),
-  username: z.string().nullable().optional(),
   membership: z.object({
     watchlist: z.array(z.string()),
     watched: z.array(z.string()),
@@ -72,27 +71,11 @@ function rememberMembership(key: string, stored: StoredMembership | null) {
   memoryMembership.set(key, stored, { weight: membershipWeight(stored) });
 }
 
-/** Identifies one authorization of a Connection. */
-interface MembershipOwner {
-  username: string | null;
-  authorization: string;
-}
-
-function ownedBy(
-  stored: StoredMembership | null | undefined,
-  owner: MembershipOwner,
-): stored is StoredMembership {
-  if (!stored) return false;
-  return stored.authorization === undefined
-    ? stored.username === owner.username
-    : stored.authorization === owner.authorization;
-}
-
 /** A recent local snapshot for display only; mutations always read R2. */
 export async function readMembership(
   accountId: string,
   provider: ProviderId,
-  owner: MembershipOwner,
+  owner: { authorization: string },
 ) {
   const key = membershipKey(accountId, provider);
   let stored = memoryMembership.get(key);
@@ -108,7 +91,7 @@ export async function readMembership(
       }
     }
   }
-  return ownedBy(stored, owner) ? stored : null;
+  return stored?.authorization === owner.authorization ? stored : null;
 }
 
 async function membershipVersion(key: string) {
@@ -130,14 +113,14 @@ export async function applyMembershipAction(
   try {
     for (let attempt = 0; attempt < 8; attempt++) {
       const version = await membershipVersion(key);
-      const previous = ownedBy(version.stored, connection)
-        ? version.stored
-        : null;
+      const previous =
+        version.stored?.authorization === connection.authorization
+          ? version.stored
+          : null;
       const stored: StoredMembership = {
         fetchedAt: previous?.fetchedAt ?? new Date(0).toISOString(),
         revision: randomUUID(),
         authorization: connection.authorization,
-        username: connection.username,
         membership: applyToMembership(
           previous?.membership ?? EMPTY_MEMBERSHIP,
           intent,
@@ -197,7 +180,6 @@ export function scheduleMembershipRefresh(
       const stored: StoredMembership = {
         fetchedAt: new Date().toISOString(),
         authorization: connection.authorization,
-        username: connection.username,
         membership,
       };
       try {

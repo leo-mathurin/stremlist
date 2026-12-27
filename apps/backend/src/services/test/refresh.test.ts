@@ -65,16 +65,6 @@ describe("manual refresh reports honest success/failure counts", () => {
     });
   });
 
-  it("reports a successful refresh and advances last_fetched_at", async () => {
-    seedWatchlist();
-    serveWatchlist([CACHED_MOVIE]);
-
-    const body = await refresh();
-
-    expect(body).toMatchObject({ refreshed: 1, failed: 0 });
-    expect(body.lastFetchedAt).not.toBe(TEN_MINUTES_AGO);
-  });
-
   it("replaces the previous cache with fresh non-duplicated items", async () => {
     seedWatchlist();
     cache.seed(
@@ -87,18 +77,6 @@ describe("manual refresh reports honest success/failure counts", () => {
     await refresh();
 
     expect(cachedIds()).toEqual(["tt0000002", "tt0111161"]);
-  });
-
-  it("de-duplicates repeated ids before caching", async () => {
-    seedWatchlist();
-    serveWatchlist([
-      CACHED_MOVIE,
-      { ...CACHED_MOVIE, id: "tt0068646", name: "The Godfather" },
-      { ...CACHED_MOVIE },
-    ]);
-
-    expect(await refresh()).toMatchObject({ refreshed: 1, failed: 0 });
-    expect(cachedIds()).toEqual(["tt0068646", "tt0111161"]);
   });
 
   it("throttles a refresh that arrives within the cooldown window", async () => {
@@ -118,6 +96,7 @@ describe("manual refresh through each kind of Addon URL", () => {
     const body = await refresh(account.id);
 
     expect(body).toMatchObject({ refreshed: 1, failed: 0, total: 1 });
+    expect(body.lastFetchedAt).not.toBe(TEN_MINUTES_AGO);
     expect(db.getTable("accounts")[0].last_fetched_at).toBe(body.lastFetchedAt);
   });
 

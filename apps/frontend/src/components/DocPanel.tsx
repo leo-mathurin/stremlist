@@ -1,5 +1,6 @@
 import { Link } from "react-router";
 import { ArrowLeft } from "lucide-react";
+import { preloadHome } from "../lib/pages";
 import { Wordmark } from "./brand";
 
 /**
@@ -44,6 +45,8 @@ export default function DocPanel({
       </nav>
       <Link
         to="/"
+        onPointerEnter={preloadHome}
+        onFocus={preloadHome}
         className="inline-flex items-center gap-2 rounded-full border border-white/25 px-5 py-2.5 text-sm font-semibold transition-[background-color,scale] duration-150 hover:bg-white/10 active:scale-[0.97]"
       >
         <ArrowLeft className="size-4" />

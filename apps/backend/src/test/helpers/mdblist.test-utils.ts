@@ -1,6 +1,11 @@
-import { http, HttpResponse } from "msw";
+import { http } from "msw";
 import { vi } from "vite-plus/test";
-import { unexpectedRequest } from "./msw.test-utils";
+import type { FakeRequest } from "./msw.test-utils";
+import {
+  readFakeRequest,
+  statusAnswer,
+  unexpectedRequest,
+} from "./msw.test-utils";
 
 export const MDBLIST_API = "https://api.mdblist.com";
 
@@ -8,15 +13,6 @@ export const MDBLIST_API = "https://api.mdblist.com";
 export function useMdblistApp() {
   vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
   vi.stubEnv("MDBLIST_CLIENT_SECRET", "");
-}
-
-/** One request that the fake MDBList API received. */
-export interface MdblistRequest {
-  method: string;
-  path: string;
-  query: URLSearchParams;
-  token: string | null;
-  body: unknown;
 }
 
 type MdblistAnswer = { status: number; body?: unknown };
@@ -32,7 +28,7 @@ type MdblistAnswer = { status: number; body?: unknown };
 export class FakeMdblist {
   /** The answers by `${method} ${path}`, for example `GET /lists/leo/top`. */
   readonly answers = new Map<string, MdblistAnswer>();
-  readonly requests: MdblistRequest[] = [];
+  readonly requests: FakeRequest[] = [];
 
   /** The MSW handler of every MDBList API call. */
   readonly handler = http.all(`${MDBLIST_API}/*`, ({ request }) =>
@@ -60,26 +56,15 @@ export class FakeMdblist {
   }
 
   async answer(request: Request) {
-    const url = new URL(request.url);
-    const raw = request.method === "GET" ? "" : await request.text();
-    const body: unknown = raw ? JSON.parse(raw) : null;
-    this.requests.push({
-      method: request.method,
-      path: url.pathname,
-      query: url.searchParams,
-      token:
-        request.headers.get("Authorization")?.replace(/^Bearer /, "") ?? null,
-      body,
-    });
-    const answer = this.answers.get(`${request.method} ${url.pathname}`);
+    const received = await readFakeRequest(request);
+    this.requests.push(received);
+    const answer = this.answers.get(`${request.method} ${received.path}`);
     if (!answer) {
       return unexpectedRequest(
         request,
         `FakeMdblist serves no ${request.method} answer here`,
       );
     }
-    return answer.body === undefined
-      ? new HttpResponse(null, { status: answer.status })
-      : HttpResponse.json(answer.body, { status: answer.status });
+    return statusAnswer(answer);
   }
 }

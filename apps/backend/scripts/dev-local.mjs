@@ -20,6 +20,7 @@ import {
   excludedServices,
   migrateSmtpConfig,
   runSupabase,
+  stopStackOnExit,
 } from "./dev-local-supabase.mjs";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
@@ -54,6 +55,8 @@ if (config !== existingConfig) writeFileSync(configPath, config);
 const projectId = /^project_id = "([\w-]+)"/m.exec(config)?.[1];
 if (!projectId) throw new Error(`Missing project_id in ${configPath}`);
 const supabaseOptions = { cwd: root, projectId };
+const container = `${projectId}-r2`;
+await stopStackOnExit({ workdir, container });
 cpSync(`${root}supabase/migrations`, `${workdir}/supabase/migrations`, {
   recursive: true,
 });
@@ -96,7 +99,6 @@ const database = await fetch(
 if (!database.ok)
   throw new Error(`Local Accounts database check failed (${database.status})`);
 
-const container = `${projectId}-r2`;
 const containers = run("docker", ["ps", "-a", "--format", "{{.Names}}"], {
   capture: true,
 })
@@ -169,7 +171,9 @@ for (let attempt = 0; ; attempt++) {
 }
 storage.destroy();
 console.log(`Local database: ${api.origin}; cache: ${endpoint}`);
-console.log("Local service data is preserved when you stop the dev servers.");
+console.log(
+  "The local services stop with the dev servers. Their data is preserved.",
+);
 
 const child = spawn("bun", ["run", "dev"], {
   cwd: fileURLToPath(new URL("../", import.meta.url)),

@@ -23,6 +23,7 @@ import {
   readJson,
 } from "../../test/helpers/json.js";
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils.js";
+import { postJson } from "../../test/helpers/config-api.js";
 import {
   cinemetaWithoutTitles,
   FakeImdb,
@@ -282,12 +283,8 @@ describe("saving the poster source", () => {
     sortOption: "added_at-asc",
   };
 
-  async function save(accountId: string, body: Record<string, unknown>) {
-    return app.request(`/${accountId}/config`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lists: [list], ...body }),
-    });
+  function save(accountId: string, body: Record<string, unknown>) {
+    return postJson(`/${accountId}/config`, { lists: [list], ...body });
   }
 
   async function savedSource(accountId: string) {
@@ -296,20 +293,15 @@ describe("saving the poster source", () => {
   }
 
   it("starts new Accounts on IMDb", async () => {
-    const res = await app.request("/accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lists: [list] }),
-    });
+    const res = await postJson("/accounts", { lists: [list] });
     const { accountId } = await readJson(res, createdAccountBody);
     expect(await savedSource(accountId)).toBe("imdb");
   });
 
   it("creates an Account with the source of its setup", async () => {
-    const res = await app.request("/accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lists: [list], posterSource: "tmdb" }),
+    const res = await postJson("/accounts", {
+      lists: [list],
+      posterSource: "tmdb",
     });
     const { accountId } = await readJson(res, createdAccountBody);
     expect(await savedSource(accountId)).toBe("tmdb");

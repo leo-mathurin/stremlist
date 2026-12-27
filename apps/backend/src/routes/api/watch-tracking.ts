@@ -1,20 +1,16 @@
 import { zValidator } from "@hono/zod-validator";
-import { ACCOUNT_ID_PATTERN } from "@stremlist/shared/constants";
 import { WATCH_PROVIDERS } from "@stremlist/shared/watch-tracking";
 import type { Context } from "hono";
 import { Hono } from "hono";
 import { z } from "zod";
 import { supabase } from "../../lib/supabase";
-import { backendOrigin } from "../../lib/urls";
+import { addonUrl } from "../../lib/urls";
 import type { UpdateResult } from "../../services/stremio";
 import {
   StremioSessionError,
   StremioUnavailableError,
 } from "../../services/stremio";
-import {
-  StremioNotLinkedError,
-  updateStremio,
-} from "../../services/stremio-link";
+import { updateStremio } from "../../services/stremio-link";
 import {
   getWatchTracking,
   setWatchDestinations,
@@ -22,11 +18,9 @@ import {
   WatchDestinationError,
   WatchNeedsStremioError,
 } from "../../services/watch/tracking";
-import { requireAccess } from "./access";
+import { accountParam, requireAccess } from "./access";
+import { stremioFailureReason } from "./stremio-failure";
 
-const accountParam = z.object({
-  accountId: z.string().regex(ACCOUNT_ID_PATTERN),
-});
 const destinationsBody = z.object({
   destinations: z.array(z.enum(WATCH_PROVIDERS)).max(WATCH_PROVIDERS.length),
   watchlistDestinations: z
@@ -43,21 +37,12 @@ const updateInstalled: (
   accountId: string,
 ) => Promise<StremioUpdate> = async (c, accountId) => {
   try {
-    return await updateStremio(
-      accountId,
-      `${backendOrigin(c)}/${accountId}/manifest.json`,
-    );
+    return await updateStremio(accountId, addonUrl(c, accountId));
   } catch (error) {
-    if (
-      error instanceof StremioSessionError ||
-      error instanceof StremioNotLinkedError
-    ) {
-      return "signed-out";
-    }
-    if (!(error instanceof StremioUnavailableError)) {
-      console.error("Stremio update after Watch tracking failed:", error);
-    }
-    return "unavailable";
+    return stremioFailureReason(
+      error,
+      "Stremio update after Watch tracking failed:",
+    );
   }
 };
 

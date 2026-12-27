@@ -10,18 +10,15 @@ export interface Gate {
   rateChangedAt: number;
   pausedUntil: number;
   haltedAt: number | null;
-  haltReason: "blocked" | "rate_limited" | null;
+  haltReason: "blocked" | null;
   nextProbeAt: number | null;
   probeUntil: number | null;
-  floorSlowdowns: number;
-  floorSlowdownsSince: number | null;
   blockedCount: number;
   blockedSince: number | null;
   windowStartedAt: number;
   windowRequests: number;
   windowFailures: number;
   slowSince: number | null;
-  slowAlerted: boolean;
 }
 
 /** A gate by ID, kept in the in-memory DB so db.reset() clears it. */
@@ -49,7 +46,6 @@ function settle(g: Gate, t: number, target: number) {
   }
   if (g.haltedAt !== null || g.rate >= 0.5 * target) {
     g.slowSince = null;
-    g.slowAlerted = false;
   }
 }
 
@@ -67,15 +63,12 @@ function lock(id: string, target: number, t: number) {
       haltReason: null,
       nextProbeAt: null,
       probeUntil: null,
-      floorSlowdowns: 0,
-      floorSlowdownsSince: null,
       blockedCount: 0,
       blockedSince: null,
       windowStartedAt: t,
       windowRequests: 0,
       windowFailures: 0,
       slowSince: null,
-      slowAlerted: false,
     };
     db.letterboxdGates.push(g);
   }
@@ -225,7 +218,6 @@ function report(args: RpcArgs) {
   settle(g, t, target);
   let halted = false;
   let recovered = false;
-  let slow = false;
   if (g.haltedAt !== null) {
     if (args.p_probe === true) {
       g.probeUntil = null;
@@ -238,8 +230,6 @@ function report(args: RpcArgs) {
           rateChangedAt: t,
           tokens: 0,
           refilledAt: t,
-          floorSlowdowns: 0,
-          floorSlowdownsSince: null,
           blockedCount: 0,
           blockedSince: null,
           windowStartedAt: t,
@@ -289,33 +279,15 @@ function report(args: RpcArgs) {
       g.windowFailures = 0;
     }
     if (slowDown) {
-      if (g.rate <= floorRate + 1e-9) {
-        if (
-          g.floorSlowdownsSince === null ||
-          t - g.floorSlowdownsSince > 15 * MINUTE
-        ) {
-          g.floorSlowdownsSince = t;
-          g.floorSlowdowns = 1;
-        } else {
-          g.floorSlowdowns++;
-        }
-      }
-      if (g.floorSlowdowns >= 3) {
-        g.haltedAt = t;
-        g.haltReason = "rate_limited";
-        g.nextProbeAt = t + 30 * MINUTE;
-        halted = true;
-      } else {
-        g.pausedUntil = Math.max(
-          g.pausedUntil,
-          t + Math.max(Number(args.p_retry_after_ms) || 0, MINUTE),
-        );
-        g.rate = Math.max(floorRate, g.rate / 2);
-        g.rateChangedAt = g.pausedUntil;
-        g.tokens = 0;
-        g.refilledAt = g.pausedUntil;
-        if (g.rate < 0.5 * target) g.slowSince ??= t;
-      }
+      g.pausedUntil = Math.max(
+        g.pausedUntil,
+        t + Math.max(Number(args.p_retry_after_ms) || 0, MINUTE),
+      );
+      g.rate = Math.max(floorRate, g.rate / 2);
+      g.rateChangedAt = g.pausedUntil;
+      g.tokens = 0;
+      g.refilledAt = g.pausedUntil;
+      if (g.rate < 0.5 * target) g.slowSince ??= t;
     }
   }
   if (halted) {
@@ -323,15 +295,7 @@ function report(args: RpcArgs) {
     g.blockedSince = null;
   }
   settle(g, t, target);
-  if (
-    g.slowSince !== null &&
-    t - g.slowSince >= 30 * MINUTE &&
-    !g.slowAlerted
-  ) {
-    g.slowAlerted = true;
-    slow = true;
-  }
-  return ok({ halted, halt_reason: g.haltReason, recovered, slow });
+  return ok({ halted, halt_reason: g.haltReason, recovered, slow: false });
 }
 
 function status(args: RpcArgs) {

@@ -247,8 +247,6 @@ Production uses this setup since 2026-11-17 (v2.8.0):
   well within the one-hour limit. An outage then shows after two calls.
 - Set the heartbeat period to more than 20 minutes. The list checks ping
   every 10 to 20 minutes, from the first call after the 10 minutes.
-- Nothing else needs to change for the release: probes for Trakt, Simkl and
-  MDBList use the client IDs that production already has.
 - To see the state, read `provider_outages` in the Supabase dashboard
   (read-only). Do not edit it by hand: the next probe sets it again.
 

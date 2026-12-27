@@ -5,10 +5,9 @@ import { expect, vi } from "vite-plus/test";
 import { z } from "zod";
 
 import app from "../../index.js";
-import { mapList } from "../../services/list-rows";
-import { sourceCaches } from "../../services/merged-lists";
+import { listRowCacheKeys } from "../../services/list-rows";
 import type { SourceHistory } from "../../services/title-history";
-import { historyKey } from "../../services/title-history";
+import { historyKey, historySchema } from "../../services/title-history";
 import { LIST_IDS, movie, seedAccount, seedList } from "./account.fixture.js";
 import {
   cinemetaWithoutTitles,
@@ -21,24 +20,6 @@ import { db, resetRpc } from "./mock-supabase.js";
 import { r2Objects, resetR2 } from "./r2.test-utils.js";
 import { listRow } from "./rows.js";
 import { FakeTrakt, TRAKT_API, useTraktApp } from "./trakt.test-utils.js";
-
-const sourceHistory = z.object({
-  version: z.literal(1),
-  source: z.string(),
-  baselineAt: z.string(),
-  lastSyncAt: z.string(),
-  connection: z
-    .object({ user: z.string().nullable(), connectedAt: z.string() })
-    .nullable(),
-  entries: z.record(
-    z.string(),
-    z.tuple([
-      z.string().nullable(),
-      z.string().nullable(),
-      z.string().nullable(),
-    ]),
-  ),
-}) satisfies z.ZodType<SourceHistory>;
 
 const FIRST_START = Date.parse("2026-10-01T12:00:00.000Z");
 let testStart = FIRST_START;
@@ -221,20 +202,14 @@ export function seedImdbList(enabled = true) {
   seedList(accountId, { id: LIST_IDS[0], source_ref: "ur1" });
 }
 
-function cacheKeysOf(listId: string) {
-  return db
-    .getTable("lists")
-    .filter((row) => row.id === listId)
-    .flatMap((row) => {
-      const list = mapList(listRow.parse(row));
-      return list ? sourceCaches(list).map(({ cacheKey }) => cacheKey) : [];
-    });
-}
-
 /** Stremio asks for a List catalog after its cache went stale. */
 export async function sync(listId: string, type: TitleType = "movie") {
   vi.setSystemTime(Date.now() + NEXT_SYNC_MS);
-  for (const key of cacheKeysOf(listId)) cache.markStale(key);
+  const rows = db
+    .getTable("lists")
+    .filter((row) => row.id === listId)
+    .map((row) => listRow.parse(row));
+  for (const key of listRowCacheKeys(rows)) cache.markStale(key);
   const res = await app.request(
     `/${accountId}/catalog/${type}/wl-${listId}-${type}.json`,
   );
@@ -259,11 +234,10 @@ function storedHistories() {
       /^(history\/|connections\/[^/]+\/[^/]+\/history\/)/u.test(key),
     )
     .sort(([a], [b]) => a.localeCompare(b))
-    .map(([key, body]) => {
-      const history = parseJson(body, sourceHistory);
+    .map(([, body]) => {
+      const history = parseJson(body, historySchema);
       const [provider, ...ref] = history.source.split(":");
       return {
-        account_id: key.split("/")[1],
         provider,
         source_ref: ref.join(":"),
         history,
@@ -274,13 +248,10 @@ function storedHistories() {
 /** One row per stored Source list history, like the old table. */
 export function syncRows() {
   return storedHistories()
-    .map(({ account_id, provider, source_ref, history }) => ({
-      account_id,
+    .map(({ provider, source_ref, history }) => ({
       provider,
       source_ref,
-      baseline_at: history.baselineAt,
       last_complete_sync_at: history.lastSyncAt,
-      requires_connection: history.connection !== null,
       connection_user: history.connection?.user ?? null,
     }))
     .sort((a, b) => a.source_ref.localeCompare(b.source_ref));
@@ -288,19 +259,16 @@ export function syncRows() {
 
 /** One row per entry of every stored history, like the old table. */
 export function detectionRows() {
-  return storedHistories().flatMap(
-    ({ account_id, provider, source_ref, history }) =>
-      Object.entries(history.entries).map(
-        ([entry_key, [imdb_id, detected_at, removed_at]]) => ({
-          account_id,
-          provider,
-          source_ref,
-          entry_key,
-          imdb_id,
-          detected_at,
-          removed_at,
-        }),
-      ),
+  return storedHistories().flatMap(({ source_ref, history }) =>
+    Object.entries(history.entries).map(
+      ([entry_key, [imdb_id, detected_at, removed_at]]) => ({
+        source_ref,
+        entry_key,
+        imdb_id,
+        detected_at,
+        removed_at,
+      }),
+    ),
   );
 }
 

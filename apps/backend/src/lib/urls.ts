@@ -16,3 +16,8 @@ export function backendOrigin(c: Context) {
     "",
   );
 }
+
+/** The private Addon URL of an Account. */
+export function addonUrl(c: Context, accountId: string) {
+  return `${backendOrigin(c)}/${accountId}/manifest.json`;
+}

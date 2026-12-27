@@ -1,14 +1,20 @@
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { once } from "node:events";
 import {
   chmodSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
-import { migrateSmtpConfig, runSupabase } from "./dev-local-supabase.mjs";
+import {
+  migrateSmtpConfig,
+  runSupabase,
+  stopStackOnExit,
+} from "./dev-local-supabase.mjs";
 
 const cliDirs = [];
 
@@ -105,5 +111,42 @@ WARN: an unexpected configuration warning
     ).toThrow("supabase start failed");
     expect(stderr).toHaveBeenCalledWith(diagnostics);
     expect(stdout).not.toHaveBeenCalled();
+  });
+});
+
+describe("local services cleanup", () => {
+  function installFakeClis() {
+    const dir = mkdtempSync(join(tmpdir(), "stremlist-cleanup-"));
+    cliDirs.push(dir);
+    for (const name of ["supabase", "docker"]) {
+      const cli = join(dir, name);
+      writeFileSync(cli, `#!/bin/sh\necho "${name} $*" >> "${dir}/calls"\n`);
+      chmodSync(cli, 0o755);
+    }
+    vi.stubEnv("PATH", `${dir}${delimiter}${process.env.PATH ?? ""}`);
+    return dir;
+  }
+
+  it("stops the stack and keeps its data once the owner is gone", async () => {
+    const workdir = installFakeClis();
+    const cleanup = await stopStackOnExit({ workdir, container: "test-r2" });
+    expect(readdirSync(workdir)).not.toContain("calls");
+    const exited = once(cleanup, "exit");
+    cleanup.stdin.end();
+    expect(await exited).toEqual([0, null]);
+    expect(readFileSync(join(workdir, "calls"), "utf8")).toBe(
+      `supabase stop --workdir ${workdir}\ndocker stop test-r2\n`,
+    );
+  });
+
+  it("refuses to share a stack that another dev:local will stop", async () => {
+    const workdir = installFakeClis();
+    const cleanup = await stopStackOnExit({ workdir, container: "test-r2" });
+    await expect(
+      stopStackOnExit({ workdir, container: "test-r2", waitMs: 0 }),
+    ).rejects.toThrow("Another dev:local still uses");
+    const exited = once(cleanup, "exit");
+    cleanup.stdin.end();
+    await exited;
   });
 });

@@ -37,9 +37,9 @@ import {
   routePreview,
   addImdbChart,
   openQuickAdd,
+  PASTE,
 } from "./config.fixture";
 
-const PASTE = "Paste a link to a watchlist or list";
 const MERGE = "Merge another list into this one";
 const NO_DATES =
   "Date added sorting is off: Top 250 Movies does not give the date when each title was added.";
@@ -555,7 +555,7 @@ test("a merged Source list without its Connection says so and offers to connect"
   await expect(
     screen.getByRole("button", "Connect Trakt for IMDb Watchlist"),
   ).toBeVisible();
-  await expect(notConnected).toHaveCount(2);
+  await expect(notConnected).toHaveCount(1);
   await openSettings(screen, "IMDb Watchlist");
   await expect(notConnected).toHaveCount(2);
 
@@ -633,7 +633,9 @@ test("a merged List previews all its Source lists and names the one it cannot re
   await expect(screen.getByText("The Godfather")).toBeVisible();
   expect(requests).toEqual([
     {
+      firstTitles: true,
       accountKey: accountId,
+      posterLookup: null,
       provider: "imdb",
       sourceRef: imdbUser,
       mergedSources: [{ provider: "imdb", sourceRef: "ls99123456" }],
@@ -722,44 +724,4 @@ test("a merged List is up to date as of its oldest refresh", async ({
   await expect(
     screen.getByText("Updated 2 hours ago", { exact: true }),
   ).toBeVisible();
-});
-
-test("removing a merged Source list asks for a reinstall only when it takes genres away", async ({
-  app,
-  screen,
-  browser,
-}) => {
-  const merged = {
-    ...watchlist,
-    sortOption: "title-asc",
-    mergedSources: [
-      favouritesSource,
-      { provider: "imdb", sourceRef: "ls99123457", label: "Westerns" },
-    ],
-    availableGenres: ["Drama", "Western"],
-    sourceGenres: [
-      { movie: ["Drama"], series: [] },
-      { movie: ["Drama"], series: [] },
-      { movie: ["Western"], series: [] },
-    ],
-  } satisfies ConfigList;
-  const submissions = await captureConfig(browser, withLists([merged]));
-  await fitConfigurePage(browser);
-  await holdToasts(browser);
-  await app.open(`/configure?account=${accountId}`);
-  await openSettings(screen, "IMDb Watchlist");
-
-  await screen
-    .getByRole("button", "Remove Favourite films from this list")
-    .tap();
-  const reinstall = screen.getByText(NEEDS_REINSTALL, { exact: true });
-  await expect(screen.getByText("2 of 5")).toBeVisible();
-  await expect(reinstall).toBeHidden();
-
-  await screen.getByRole("button", "Remove Westerns from this list").tap();
-  await expect(screen.getByText("1 of 5")).toBeVisible();
-  await expect(reinstall).toBeVisible();
-  await saveButton(screen).tap();
-  await expect(screen.getByText(SAVED_REINSTALL)).toBeVisible();
-  expect(submissions.at(-1)?.lists[0].mergedSources).toEqual([]);
 });

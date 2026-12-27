@@ -212,44 +212,31 @@ export function isSortAllowed(list: MergeableList, sortOption: string) {
   );
 }
 
-interface AccountListsProblem {
-  reason: "too_many_lists" | "duplicate_source" | "too_many_sources";
-  message: string;
-}
-
 /**
- * The first rule that the Lists of one Account break together, or null:
+ * The first rule that the Lists of one Account break together, as a message
+ * for the user, or null:
  * at most MAX_LISTS Lists, each Source list in only one of them, and at
  * most MAX_SOURCES_PER_ACCOUNT Source lists in all.
  */
 export function accountListsProblem(lists: readonly MergeableList[]) {
   if (lists.length > MAX_LISTS) {
-    return {
-      reason: "too_many_lists",
-      message: `You can have at most ${MAX_LISTS} lists.`,
-    } satisfies AccountListsProblem;
+    return `You can have at most ${MAX_LISTS} lists.`;
   }
   const keys = lists.flatMap((list) => listSources(list).map(sourceKey));
   if (new Set(keys).size !== keys.length) {
-    return {
-      reason: "duplicate_source",
-      message: "Each list can only be added once.",
-    } satisfies AccountListsProblem;
+    return "Each list can only be added once.";
   }
   if (keys.length > MAX_SOURCES_PER_ACCOUNT) {
-    return {
-      reason: "too_many_sources",
-      message: `You can have at most ${MAX_SOURCES_PER_ACCOUNT} lists in total, merged lists included.`,
-    } satisfies AccountListsProblem;
+    return `You can have at most ${MAX_SOURCES_PER_ACCOUNT} lists in total, merged lists included.`;
   }
   return null;
 }
 
 /**
  * The first rule that a List breaks, as a message for the user, or null.
- * Rules: at most MAX_SOURCES_PER_LIST Source lists, each one once, a
- * display mode that keeps every single-type Source list, and "Date added"
- * only when every Source list gives dates.
+ * Rules: at most MAX_SOURCES_PER_LIST Source lists, a display mode that
+ * keeps every single-type Source list, and "Date added" only when every
+ * Source list gives dates. `accountListsProblem` refuses repeated ones.
  */
 export function listMergeProblem(
   list: MergeableList & { displayMode: DisplayMode; sortOption: string },
@@ -257,9 +244,6 @@ export function listMergeProblem(
   const sources = listSources(list);
   if (sources.length > MAX_SOURCES_PER_LIST) {
     return `A catalog can merge at most ${MAX_SOURCES_PER_LIST} lists.`;
-  }
-  if (new Set(sources.map(sourceKey)).size !== sources.length) {
-    return "Each list can only be added once.";
   }
   if (!allowedDisplayModes(list).includes(list.displayMode)) {
     return singleTypeReason(list, {

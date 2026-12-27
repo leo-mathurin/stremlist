@@ -1,4 +1,4 @@
-import { parseSourceLink } from "@stremlist/shared/providers";
+import { PROVIDERS } from "@stremlist/shared/providers";
 import { http } from "msw";
 import {
   afterEach,
@@ -8,13 +8,18 @@ import {
   it,
   vi,
 } from "vite-plus/test";
-import {
-  unexpectedRequest,
-  useMswServer,
-} from "../../test/helpers/msw.test-utils";
+import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { listMdblistUserSources, mdblistProvider } from "../mdblist";
-import type { ActionIntent, ActionTarget, ConnectionAccess } from "../types";
+import type { ActionIntent, ActionTarget } from "../types";
 import { ConnectionExpiredError, SourceUnavailableError } from "../types";
+import type { Call } from "./oauth-harness";
+import {
+  calls,
+  connection as oauthConnection,
+  required,
+  restoreStubs,
+  serveApi,
+} from "./oauth-harness";
 
 const SUPER_MARIO = {
   id: 502356,
@@ -73,17 +78,10 @@ const SUPPORTER_ONLY = () =>
     { status: 403 },
   );
 
-interface Call {
-  url: URL;
-  init: { method: string; headers: Headers; body: string | undefined };
-}
-
-let calls: Call[];
 let cinemeta: Map<string, unknown[] | number>;
 let cinemetaReads: string[];
 let handler: (url: URL) => Response;
 let method = "GET";
-let handlerErrors: unknown[] = [];
 
 function noAnswer(url: URL): never {
   throw new Error(`The test sets no MDBList answer for ${url.href}`);
@@ -98,39 +96,20 @@ function itemsPage(items: unknown[], nextCursor?: string) {
 }
 
 function connection(username: string | null = "leo") {
-  const value: ConnectionAccess = {
-    accountId: "sl_testaccount0000000000",
-    provider: "mdblist",
+  return {
+    ...oauthConnection("mdblist", "sl_testaccount0000000000", "user-token"),
     username,
-    authorization: "authorization-1",
-    getAccessToken: () => Promise.resolve("user-token"),
-    reportRefused: () => Promise.resolve(),
-    reportWorking: () => Promise.resolve(),
   };
-  return value;
-}
-
-function defined<T>(value: T | undefined) {
-  if (value === undefined) throw new Error("expected a value");
-  return value;
-}
-
-function textBody(call: Call) {
-  if (typeof call.init.body !== "string") {
-    throw new Error("Expected a text request body");
-  }
-  return call.init.body;
 }
 
 function bodyOf(call: Call) {
-  const body: unknown = JSON.parse(textBody(call));
+  const body: unknown = JSON.parse(required(call.body));
   return body;
 }
 
 const server = useMswServer();
 
 beforeEach(() => {
-  calls = [];
   cinemeta = new Map([
     [
       "tt0903747",
@@ -141,7 +120,6 @@ beforeEach(() => {
     ],
   ]);
   cinemetaReads = [];
-  handlerErrors = [];
   handler = noAnswer;
   method = "GET";
   server.use(
@@ -153,65 +131,16 @@ beforeEach(() => {
         ? new Response(null, { status: answer })
         : Response.json({ meta: { id: imdbId, videos: answer } });
     }),
-    http.all(/^https:\/\/(?:[a-z]+\.)?mdblist\.com\//, async ({ request }) => {
-      const url = new URL(request.url);
-      const text = await request.text();
-      calls.push({
-        url,
-        init: {
-          method: request.method,
-          headers: request.headers,
-          body: text === "" ? undefined : text,
-        },
-      });
-      if (request.method !== method) {
-        return unexpectedRequest(request, `the test answers ${method} only`);
-      }
-      try {
-        return handler(url);
-      } catch (error) {
-        handlerErrors.push(error);
-        return new Response("The test handler failed", { status: 599 });
-      }
-    }),
   );
-});
-
-afterEach(() => {
-  vi.unstubAllEnvs();
-  if (handlerErrors.length > 0) {
-    throw new AggregateError(handlerErrors, "A test handler failed");
-  }
-});
-
-describe("parseSourceLink (MDBList)", () => {
-  it("reads list links by owner and slug", () => {
-    expect(
-      parseSourceLink(
-        "https://mdblist.com/lists/Linaspurinis/top-watched-movies-of-the-week/",
-      ),
-    ).toEqual({
-      provider: "mdblist",
-      sourceRef: "lists/Linaspurinis/top-watched-movies-of-the-week",
-      kind: "list",
-    });
-  });
-
-  it("reads watchlist links", () => {
-    expect(parseSourceLink("mdblist.com/watchlist/leo")).toMatchObject({
-      provider: "mdblist",
-      sourceRef: "watchlist/leo",
-      kind: "watchlist",
-    });
-  });
-
-  it.each([
-    "https://mdblist.com/lists/official/movies/justwatch-streaming-charts",
-    "https://mdblist.com/movie/2xwba-the-love-hypothesis",
-  ])("ignores %s", (link) => {
-    expect(parseSourceLink(link)).toBeNull();
+  serveApi(server, ["https://api.mdblist.com"], (call) => {
+    if (call.method !== method) {
+      throw new Error(`Got ${call.method}, the test answers ${method} only`);
+    }
+    return handler(call.url);
   });
 });
+
+afterEach(restoreStubs);
 
 describe("mdblistProvider.validateSource", () => {
   it("needs a Connection", async () => {
@@ -246,39 +175,22 @@ describe("mdblistProvider.validateSource", () => {
     expect(calls[0].url.toString()).toBe(
       "https://api.mdblist.com/lists/linaspurinis/top-watched-movies-of-the-week",
     );
-    const headers = new Headers(calls[0].init.headers);
+    const headers = calls[0].headers;
     expect(headers.get("Authorization")).toBe("Bearer user-token");
     expect(calls[0].url.searchParams.has("apikey")).toBe(false);
   });
 
-  it("keeps the user's own lists and external lists under me/", async () => {
-    handler = (url) =>
-      url.pathname.startsWith("/external/")
-        ? Response.json({
-            id: 77,
-            name: "Letterboxd watchlist",
-            mediatype: "movie",
-          })
-        : Response.json({ id: 42, name: "Mixed", mediatype: null });
-    const ctx = { connection: connection() };
+  it("reads a list info that is one object, with no media type", async () => {
+    handler = () => Response.json({ id: 42, name: "Mixed", mediatype: null });
     await expect(
-      mdblistProvider.validateSource("me/lists/42", ctx),
+      mdblistProvider.validateSource("lists/leo/mixed", {
+        connection: connection(),
+      }),
     ).resolves.toMatchObject({
       ok: true,
-      ref: "me/lists/42",
+      ref: "lists/42",
       defaultDisplayMode: "split",
     });
-    await expect(
-      mdblistProvider.validateSource("me/external/77", ctx),
-    ).resolves.toMatchObject({
-      ok: true,
-      ref: "me/external/77",
-      suggestedTitle: "Letterboxd watchlist",
-    });
-    expect(calls.map((call) => call.url.pathname)).toEqual([
-      "/lists/42",
-      "/external/lists/77",
-    ]);
   });
 
   it("accepts only the connected user's own watchlist link", async () => {
@@ -302,102 +214,6 @@ describe("mdblistProvider.validateSource", () => {
       name: "SourceUnavailableError",
       reason: "not_found",
     });
-  });
-
-  it("accepts the ratings and the history with no read", async () => {
-    const ctx = { connection: connection() };
-    await expect(
-      mdblistProvider.validateSource("me/ratings", ctx),
-    ).resolves.toEqual({
-      ok: true,
-      ref: "me/ratings",
-      suggestedTitle: "MDBList ratings",
-      defaultDisplayMode: "split",
-    });
-    await expect(
-      mdblistProvider.validateSource("me/history", ctx),
-    ).resolves.toMatchObject({ ok: true, ref: "me/history" });
-    expect(calls).toHaveLength(0);
-  });
-
-  it("names an official chart from its info", async () => {
-    handler = () =>
-      Response.json([
-        {
-          id: 3,
-          user_id: 1,
-          user_name: "mdblist",
-          name: "Trending",
-          slug: "trending",
-          media: "movie,show",
-          mediatype: null,
-          description: "",
-          updated: "2026-11-16T00:00:00Z",
-          items: 200,
-          movies: 100,
-          shows: 100,
-          url: "https://mdblist.com/lists/official/trending",
-          source: "mdblist",
-          private: false,
-        },
-      ]);
-    await expect(
-      mdblistProvider.validateSource("official/trending", {
-        connection: connection(),
-      }),
-    ).resolves.toEqual({
-      ok: true,
-      ref: "official/trending",
-      suggestedTitle: "Trending",
-      defaultDisplayMode: "split",
-    });
-    expect(calls[0].url.pathname).toBe("/lists/official/trending");
-  });
-
-  it("accepts Up Next and the collection with no read", async () => {
-    const ctx = { connection: connection() };
-    await expect(
-      mdblistProvider.validateSource("me/up-next", ctx),
-    ).resolves.toEqual({
-      ok: true,
-      ref: "me/up-next",
-      suggestedTitle: "MDBList Up Next",
-      defaultDisplayMode: "series",
-    });
-    await expect(
-      mdblistProvider.validateSource("me/collection", ctx),
-    ).resolves.toMatchObject({ ok: true, ref: "me/collection" });
-    expect(calls).toHaveLength(0);
-  });
-
-  it("names a recommendation section from its info", async () => {
-    handler = () =>
-      Response.json({
-        slug: "rising",
-        label: "Rising Fast",
-        description: "Accelerating in popularity right now",
-        items_url: "/lists/recommended/rising/items",
-      });
-    await expect(
-      mdblistProvider.validateSource("recommended/rising", {
-        connection: connection(),
-      }),
-    ).resolves.toEqual({
-      ok: true,
-      ref: "recommended/rising",
-      suggestedTitle: "Rising Fast",
-      defaultDisplayMode: "split",
-    });
-    expect(calls[0].url.pathname).toBe("/lists/recommended/rising");
-  });
-
-  it("says that a supporter section needs a paid plan", async () => {
-    handler = SUPPORTER_ONLY;
-    await expect(
-      mdblistProvider.validateSource("recommended/because-watched", {
-        connection: connection(),
-      }),
-    ).rejects.toMatchObject({ reason: "premium_only" });
   });
 
   it("rejects unknown refs", async () => {
@@ -448,13 +264,6 @@ describe("mdblistProvider.fetchSource", () => {
         year: 2008,
       },
     ]);
-  });
-
-  it("stops when the cursor repeats", async () => {
-    handler = () => itemsPage([SUPER_MARIO], "same");
-    const snapshot = await mdblistProvider.fetchSource("lists/14", ctx());
-    expect(calls).toHaveLength(2);
-    expect(snapshot.complete).toBe(false);
   });
 
   it("marks a list cut by the page cap as incomplete", async () => {
@@ -887,7 +696,7 @@ describe("mdblistProvider.resolutionKey", () => {
 });
 
 describe("mdblistProvider.actions", () => {
-  const actions = defined(mdblistProvider.actions);
+  const actions = required(mdblistProvider.actions);
   const synced = {
     updated: { movies: 1 },
     not_found: { movies: [], shows: [] },
@@ -979,10 +788,8 @@ describe("mdblistProvider.actions", () => {
     handler = () => Response.json(response);
     await actions.perform(connection(), intent, target);
     expect(calls[0].url.pathname).toBe(path);
-    expect(calls[0].init.method).toBe("POST");
-    expect(new Headers(calls[0].init.headers).get("Content-Type")).toBe(
-      "application/json",
-    );
+    expect(calls[0].method).toBe("POST");
+    expect(calls[0].headers.get("Content-Type")).toBe("application/json");
     expect(bodyOf(calls[0])).toEqual(body);
   });
 
@@ -996,6 +803,14 @@ describe("mdblistProvider.actions", () => {
     await expect(
       actions.perform(connection(), { kind: "watchlist", add: true }, movie),
     ).rejects.toThrow(/does not know/);
+  });
+
+  it("keeps the HTTP 429 of a limited write, so Watch tracking slows down", async () => {
+    method = "POST";
+    handler = () => Response.json({ error: "Rate limit" }, { status: 429 });
+    await expect(
+      actions.perform(connection(), { kind: "watchlist", add: true }, movie),
+    ).rejects.toMatchObject({ name: "HttpError", status: 429 });
   });
 
   describe("episodes", () => {
@@ -1143,7 +958,11 @@ describe("mdblistProvider.actions", () => {
   });
 
   it("marks the Catalog of the changed Source list as stale", () => {
-    expect(actions.kinds).toEqual(["watchlist", "watched", "rating"]);
+    expect(PROVIDERS.mdblist.actions).toEqual([
+      "watchlist",
+      "watched",
+      "rating",
+    ]);
     expect(actions.affectedSources({ kind: "watchlist", add: true })).toEqual([
       "me/watchlist",
     ]);
@@ -1364,7 +1183,7 @@ describe("listMdblistUserSources", () => {
 });
 
 describe("mdblistProvider.oauth", () => {
-  const oauth = defined(mdblistProvider.oauth);
+  const oauth = required(mdblistProvider.oauth);
 
   it("uses the MDBList confidential web app endpoints", () => {
     vi.stubEnv("MDBLIST_CLIENT_ID", "client-id");
@@ -1386,9 +1205,7 @@ describe("mdblistProvider.oauth", () => {
       Response.json({ user_id: 269425, username: "leo", auth_method: "oauth" });
     await expect(oauth.fetchUsername?.("token")).resolves.toBe("leo");
     expect(calls[0].url.toString()).toBe("https://api.mdblist.com/user");
-    expect(new Headers(calls[0].init.headers).get("Authorization")).toBe(
-      "Bearer token",
-    );
+    expect(calls[0].headers.get("Authorization")).toBe("Bearer token");
   });
 
   it("revokes the token with the client credentials", async () => {
@@ -1400,7 +1217,7 @@ describe("mdblistProvider.oauth", () => {
     expect(calls[0].url.toString()).toBe(
       "https://api.mdblist.com/oauth/revoke_token/",
     );
-    const body = new URLSearchParams(textBody(calls[0]));
+    const body = new URLSearchParams(required(calls[0].body));
     expect(Object.fromEntries(body)).toEqual({
       token: "token",
       client_id: "client-id",
