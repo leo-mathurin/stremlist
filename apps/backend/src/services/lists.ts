@@ -618,8 +618,7 @@ async function readAndCacheList(
             read.backgroundWrite === "create") &&
           cacheKey === read.listId &&
           !adapter.queuedReads &&
-          fetchedAt &&
-          !connection
+          fetchedAt
           ? { accountId: read.accountId, fetchedAt }
           : undefined,
       );
