@@ -314,9 +314,7 @@ describe("getListCatalog", () => {
       const lookups = cacheLookups.mock.settledResults;
       const before = lookups.length;
       const second = Promise.allSettled([readList(read)]);
-      await vi.waitFor(() =>
-        expect(lookups.at(before)?.type).toBe("fulfilled"),
-      );
+      while (lookups.at(before)?.type !== "fulfilled") await nextLoopTurn();
       await nextLoopTurn();
       return { second };
     }
@@ -376,6 +374,42 @@ describe("getListCatalog", () => {
       });
       expect(await (await joined.promise).second).toMatchObject([
         { status: "fulfilled", value: { metas: [{ id: LATER.id }] } },
+      ]);
+      expect(tokens()).toEqual(["leo-token", "sam-token"]);
+    });
+
+    it("never gets the saved Titles while the new Provider user is slow", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(clock);
+      const read = seedPrivateRead();
+      seedList(read.accountId, {
+        id: LIST_ID,
+        provider: "trakt",
+        source_ref: "me/watchlist",
+      });
+      cache.seed(LIST_ID, [MOVIE], new Date(clock - 2 * 60 * 60_000));
+      const joined = Promise.withResolvers<Awaited<ReturnType<typeof join>>>();
+      let reads = 0;
+      server.use(
+        http.get(TRAKT_API + PRIVATE_PATH, async ({ request }) => {
+          reads += 1;
+          const answer = await trakt.answer(request);
+          if (reads === 1) {
+            joined.resolve(await join(read));
+            connectOther(read);
+          } else {
+            vi.advanceTimersByTime(1_000);
+            await nextLoopTurn();
+          }
+          return answer;
+        }),
+      );
+
+      await expect(readList(read)).rejects.toMatchObject({
+        reason: "needs_connection",
+      });
+      expect(await (await joined.promise).second).toEqual([
+        { status: "fulfilled", value: { metas: [LATER] } },
       ]);
       expect(tokens()).toEqual(["leo-token", "sam-token"]);
     });
