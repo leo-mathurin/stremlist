@@ -327,4 +327,19 @@ describe("recordHistory", () => {
     ).toBe(0);
     expect((await readHistory("acc", PRIVATE))?.connection).toEqual(sam);
   });
+
+  it("keeps the newer Baseline of a new Connection when an older read of the old one writes late", async () => {
+    const leo = { user: "leo", connectedAt: T0.toISOString() };
+    const sam = { user: "sam", connectedAt: T0.toISOString() };
+    await recordHistory("acc", PRIVATE, keyed("tt2"), at(1), sam);
+    forgetHistorySyncMarks();
+
+    expect(
+      await recordHistory("acc", PRIVATE, keyed("tt1"), at(0.5), leo),
+    ).toBeNull();
+    expect(await readHistory("acc", PRIVATE)).toMatchObject({
+      connection: sam,
+      baselineAt: at(1).toISOString(),
+    });
+  });
 });
