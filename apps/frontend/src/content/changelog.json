@@ -1,5 +1,27 @@
 [
   {
+    "version": "v2.31.32",
+    "date": "December 28, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "List previews and link checks on the configure page start a little sooner."
+      }
+    ]
+  },
+  {
+    "version": "v2.31.31",
+    "date": "December 28, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Actions no longer disappear from Stremio when an addon update hits a database error."
+      }
+    ]
+  },
+  {
     "version": "v2.31.27",
     "date": "December 27, 2026",
     "changes": [

@@ -1,12 +1,11 @@
 import { APP_DESCRIPTION, BASE_MANIFEST } from "@stremlist/shared/constants";
 import { createHash } from "node:crypto";
 import type { AccountAccess } from "./accounts";
-import { getVisibleLists, visibleLists } from "./accounts";
+import { visibleLists } from "./accounts";
 import type { AccountContext } from "./account-context";
 import { actionProviders } from "./actions";
 import { withAvailableGenres } from "./catalog-genres";
 import { buildManifestCatalogs } from "./stremio-catalogs";
-import { isTrackedNow } from "./watch/tracking";
 
 function manifestId(access: AccountAccess, key: string) {
   if (access.via === "legacy") return `com.stremlist.${key}`;
@@ -24,17 +23,14 @@ function manifestId(access: AccountAccess, key: string) {
 export async function buildAccountManifest(
   access: AccountAccess,
   key: string,
-  context?: AccountContext,
+  context: AccountContext,
 ) {
   const { account } = access;
-  const lists = context
-    ? visibleLists(access, context.lists)
-    : await getVisibleLists(access);
+  const lists = visibleLists(access, context.lists);
   const resources = [...BASE_MANIFEST.resources];
   if (access.via === "private") {
-    const [actions, tracked] = context
-      ? [await actionProviders(account, context.connections), context.tracked]
-      : await Promise.all([actionProviders(account), isTrackedNow(account.id)]);
+    const { tracked } = context;
+    const actions = await actionProviders(account, context.connections);
     const titles = { types: ["movie", "series"], idPrefixes: ["tt"] };
     if (actions.length > 0 || tracked) {
       resources.push({ name: "stream", ...titles });
@@ -46,7 +42,7 @@ export async function buildAccountManifest(
   }
 
   const catalogs = buildManifestCatalogs(
-    await withAvailableGenres(lists, context?.authorizations),
+    await withAvailableGenres(lists, context.authorizations),
     {
       newTitles: account.newTitlesCatalog,
       newTitlesSettings: account.newTitlesSettings,
