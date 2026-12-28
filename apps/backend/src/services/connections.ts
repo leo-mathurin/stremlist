@@ -82,12 +82,12 @@ export async function listConnections(
   accountId: string,
   { throwOnReadError = false } = {},
 ) {
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from("connections")
     .select("provider, provider_username, created_at, needs_renewal_since")
     .eq("account_id", accountId);
   if (error) {
-    if (throwOnReadError) throw error;
+    if (throwOnReadError) throw supabaseError(error, status);
     console.error(`Failed to list connections of ${accountId}:`, error.message);
     return [];
   }

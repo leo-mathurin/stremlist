@@ -271,11 +271,16 @@ export async function normalizeLists(
   return normalized;
 }
 
-/** The Providers that the Account has a Connection with. */
+/**
+ * The Providers that the Account has a Connection with. A failed read throws:
+ * a save that takes it for no Connection would clear the Action Providers.
+ */
 export async function connectedProviders(access: AccountAccess) {
   if (access.via !== "private") return new Set<ProviderId>();
   return new Set(
-    (await listConnections(access.account.id)).map((c) => c.provider),
+    (await listConnections(access.account.id, { throwOnReadError: true })).map(
+      (c) => c.provider,
+    ),
   );
 }
 

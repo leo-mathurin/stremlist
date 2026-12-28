@@ -314,6 +314,37 @@ describe("what the configure page shows of a Connection", () => {
     },
   );
 
+  it("refuses a save when the Connections cannot be read, and keeps the Action Providers", async () => {
+    const account = seedAccount({
+      actions_enabled: true,
+      action_providers: ["trakt"],
+    });
+    seedConnection(account.id, "trakt");
+    const list = seedCached(account.id, "trakt", "me/watchlist");
+    db.tableErrors.set("connections", "ECONNRESET");
+
+    const res = await app.request(`/${account.id}/config`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        lists: [
+          {
+            id: list.id,
+            provider: "trakt",
+            sourceRef: "me/watchlist",
+            sortOption: list.sort_option,
+          },
+        ],
+        actions: { enabled: true, providers: ["trakt"] },
+      }),
+    });
+
+    expect(res.status).toBe(500);
+    expect(db.getTable("accounts")[0]).toMatchObject({
+      action_providers: ["trakt"],
+    });
+  });
+
   it("hides private genres after a save during which the Connection rotated", async () => {
     const { account, lists } = seedPrivateAccount();
     rpcHandlers.set("replace_account_config", (args) => {
