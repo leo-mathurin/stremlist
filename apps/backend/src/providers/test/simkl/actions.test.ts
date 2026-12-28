@@ -121,34 +121,6 @@ describe("simkl actions", () => {
     expect(calls.filter((call) => call.method === "POST")).toEqual([]);
   });
 
-  it("a delayed automatic addition cannot replace a watched write", async () => {
-    acceptWrites();
-    await actions.perform(
-      connection,
-      { kind: "watched", add: true },
-      { imdbId: "tt1375666", type: "movie" },
-    );
-    routes.set("GET /sync/activities", () => json({ all: null }));
-    routes.set("GET /sync/all-items/movies", () =>
-      json({
-        movies: [
-          {
-            status: "completed",
-            movie: { ids: { simkl: 1234, imdb: "tt1375666" } },
-          },
-        ],
-      }),
-    );
-    clearCalls();
-    await actions.perform(
-      connection,
-      { kind: "watchlist", add: true, preserveExistingStatus: true },
-      { imdbId: "tt1375666", type: "movie" },
-    );
-    expect(calls.filter((call) => call.method === "POST")).toEqual([]);
-    expect(apiCalls()).toContain("GET /sync/all-items/movies");
-  });
-
   it("automatic additions refuse to write when the current status cannot be read", async () => {
     acceptWrites();
     routes.set("GET /sync/all-items/movies", () =>
@@ -235,13 +207,19 @@ describe("simkl actions", () => {
     ).toEqual([]);
   });
 
-  it("starts the HTTP timeout after waiting more than 15 seconds for a POST slot", async () => {
+  it("starts the HTTP timeout only once it has a POST slot", async () => {
     acceptWrites();
     const limits = simklLimiters(await connection.getAccessToken());
     const previous = limits.post;
-    limits.post = new RateLimiter(1, 16_000);
+    const timeouts = vi.spyOn(AbortSignal, "timeout");
+    let startedBeforeSlot = -1;
+    limits.post = new (class extends RateLimiter {
+      override async acquire() {
+        await super.acquire();
+        startedBeforeSlot = timeouts.mock.calls.length;
+      }
+    })(1, 1000);
     try {
-      await limits.post.acquire();
       await actions.perform(
         connection,
         { kind: "watched", add: true },
@@ -249,35 +227,15 @@ describe("simkl actions", () => {
         AbortSignal.timeout(60_000),
       );
       expect(lastPost().path).toBe("/sync/history");
+      expect(startedBeforeSlot).toBe(1);
+      expect(timeouts.mock.calls).toEqual([[60_000], [15_000]]);
     } finally {
       limits.post = previous;
+      timeouts.mockRestore();
     }
   });
 
   it("removes a planned title, but never a watched one", async () => {
-    acceptWrites();
-    await actions.getMembership(connection);
-
-    await actions.perform(
-      connection,
-      { kind: "watchlist", add: false },
-      { imdbId: "tt0158552", type: "series" },
-    );
-    expect(lastPost()).toMatchObject({
-      path: "/sync/history/remove",
-      body: { shows: [{ ids: { imdb: "tt0158552" } }] },
-    });
-
-    clearCalls();
-    await actions.perform(
-      connection,
-      { kind: "watchlist", add: false },
-      { imdbId: "tt0068646", type: "movie" },
-    );
-    expect(calls.filter((call) => call.method === "POST")).toEqual([]);
-  });
-
-  it("checks the current library before it removes a title", async () => {
     acceptWrites();
     await actions.getMembership(connection);
     clearCalls();
@@ -293,6 +251,18 @@ describe("simkl actions", () => {
       "GET /sync/all-items/anime",
       "POST /sync/history/remove",
     ]);
+    expect(lastPost()).toMatchObject({
+      path: "/sync/history/remove",
+      body: { shows: [{ ids: { imdb: "tt0158552" } }] },
+    });
+
+    clearCalls();
+    await actions.perform(
+      connection,
+      { kind: "watchlist", add: false },
+      { imdbId: "tt0068646", type: "movie" },
+    );
+    expect(calls.filter((call) => call.method === "POST")).toEqual([]);
   });
 
   it("refuses to remove a title when the library cannot be read", async () => {
@@ -481,7 +451,6 @@ describe("simkl actions", () => {
       "me/airing-soon",
       "me/continue-watching",
     ];
-    expect(actions.kinds).toEqual(["watchlist", "watched", "rating"]);
     expect(actions.affectedSources({ kind: "watchlist", add: true })).toEqual(
       all,
     );

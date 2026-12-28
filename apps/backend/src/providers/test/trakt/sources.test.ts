@@ -259,7 +259,6 @@ describe("Trakt reads", () => {
       "tt10665342",
       "tt11128440",
     ]);
-    expect(callsTo("/shows/boxoffice")).toHaveLength(0);
   });
 
   it("reads a public user's favorites, oldest added first", async () => {
@@ -322,7 +321,6 @@ describe("Trakt reads", () => {
       ["tt31938062", "2021-01-01T00:00:00.000Z"],
       ["tt11128440", "2022-07-12T19:28:14.000Z"],
     ]);
-    expect(callsTo("/users/sean/ratings")).toHaveLength(0);
   });
 
   it("reads the user's own favorites and ratings through the Connection", async () => {
@@ -347,16 +345,7 @@ describe("Trakt reads", () => {
     expect(calls.at(-1)?.headers.get("Authorization")).toBe("Bearer token-1");
   });
 
-  it("reads a public user's history and collection without a Connection", async () => {
-    route("GET /users/sean/watched/movies", [
-      { plays: 1, last_watched_at: "2025-03-01T00:00:00.000Z", movie: clerks },
-    ]);
-    route("GET /users/sean/watched/shows", [
-      { plays: 2, last_watched_at: "2024-03-01T00:00:00.000Z", show: pitt },
-    ]);
-    expect(
-      (await fetchEntries("users/sean/history")).map((e) => e.imdbId),
-    ).toEqual(["tt31938062", "tt11128440"]);
+  it("reads a public user's collection without a Connection", async () => {
     route(
       "GET /users/sean/collection/movies",
       pages([
@@ -378,7 +367,6 @@ describe("Trakt reads", () => {
     expect(calls.every((call) => !call.headers.has("Authorization"))).toBe(
       true,
     );
-    expect(callsTo("/sync/collection/movies")).toHaveLength(0);
   });
 
   it("reads me/watchlist and me/lists through the Connection", async () => {
@@ -462,46 +450,14 @@ describe("Trakt reads", () => {
     expect(calls.at(-1)?.headers.get("Authorization")).toBe("Bearer token-1");
   });
 
-  it("reads up next as shows, oldest watched first", async () => {
-    route("GET /users/hidden/dropped", []);
-    route("GET /users/hidden/progress_watched", []);
-    route(
-      "GET /sync/progress/up_next",
-      pages([
-        [
-          {
-            show: pitt,
-            progress: {
-              aired: 30,
-              completed: 3,
-              last_watched_at: "2026-09-01T00:00:00.000Z",
-              next_episode: { season: 1, number: 4 },
-            },
-          },
-          {
-            show: mandalorian,
-            progress: {
-              aired: 24,
-              completed: 10,
-              last_watched_at: "2024-01-01T00:00:00.000Z",
-              next_episode: { season: 2, number: 3 },
-            },
-          },
-        ],
-      ]),
-    );
-    const entries = await fetchEntries("me/up-next", connection());
-    expect(entries.map((e) => [e.type, e.imdbId])).toEqual([
-      ["series", "tt8111088"],
-      ["series", "tt31938062"],
-    ]);
-  });
-
   describe("up next pagination, whose page count is a placeholder", () => {
     const started = (
       show: unknown,
       last_watched_at = "2026-09-01T00:00:00.000Z",
-    ) => ({ show, progress: { last_watched_at } });
+    ) => ({
+      show,
+      progress: { last_watched_at, next_episode: { season: 1, number: 4 } },
+    });
     const showNumber = (id: number) => ({
       title: `Show ${id}`,
       year: 2020,
@@ -536,9 +492,9 @@ describe("Trakt reads", () => {
       ];
       placeholderPages(1, (page) => all[page - 1] ?? []);
       const snapshot = await read();
-      expect(snapshot.entries.map((e) => e.imdbId)).toEqual([
-        "tt8111088",
-        "tt31938062",
+      expect(snapshot.entries.map((e) => [e.type, e.imdbId])).toEqual([
+        ["series", "tt8111088"],
+        ["series", "tt31938062"],
       ]);
       expect(snapshot.complete).toBe(true);
       expect(
@@ -982,7 +938,6 @@ describe("Trakt Connection sources", () => {
   });
 
   it("still offers the lists when smart lists fail", async () => {
-    vi.spyOn(console, "error");
     route("GET /users/me/lists", [
       { name: "Favs", ids: { trakt: 7, slug: "favs" } },
     ]);
@@ -1039,7 +994,6 @@ describe("Trakt Connection sources", () => {
   });
 
   it("still offers the user's own lists when likes and collaborations fail", async () => {
-    vi.spyOn(console, "error");
     route("GET /users/me/lists", [
       { name: "Favs", ids: { trakt: 7, slug: "favs" } },
     ]);

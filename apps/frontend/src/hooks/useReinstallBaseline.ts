@@ -12,11 +12,7 @@ import type {
   KnownSourceGenres,
   SignatureRow,
 } from "../lib/reinstall-signature";
-
-const UNKNOWN_BASELINE: InstallBaseline = {
-  signature: null,
-  actionsLive: null,
-};
+import { writeStorage } from "../lib/storage";
 
 function installedStorageKey(accountKey: string) {
   return `stremlist:installed:${accountKey}`;
@@ -39,16 +35,11 @@ function readInstalled(accountKey: string) {
 }
 
 function writeInstalled(accountKey: string, value: InstallBaseline | null) {
-  try {
-    if (value) {
-      localStorage.setItem(
-        installedStorageKey(accountKey),
-        JSON.stringify(value),
-      );
-    } else {
-      localStorage.removeItem(installedStorageKey(accountKey));
-    }
-  } catch {}
+  writeStorage(
+    "local",
+    installedStorageKey(accountKey),
+    value && JSON.stringify(value),
+  );
 }
 
 /** A setup as far as Stremio reads it at install time. */
@@ -85,15 +76,15 @@ type AnswerLists = Pick<
  * Lists.
  */
 export function useReinstallBaseline(accountKey: string | null) {
-  const [installed, setInstalled] = useState<InstallBaseline>(UNKNOWN_BASELINE);
-  const [saved, setSaved] = useState<InstallBaseline>(UNKNOWN_BASELINE);
+  const [installed, setInstalled] = useState<InstallBaseline | null>(null);
+  const [saved, setSaved] = useState<InstallBaseline | null>(null);
   const [knownGenres, setKnownGenres] = useState<KnownSourceGenres | null>(
     null,
   );
 
   const reset = useCallback(() => {
-    setInstalled(UNKNOWN_BASELINE);
-    setSaved(UNKNOWN_BASELINE);
+    setInstalled(null);
+    setSaved(null);
   }, []);
 
   const onLoaded = useCallback(

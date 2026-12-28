@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { ConnectionAccess, SourceEntry } from "../types";
 import { simklRequest } from "./api";
-import { toEntry } from "./entries";
+import { sourceEntrySchema, toEntry } from "./entries";
 import { parseIds, rawIdsSchema, syncLibrary, toInt } from "./library";
 import { playbackKey, readState, STATE_VERSION, writeState } from "./state";
 
@@ -23,29 +23,12 @@ const rawSessionSchema = z.object({
 });
 type RawSession = z.infer<typeof rawSessionSchema>;
 
-const playbackEntrySchema = z.object({
-  imdbId: z.string().optional(),
-  externalIds: z
-    .object({
-      simkl: z.number().optional(),
-      tmdb: z
-        .object({ id: z.number(), type: z.enum(["movie", "series"]) })
-        .optional(),
-    })
-    .optional(),
-  type: z.enum(["movie", "series"]).optional(),
-  title: z.string().optional(),
-  year: z.number().optional(),
-  sourceUrl: z.string().optional(),
-  addedAt: z.string().optional(),
-});
-
 const playbackSnapshotSchema = z.object({
   version: z.number(),
   authorization: z.string(),
   gate: z.string(),
   fetchedAt: z.number(),
-  entries: z.array(playbackEntrySchema),
+  entries: z.array(sourceEntrySchema),
 });
 type PlaybackSnapshot = z.infer<typeof playbackSnapshotSchema>;
 

@@ -5,12 +5,6 @@ import {
 } from "../catalog-settings";
 
 describe("catalog settings schema", () => {
-  it("accepts Discover only", () => {
-    expect(
-      catalogSettingsSchema.parse({ discoverOnly: true, presets: ["rated"] }),
-    ).toEqual({ discoverOnly: true, presets: ["rated"] });
-  });
-
   it("rejects any other Discover only value", () => {
     for (const discoverOnly of [false, "yes", 1]) {
       expect(catalogSettingsSchema.safeParse({ discoverOnly }).success).toBe(

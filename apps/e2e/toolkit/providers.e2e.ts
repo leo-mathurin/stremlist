@@ -1,4 +1,4 @@
-import { test, type Browser } from "@e2e-dev/web";
+import { test } from "@e2e-dev/web";
 import { expect } from "e2e";
 import { CONNECTION_SOURCES } from "@stremlist/shared/providers";
 import {
@@ -22,12 +22,11 @@ import {
   holdToasts,
   fitConfigurePage,
   routeConfig,
+  routeOAuth,
   routeConnectionSources,
-  parseBody,
+  PASTE,
+  openQuickAdd,
 } from "./config.fixture";
-import { isRecord } from "../helpers/json";
-
-const PASTE = "Paste a link to a watchlist or list";
 
 test("stopping sharing keeps focus on a control chosen while saving", async ({
   app,
@@ -136,53 +135,6 @@ const traktList = {
   position: 1,
 } as const;
 
-async function routeOAuth(
-  browser: Browser,
-  provider: string,
-  authorizeUrl: string,
-  answer: string,
-  onComplete = () => {},
-  key: string | null = accountId,
-) {
-  const starts: string[] = [];
-  const authorized: string[] = [];
-  const completions: Record<string, unknown>[] = [];
-  await browser.route(
-    key
-      ? `${backend}/${key}/connections/${provider}/start`
-      : `${backend}/connections/${provider}/start`,
-    async (route) => {
-      starts.push(route.request.method);
-      await route.fulfill({
-        json: { ok: true, authorizeUrl, browserKey: "fixture-browser-key" },
-      });
-    },
-  );
-  await browser.route(
-    `${backend}/connections/${provider}/complete`,
-    async (route) => {
-      const body = parseBody(route, isRecord);
-      completions.push(body);
-      onComplete();
-      await route.fulfill({
-        json: { ok: true, accountId, created: key === null },
-      });
-    },
-  );
-  const back = `http://127.0.0.1:4311/configure#oauth=${provider}&state=fixture-state&${answer}`;
-  await browser.route(
-    `${new URL(authorizeUrl).origin}/oauth/**`,
-    async (route) => {
-      authorized.push(route.request.url);
-      await route.fulfill({
-        contentType: "text/html",
-        body: `<!doctype html><title>Authorize</title><script>location.replace(${JSON.stringify(back)})</script>`,
-      });
-    },
-  );
-  return { starts, authorized, completions };
-}
-
 test("pasted links of every available Provider become Lists of a new setup", async ({
   app,
   browser,
@@ -221,9 +173,7 @@ test("pasted links of every available Provider become Lists of a new setup", asy
     }
   });
   const created = await routeCreateAccount(browser);
-  await browser.route(`${backend}/${accountId}/config`, (route) =>
-    route.fulfill({ json: toJson(configuration) }),
-  );
+  await routeConfig(browser);
   await app.open("/configure");
   const field = screen.getByLabel(PASTE);
   for (const [link, hint, row] of [
@@ -445,7 +395,6 @@ test(
 );
 
 for (const [error, message] of [
-  ["denied", "You cancelled the connection to Trakt. Nothing changed."],
   ["expired", "The connection to Trakt took too long. Please try again."],
   ["failed", "Could not connect Trakt. Please try again."],
 ] as const) {
@@ -631,9 +580,7 @@ test("a Provider turned off is unavailable to connect, link or add", async ({
   screen,
 }) => {
   await baseRoutes(browser, providerStatus({ trakt: { enabled: false } }));
-  await browser.route(`${backend}/${accountId}/config`, (route) =>
-    route.fulfill({ json: toJson(configuration) }),
-  );
+  await routeConfig(browser);
   const link = "https://trakt.tv/users/someone/lists/weekend";
   const inputs = await routeResolve(browser, (input) =>
     input === link
@@ -674,9 +621,7 @@ test("a banner names every Provider with an outage and says when they work again
   await browser.route(`${backend}/providers`, (route) =>
     route.fulfill({ json: providers }),
   );
-  await browser.route(`${backend}/${accountId}/config`, (route) =>
-    route.fulfill({ json: toJson(configuration) }),
-  );
+  await routeConfig(browser);
   await app.open(`/configure?account=${accountId}`);
   await expect(screen.getByText("Test catalog")).toBeVisible();
 
@@ -745,4 +690,63 @@ test("a public Letterboxd link becomes a List without connecting an account", as
   await expect(screen.getByText(/^2 of 50 lists/)).toBeVisible();
   expect(inputs).toEqual([{ input: link, accountKey: accountId }]);
   await app.screenshot("Letterboxd public watchlist added");
+});
+
+test("a Provider that answers late does not hold back the lists of the others", async ({
+  app,
+  browser,
+  screen,
+}) => {
+  await baseRoutes(browser);
+  await captureConfig(browser, {
+    ...configuration,
+    connections: [
+      { ...connected("trakt"), connectedAt: "2026-10-01T00:00:00.000Z" },
+      { ...connected("mdblist"), connectedAt: "2026-10-02T00:00:00.000Z" },
+    ],
+  });
+  await routeConnectionSources(browser, "trakt", [
+    {
+      ref: "me/lists/quiet",
+      kind: "list",
+      label: "Quiet films",
+      defaultDisplayMode: "movie",
+    },
+  ]);
+  const late = Promise.withResolvers<void>();
+  await browser.route(
+    `${backend}/${accountId}/connections/mdblist/sources`,
+    async (route) => {
+      await late.promise;
+      await route.fulfill({
+        json: {
+          sources: [
+            {
+              ref: "me/lists/77",
+              kind: "list",
+              label: "Horror nights",
+              defaultDisplayMode: "movie",
+            },
+          ],
+        },
+      });
+    },
+  );
+  try {
+    await app.open(`/configure?account=${accountId}`);
+    const mine = screen.getByRole("button", "Quiet films", { exact: true });
+    await openQuickAdd(screen, "trakt");
+    await expect(mine).toBeVisible();
+    await mine.tap();
+    await expect(mine).toBeDisabled();
+  } finally {
+    late.resolve();
+  }
+
+  await expect(screen.getByTestId("quick-add-mdblist")).toBeVisible();
+  await expect(screen.getByText(/Horror nights/)).toHaveCount(1);
+  await expect(screen.getByTestId("quick-add-trakt")).toHaveAttribute(
+    "aria-expanded",
+    "true",
+  );
 });

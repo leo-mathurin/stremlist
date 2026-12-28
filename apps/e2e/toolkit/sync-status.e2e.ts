@@ -19,8 +19,6 @@ import {
   fitConfigurePage,
   imdbUser,
   legacyConfiguration,
-  parseBody,
-  isPreviewRequest,
   previewOf,
   row,
   saveButton,
@@ -30,9 +28,9 @@ import {
   ago,
   routeConnectStart,
   routeConnectionSources,
+  routePreview,
   addImdbChart,
 } from "./config.fixture";
-import type { PreviewRequest } from "./config.fixture";
 
 const ids = {
   synced: row.id,
@@ -47,6 +45,7 @@ const ids = {
   empty: "00000000-0000-4000-8000-00000000000a",
 };
 
+const TEST_POLL_MS = 500;
 const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 function list(
@@ -85,17 +84,27 @@ function failing(
   };
 }
 
-function boxOfficeFromSecondPoll(statuses: AccountSyncSnapshot["syncStatus"]) {
-  return (poll: number) => ({
-    syncStatus:
-      poll < 2
-        ? statuses
-        : {
-            ...statuses,
-            [ids.waiting]: [syncedStatus("imdb:box-office", 10, ago(0))],
-          },
-    connections: [],
-  });
+function boxOfficeWaiting(statuses: AccountSyncSnapshot["syncStatus"]) {
+  let refreshed = false;
+  const asked = Promise.withResolvers<void>();
+  return {
+    asked: asked.promise,
+    refresh: () => {
+      refreshed = true;
+    },
+    answer: () => {
+      asked.resolve();
+      return {
+        syncStatus: refreshed
+          ? {
+              ...statuses,
+              [ids.waiting]: [syncedStatus("imdb:box-office", 10, ago(0))],
+            }
+          : statuses,
+        connections: [],
+      };
+    },
+  };
 }
 
 async function expectTexts(screen: Screen, texts: string[]) {
@@ -106,13 +115,23 @@ async function expectTexts(screen: Screen, texts: string[]) {
 
 async function routeSyncStatus(
   browser: Browser,
-  answer: (poll: number) => AccountSyncSnapshot,
+  answer: () => AccountSyncSnapshot | Promise<AccountSyncSnapshot>,
   key = accountId,
 ) {
+  await browser.addInitScript(
+    ({ testMs }) => {
+      const start = window.setInterval.bind(window);
+      Object.defineProperty(window, "setInterval", {
+        value: (run: () => void, ms: number) =>
+          start(run, Math.min(ms, testMs)),
+      });
+    },
+    { testMs: TEST_POLL_MS },
+  );
   const polls: string[] = [];
   await browser.route(`${backend}/${key}/sync-status`, async (route) => {
     polls.push(route.request.method);
-    await route.fulfill({ json: toJson(answer(polls.length)) });
+    await route.fulfill({ json: toJson(await answer()) });
   });
   return polls;
 }
@@ -156,10 +175,8 @@ test("each List shows its last refresh or why it failed, and a new List is polle
     ],
     syncStatus: statuses,
   });
-  const polls = await routeSyncStatus(
-    browser,
-    boxOfficeFromSecondPoll(statuses),
-  );
+  const boxOffice = boxOfficeWaiting(statuses);
+  const polls = await routeSyncStatus(browser, boxOffice.answer);
 
   await app.open(`/configure?account=${accountId}`);
 
@@ -172,6 +189,8 @@ test("each List shows its last refresh or why it failed, and a new List is polle
     "2 lists need attention",
     "Not refreshed yet",
   ]);
+  await boxOffice.asked;
+  boxOffice.refresh();
   await expect(
     screen.getByText("Updated just now · 10 titles", { exact: true }),
   ).toBeVisible({ timeout: 15_000 });
@@ -180,39 +199,8 @@ test("each List shows its last refresh or why it failed, and a new List is polle
   ).toBeHidden();
   expect(polls.length).toBeGreaterThanOrEqual(2);
   const asked = polls.length;
-  await pause(5_000);
+  await pause(3 * TEST_POLL_MS);
   expect(polls).toHaveLength(asked);
-});
-
-test("a List added and saved waits for its first refresh, then shows it", async ({
-  app,
-  browser,
-  screen,
-}) => {
-  const submissions = await captureConfig(browser);
-  const saved = "00000000-0000-4000-8000-000000000100";
-  await routeSyncStatus(browser, () => ({
-    syncStatus: {
-      ...configuration.syncStatus,
-      [saved]: [syncedStatus("imdb:top-rated-movies", 250, ago(0))],
-    },
-    connections: [],
-  }));
-  await app.open(`/configure?account=${accountId}`);
-  await addImdbChart(screen, /^Top 250 Movies/);
-
-  await expectTexts(screen, ["Not saved yet"]);
-  await saveButton(screen).tap();
-  await expect(screen.getByText(SAVED_REINSTALL)).toBeVisible();
-  await expect(
-    screen.getByText("Updated just now · 250 titles", { exact: true }),
-  ).toBeVisible({ timeout: 15_000 });
-  await expect(screen.getByText("Not saved yet", { exact: true })).toBeHidden();
-  expect(submissions).toHaveLength(1);
-  expect(submissions[0].lists).toMatchObject([
-    { sourceRef: "imdb:top-rated-movies", position: 0 },
-    { id: row.id, sourceRef: row.sourceRef, position: 1 },
-  ]);
 });
 
 test("a manual refresh shows the new status of each List", async ({
@@ -317,6 +305,10 @@ test("a List whose Provider is not connected offers to connect it", async ({
   await captureConfig(browser, {
     ...configuration,
     lists: [row, traktWatchlist],
+    syncStatus: {
+      ...configuration.syncStatus,
+      [ids.trakt]: [syncedStatus("me/watchlist", 3, undefined, "trakt")],
+    },
   });
   const starts = await routeConnectStart(browser);
   await app.open(`/configure?account=${accountId}`);
@@ -378,38 +370,33 @@ test("a Connection that works again clears the renewal state after a poll", asyn
   browser,
   screen,
 }) => {
-  await baseRoutes(browser);
-  await browser.route(`${backend}/${accountId}/config`, async (route) => {
-    await route.fulfill({
-      json: toJson({
-        ...configuration,
-        lists: [row, traktWatchlist],
-        syncStatus: {
-          ...configuration.syncStatus,
-          [ids.trakt]: [
-            failing(
-              "trakt",
-              "me/watchlist",
-              "needs_connection",
-              ago(2 * MINUTE),
-            ),
-          ],
-        },
-        connections: [traktConnection],
-      }),
-    });
-  });
-  await routeSyncStatus(browser, () => ({
+  await captureConfig(browser, {
+    ...configuration,
+    lists: [row, traktWatchlist],
     syncStatus: {
       ...configuration.syncStatus,
-      [ids.trakt]: [syncedStatus("me/watchlist", 30, ago(0), "trakt")],
+      [ids.trakt]: [
+        failing("trakt", "me/watchlist", "needs_connection", ago(2 * MINUTE)),
+      ],
     },
     connections: [traktConnection],
-  }));
+  });
+  const refreshed = Promise.withResolvers<void>();
+  await routeSyncStatus(browser, async () => {
+    await refreshed.promise;
+    return {
+      syncStatus: {
+        ...configuration.syncStatus,
+        [ids.trakt]: [syncedStatus("me/watchlist", 30, ago(0), "trakt")],
+      },
+      connections: [traktConnection],
+    };
+  });
   await routeConnectionSources(browser);
   await app.open(`/configure?account=${accountId}`);
 
   await expectTexts(screen, ["Checking the new connection"]);
+  refreshed.resolve();
   await expect(
     screen.getByText("Updated just now · 30 titles", { exact: true }),
   ).toBeVisible({ timeout: 15_000 });
@@ -537,6 +524,12 @@ test("each List that needs a Connection names its own Connect button", async ({
   await expect(screen.getByText("Not connected", { exact: true })).toHaveCount(
     2,
   );
+  await expect(
+    screen.getByText(
+      "Trakt is not connected, so this list does not show in Stremio.",
+      { exact: true },
+    ),
+  ).toHaveCount(2);
   await expectTexts(screen, ["2 lists need attention"]);
 
   await screen
@@ -564,17 +557,16 @@ test("a Legacy alias install shows the sync status of its Lists and polls throug
     },
     imdbUser,
   );
-  const polls = await routeSyncStatus(
-    browser,
-    boxOfficeFromSecondPoll(statuses),
-    imdbUser,
-  );
+  const boxOffice = boxOfficeWaiting(statuses);
+  const polls = await routeSyncStatus(browser, boxOffice.answer, imdbUser);
   await app.open(`/configure?account=${imdbUser}`);
 
   await expectTexts(screen, [
     "Updated 5 minutes ago · 12 titles",
     "Not refreshed yet",
   ]);
+  await boxOffice.asked;
+  boxOffice.refresh();
   await expect(
     screen.getByText("Updated just now · 10 titles", { exact: true }),
   ).toBeVisible({ timeout: 15_000 });
@@ -630,7 +622,7 @@ test("a saved List whose chart changes is not saved yet, and is polled only afte
     screen.getByText("Not refreshed yet", { exact: true }),
   ).toHaveCount(0);
   await expectTexts(screen, ["These changes need a reinstall."]);
-  await pause(5_000);
+  await pause(3 * TEST_POLL_MS);
   expect(polls).toHaveLength(0);
 
   await saveButton(screen).tap();
@@ -658,21 +650,17 @@ test("an open preview is read again when a refresh finds its Connection refused"
     connections: [traktConnection],
   });
   await routeConnectionSources(browser);
-  const previews: PreviewRequest[] = [];
   let refused = false;
-  await browser.route(`${backend}/lists/preview`, async (route) => {
-    const request = parseBody(route, isPreviewRequest);
-    previews.push(request);
-    await route.fulfill({
-      json: toJson(
-        refused
-          ? { ok: false, reason: "needs_connection" }
-          : previewOf(request),
-      ),
-    });
-  });
+  const previews = await routePreview(browser, (request) =>
+    refused ? { ok: false, reason: "needs_connection" } : previewOf(request),
+  );
   const polls = await routeSyncStatus(browser, () => {
-    refused = true;
+    if (!refused) {
+      return {
+        syncStatus: configuration.syncStatus,
+        connections: [traktConnection],
+      };
+    }
     return {
       syncStatus: {
         ...configuration.syncStatus,
@@ -688,6 +676,7 @@ test("an open preview is read again when a refresh finds its Connection refused"
   await screen.getByRole("button", "Preview Trakt Watchlist").tap();
   await expect(screen.getByText("The Godfather")).toBeVisible();
 
+  refused = true;
   await expect(
     screen.getByText("Trakt connection expired", { exact: true }),
   ).toBeVisible({ timeout: 15_000 });

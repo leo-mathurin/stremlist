@@ -45,7 +45,10 @@ When the queue is full, the next visit tries again.
 A confirmed removal or privacy change immediately invalidates the cache. A
 temporary outage (uncertain visibility check) only preserves and serves a
 cached copy up to 24 hours old; copies older than 24 hours are never served
-without confirmed public access. Manual refreshes, explicit invalidations
+without confirmed public access. A check with no answer after 2.5 seconds
+counts as uncertain for that visit only. The check goes on in the background
+for up to 15 seconds, and its answer still refreshes or removes the copy. A
+visit to a copy older than 24 hours keeps waiting. Manual refreshes, explicit invalidations
 (`markCachedListStale`), source changes, and deletions always bypass this
 stale-while-revalidate window.
 
@@ -111,8 +114,12 @@ production Connections.
 To use it, for example to test production Connections with a local build:
 
 ```bash
-sops decrypt apps/backend/.env.production.enc > apps/backend/.env.production
+sops decrypt --input-type dotenv --output-type dotenv \
+  apps/backend/.env.production.enc > apps/backend/.env.production
 ```
+
+The two flags are necessary: this file is in dotenv format, and SOPS expects
+JSON from the `.enc` extension. `.env.enc` is JSON and needs no flags.
 
 When you set or change the key in Vercel, update this file in the same pull
 request. Production and Preview use the same value.

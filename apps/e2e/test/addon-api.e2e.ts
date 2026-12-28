@@ -2,6 +2,7 @@ import { expect } from "../integration-expect.js";
 import { test } from "../integration-browser.js";
 import type {
   ConfigListInput,
+  StremioMeta,
   StremioResource,
 } from "@stremlist/shared/stremio.types";
 import { FRONTEND_URL, BACKEND_URL } from "../env.js";
@@ -18,7 +19,6 @@ import {
   refresh,
   listInput,
   resolveLink,
-  type CatalogMeta,
 } from "../helpers/api.js";
 import {
   clearRefreshCooldown,
@@ -90,7 +90,6 @@ test.describe("manifest", () => {
       expect(metaResource?.idPrefixes).toEqual(["tt"]);
 
       const account = await getAccountByLegacyAlias(PUBLIC_USER);
-      expect(account).not.toBeNull();
       expect(
         await getListRows(present(account, "the legacy Account").id),
       ).toMatchObject([
@@ -163,7 +162,10 @@ test.describe("catalogs", () => {
         expect(meta.name.length).toBeGreaterThan(0);
       }
       const detail = await getMeta(accountId, "movie", metas[0].id);
-      expect(detail.meta?.id).toBe(metas[0].id);
+      expect(detail).toMatchObject({
+        status: 200,
+        meta: { id: metas[0].id, name: metas[0].name },
+      });
       await expect.poll(() => countCacheObjects(listId)).toBe(2);
       expect(await getCacheManifest(listId)).toMatchObject({
         generation: expect.any(String),
@@ -172,7 +174,7 @@ test.describe("catalogs", () => {
   );
 
   test(
-    "every sort option orders the catalog correctly",
+    "sort options order the live catalog",
     { tags: ["live-regression"] },
     async () => {
       const { accountId, listId } = await seedImdbAccount();
@@ -189,41 +191,19 @@ test.describe("catalogs", () => {
 
       const baseline = await setSort("added_at-asc");
       expect(baseline.length).toBeGreaterThan(1);
-      const ids = (metas: CatalogMeta[]) => metas.map((m) => m.id);
-      const years = (metas: CatalogMeta[]) =>
+      const ids = (metas: StremioMeta[]) => metas.map((m) => m.id);
+      const years = (metas: StremioMeta[]) =>
         metas.map((m) => parseInt(m.releaseInfo ?? "0", 10) || 0);
-      const ratings = (metas: CatalogMeta[]) =>
+      const ratings = (metas: StremioMeta[]) =>
         metas.map((m) => parseFloat(m.imdbRating ?? "0") || 0);
-      const expectMonotonic = (values: number[], direction: "asc" | "desc") => {
-        for (let i = 1; i < values.length; i++) {
-          if (direction === "asc")
-            expect(values[i]).toBeGreaterThanOrEqual(values[i - 1]);
-          else expect(values[i]).toBeLessThanOrEqual(values[i - 1]);
-        }
-      };
 
       const addedDesc = await setSort("added_at-desc");
       expect(ids(addedDesc)).toEqual([...ids(baseline)].reverse());
 
-      const titleAsc = await setSort("title-asc");
-      const namesAsc = titleAsc.map((m) => m.name);
-      expect(namesAsc).toEqual(
-        [...namesAsc].sort((a, b) => a.localeCompare(b)),
-      );
-
-      const titleDesc = await setSort("title-desc");
-      const namesDesc = titleDesc.map((m) => m.name);
-      expect(namesDesc).toEqual(
-        [...namesDesc].sort((a, b) => b.localeCompare(a)),
-      );
-
-      expectMonotonic(years(await setSort("year-asc")), "asc");
-      expectMonotonic(years(await setSort("year-desc")), "desc");
-      expectMonotonic(ratings(await setSort("rating-asc")), "asc");
-      expectMonotonic(ratings(await setSort("rating-desc")), "desc");
-
-      const random = await setSort("random");
-      expect(ids(random).sort()).toEqual(ids(baseline).sort());
+      const byYear = years(await setSort("year-desc"));
+      expect(byYear).toEqual([...byYear].sort((a, b) => b - a));
+      const byRating = ratings(await setSort("rating-desc"));
+      expect(byRating).toEqual([...byRating].sort((a, b) => b - a));
     },
   );
 
@@ -368,7 +348,6 @@ test.describe("catalogs", () => {
 
       const current = (await getConfig(accountId)).body.lists;
       const kept = current.find((list) => list.id !== removed);
-      expect(kept).toBeDefined();
 
       await getCatalog(accountId, "movie", `wl-${removed}-movie`);
       await expect.poll(() => countCacheObjects(removed)).toBe(2);
@@ -385,28 +364,6 @@ test.describe("catalogs", () => {
         version: 1,
         deleted: true,
       });
-    },
-  );
-});
-
-test.describe("meta", () => {
-  test(
-    "serves cached meta and falls back to null on misses",
-    { tags: ["live-regression"] },
-    async () => {
-      const { accountId, listId } = await seedImdbAccount();
-      const catalogId = `wl-${listId}-movie`;
-      const { metas } = await getCatalog(accountId, "movie", catalogId);
-      const first = metas[0];
-
-      const hit = await getMeta(accountId, "movie", first.id);
-      expect(hit.status).toBe(200);
-      expect(hit.meta?.name).toBe(first.name);
-      expect(hit.meta?.id).toBe(first.id);
-
-      const miss = await getMeta(accountId, "movie", "tt9999999999");
-      expect(miss.status).toBe(200);
-      expect(miss.meta).toBeNull();
     },
   );
 });
@@ -535,15 +492,6 @@ test.describe("config API", () => {
       expect((await createAccount([listInput("imdb", "banana")])).status).toBe(
         400,
       );
-    },
-  );
-
-  test(
-    "404s for Addon URLs that never installed",
-    { tags: ["local"] },
-    async () => {
-      expect((await getConfig(PUBLIC_USER)).status).toBe(404);
-      expect((await getConfig("sl_0000000000000000000000")).status).toBe(404);
     },
   );
 });

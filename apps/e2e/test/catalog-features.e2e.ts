@@ -22,6 +22,8 @@ import {
 } from "../helpers/stremio.js";
 import { CATALOG_FIXTURE_USER } from "../helpers/test-data.js";
 import {
+  choose,
+  chooseGenre,
   configureUrl,
   saveConfigure,
   SAVED_REINSTALL,
@@ -42,35 +44,18 @@ const FILTER_OPTIONS = [
 const ALL_DRAMAS = [...MATCHES, "QA Long Drama", "QA Low Rated Drama"].sort();
 const CARDS = 'a[href^="#/detail/"][data-index][title]';
 
-async function choose(page: Page, label: string, option: string) {
-  await page.getByRole("combobox", { name: label, exact: true }).click();
-  await page.getByRole("option", { name: option, exact: true }).click();
-}
-
-async function chooseGenre(page: Page, label: string, genre: string) {
-  await page.getByRole("button", { name: label, exact: true }).click();
-  const menu = page.getByRole("menu", { name: label, exact: true });
-  await menu
-    .getByRole("menuitemcheckbox", { name: genre, exact: true })
-    .click();
-  await page.keyboard.press("Escape");
-}
-
 async function openFilters(page: Page, accountId: string) {
   await page.goto(configureUrl(accountId));
   await page.getByRole("button", { name: "Settings for Release QA" }).click();
   await page.getByRole("button", { name: /Filters & extra catalogs/ }).click();
 }
 
-function byCodeUnits(a: string | null, b: string | null) {
-  const [x, y] = [String(a), String(b)];
-  return x < y ? -1 : x > y ? 1 : 0;
-}
-
 function cardTitles(page: Page) {
   return page
     .locator(CARDS)
-    .evaluateAll((elements) => elements.map((el) => el.getAttribute("title")));
+    .evaluateAll((elements) =>
+      elements.map((el) => String(el.getAttribute("title"))),
+    );
 }
 
 async function expectTitles(page: Page, expected: string[]) {
@@ -331,12 +316,11 @@ test(
     await page.goto(discoverUrl(manifestUrl, "movie", `${catalogId}--shuffle`));
     expect((await shuffleResponse).status()).toBe(200);
     await expect
-      .poll(async () => (await cardTitles(page)).sort(byCodeUnits))
+      .poll(async () => (await cardTitles(page)).sort())
       .toEqual(ALL_DRAMAS);
     const shuffled = await cardTitles(page);
-    expect([...shuffled].sort(byCodeUnits)).toEqual(ALL_DRAMAS);
     await page.reload();
-    await expectTitles(page, shuffled.map(String));
+    await expectTitles(page, shuffled);
   },
 );
 

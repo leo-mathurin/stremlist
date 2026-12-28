@@ -8,10 +8,10 @@ import {
   sourcesWithVerb,
   sourcesWithoutDates,
 } from "@stremlist/shared/list-merge";
+import { listTitle } from "@stremlist/shared/manifest-catalogs";
 import { PROVIDERS } from "@stremlist/shared/providers";
 import type { ProviderId } from "@stremlist/shared/providers";
 import { ChevronDown, ExternalLink, Merge, Split, X } from "lucide-react";
-import { rowTitle } from "../lib/list-form";
 import type { ListFormRow } from "../lib/list-form";
 import { ConnectionsContext } from "../hooks/useCatalogPreview";
 import { describeSource } from "../lib/list-sources";
@@ -35,9 +35,6 @@ export interface MergeControls {
   onRemoveSource: (localId: string, index: number) => void;
   onSplitSource: (localId: string, index: number) => void;
 }
-
-const ICON_BUTTON =
-  "flex size-8 shrink-0 items-center justify-center rounded-full text-black/40 transition-[color,background-color,scale] duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40";
 
 /**
  * The Source lists of a List, and the control that merges another List
@@ -112,7 +109,7 @@ export default function MergedSources({
                 <div className="min-w-0 flex-1">
                   <p className="flex min-w-0 items-center gap-2 text-sm font-semibold">
                     <span className="truncate">{name}</span>
-                    {missing && <Badge variant="warning">Not connected</Badge>}
+                    {missing && <Badge>Not connected</Badge>}
                   </p>
                   <p className="flex min-w-0 items-center gap-1 text-xs text-black/50">
                     <span className="truncate">
@@ -147,7 +144,7 @@ export default function MergedSources({
                       ? "Move to its own list"
                       : "You have the maximum number of lists"
                   }
-                  className={cn(ICON_BUTTON, "hover:bg-black/5 hover:text-ink")}
+                  className="flex size-8 shrink-0 items-center justify-center rounded-full text-black/40 transition-[color,background-color,scale] duration-150 active:scale-[0.97] disabled:pointer-events-none disabled:opacity-40 hover:bg-black/5 hover:text-ink"
                 >
                   <Split className="size-4" />
                 </button>
@@ -210,7 +207,7 @@ export default function MergedSources({
                       provider={other.provider}
                       className="size-5"
                     />
-                    <span className="truncate">{rowTitle(other)}</span>
+                    <span className="truncate">{listTitle(other)}</span>
                     {count > 1 && (
                       <span className="ml-auto text-xs text-black/45 tabular-nums">
                         {count} lists

@@ -10,6 +10,18 @@ export function isPosterSource(value: unknown): value is PosterSource {
   return POSTER_SOURCES.some((source) => source === value);
 }
 
+/** The poster sources that Stremlist looks up by IMDb ID. */
+export const LOOKUP_POSTER_SOURCES = [
+  "tmdb",
+  "tvdb",
+] as const satisfies readonly PosterSource[];
+export type LookupPosterSource = (typeof LOOKUP_POSTER_SOURCES)[number];
+
+/** The source to look posters up on, or null when `source` needs no lookup. */
+export function posterLookup(source: PosterSource) {
+  return LOOKUP_POSTER_SOURCES.find((lookup) => lookup === source) ?? null;
+}
+
 /** The poster of a Title from each source that Stremlist knows. */
 export interface TitlePosters {
   /** The IMDb poster, or Cinemeta's when IMDb had none. */

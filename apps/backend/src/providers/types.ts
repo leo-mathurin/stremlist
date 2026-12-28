@@ -1,9 +1,5 @@
 import type { DisplayMode } from "@stremlist/shared/constants";
-import type {
-  ActionKind,
-  ConnectionSource,
-  ProviderId,
-} from "@stremlist/shared/providers";
+import type { ConnectionSource, ProviderId } from "@stremlist/shared/providers";
 import type { SourceProblemReason } from "@stremlist/shared/source-problems";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 
@@ -142,6 +138,14 @@ export class SourceUnavailableError extends Error {
   }
 }
 
+/** The Connection of a read that needs one. */
+export function requireConnection(ctx: ProviderContext, message: string) {
+  if (!ctx.connection) {
+    throw new SourceUnavailableError("needs_connection", message);
+  }
+  return ctx.connection;
+}
+
 /**
  * The Provider's shared request queue is long (Letterboxd): the read waits
  * its turn. The Source list is fine, so this is no failed refresh.
@@ -183,22 +187,16 @@ export class UnknownTitleError extends Error {
  * try gives the same result. The message tells the user why.
  */
 export class ActionRefusedError extends Error {
-  readonly provider: ProviderId;
-
-  constructor(provider: ProviderId, message: string) {
+  constructor(message: string) {
     super(message);
     this.name = "ActionRefusedError";
-    this.provider = provider;
   }
 }
 
 export class ConnectionExpiredError extends Error {
-  readonly provider: ProviderId;
-
   constructor(provider: ProviderId) {
     super(`The ${provider} connection expired; the user must connect again`);
     this.name = "ConnectionExpiredError";
-    this.provider = provider;
   }
 }
 
@@ -235,6 +233,9 @@ export interface ConnectionAccess {
   reportWorking(): Promise<void>;
 }
 
+/** The end of a Source list, by the order its entries were added in. */
+export type EntriesEnd = "oldest" | "newest";
+
 export interface ProviderContext {
   /** A user-requested refresh must revalidate cached public Provider pages. */
   forceRefresh?: boolean;
@@ -242,6 +243,13 @@ export interface ProviderContext {
   minFetchedAt?: number;
   /** Read only the first page in added_at order (asc or desc) when supported. */
   firstPage?: { reverse: boolean };
+  /**
+   * Called with the entries at one end of a Source list, in list order, when
+   * they are known before the rest.
+   */
+  onFirstEntries?: (entries: SourceEntry[], end: EntriesEnd) => void;
+  /** The end that `onFirstEntries` waits for; entries of the other are ignored. */
+  firstEnd?: EntriesEnd;
   /**
    * The Connection to read through, or null. Null for Accounts without a
    * Connection and for requests that come through a Legacy alias.
@@ -293,7 +301,6 @@ export function targetEpisodes(target: ActionTarget) {
 }
 
 export interface ProviderActions {
-  kinds: readonly ActionKind[];
   getWatchHistory?(
     connection: ConnectionAccess,
   ): Promise<Pick<Membership, "watched" | "watchedEpisodes">>;
@@ -316,6 +323,11 @@ export interface ResolverStrategy {
   name: string;
   /** Smaller batches bound paced lookups without splitting other strategies. */
   batchSize?: number;
+  /**
+   * Batches to run at once while someone waits for the read. All but the
+   * first run only with send slots that are free now.
+   */
+  parallelBatches?: number;
   /**
    * The Provider whose API this strategy calls, if any. The resolver skips
    * the strategy while that Provider's kill switch is on.

@@ -11,13 +11,11 @@ import {
   backend,
   baseRoutes,
   configuration,
-  dragSecondAboveFirst,
   holdToasts,
   imdbUser,
   legacyConfiguration,
   routeConfig,
   saveButton,
-  addImdbChart,
 } from "./config.fixture";
 import { isRecord } from "../helpers/json";
 
@@ -202,62 +200,41 @@ declare global {
 
 async function preparePage(
   browser: Browser,
-  start: { manual?: boolean; blockTabs?: boolean } = {},
+  start: { blockTabs?: boolean } = {},
 ) {
   await holdToasts(browser);
-  await browser.addInitScript(
-    ({ manual, manualKey, blockTabs }) => {
-      const page = window;
-      page.e2eTabs = [];
-      page.e2eClockOffset = 0;
-      page.e2eUpdates = { running: 0, most: 0 };
-      const send = window.fetch.bind(window);
-      window.fetch = async (input, init) => {
-        const url =
-          input instanceof Request
-            ? input.url
-            : new URL(input, location.href).href;
-        if (!url.endsWith("/stremio/update")) return send(input, init);
-        const updates = page.e2eUpdates;
-        updates.running++;
-        updates.most = Math.max(updates.most, updates.running);
-        try {
-          return await send(input, init);
-        } finally {
-          updates.running--;
-        }
-      };
-      const now = Date.now.bind(Date);
-      Date.now = () => now() + page.e2eClockOffset;
-      Object.defineProperty(window, "open", {
-        value: () => {
-          if (blockTabs) return null;
-          const tab = { location: { href: "" }, opener: window, close() {} };
-          page.e2eTabs.push(tab);
-          return tab;
-        },
-      });
-      if (manual) localStorage.setItem(manualKey, "1");
-    },
-    {
-      manual: !!start.manual,
-      manualKey: MANUAL_KEY,
-      blockTabs: !!start.blockTabs,
-    },
-  );
-}
-
-function browserStorage(browser: Browser) {
-  return browser.evaluate(() => {
-    const stored = new Map<string, string | null>();
-    for (const storage of [localStorage, sessionStorage]) {
-      for (let index = 0; index < storage.length; index++) {
-        const key = storage.key(index);
-        if (key !== null) stored.set(key, storage.getItem(key));
+  await browser.addInitScript((blockTabs) => {
+    const page = window;
+    page.e2eTabs = [];
+    page.e2eClockOffset = 0;
+    page.e2eUpdates = { running: 0, most: 0 };
+    const send = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url =
+        input instanceof Request
+          ? input.url
+          : new URL(input, location.href).href;
+      if (!url.endsWith("/stremio/update")) return send(input, init);
+      const updates = page.e2eUpdates;
+      updates.running++;
+      updates.most = Math.max(updates.most, updates.running);
+      try {
+        return await send(input, init);
+      } finally {
+        updates.running--;
       }
-    }
-    return JSON.stringify(Object.fromEntries(stored));
-  });
+    };
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + page.e2eClockOffset;
+    Object.defineProperty(window, "open", {
+      value: () => {
+        if (blockTabs) return null;
+        const tab = { location: { href: "" }, opener: window, close() {} };
+        page.e2eTabs.push(tab);
+        return tab;
+      },
+    });
+  }, !!start.blockTabs);
 }
 
 function setClock(browser: Browser, ms: number) {
@@ -356,7 +333,6 @@ test("a catalog save offers both ways, and linking Stremio updates the install",
     torrentio,
   ]);
   expect(stremio.linked).toBe(true);
-  expect(await browserStorage(browser)).not.toContain("stremio-connection");
 
   const writes = stremio.calls.filter((c) => c === "addonCollectionSet");
   await browser.reload();
@@ -520,80 +496,29 @@ test("with Stremio linked, a catalog save updates Stremio by itself", async ({
   expect(stremio.calls).not.toContain("create");
 });
 
-const second = {
-  ...configuration.lists[0],
-  id: "00000000-0000-4000-8000-000000000002",
-  sourceRef: "ls99123456",
-  catalogTitle: "Second catalog",
-  position: 1,
-};
+test("with Stremio linked, renaming a List updates Stremio once on save", async ({
+  app,
+  screen,
+  browser,
+}) => {
+  await preparePage(browser);
+  const stremio = await routeStremio(browser, { linked: true });
+  await openConfigure(app, screen);
+  await expect(screen.getByText(LINKED)).toBeVisible();
 
-const CATALOG_EDITS: {
-  name: string;
-  edit: (screen: Screen, browser: Browser) => Promise<void>;
-}[] = [
-  {
-    name: "renaming a List",
-    edit: async (screen) => {
-      await screen.getByRole("button", "Settings for Test catalog").tap();
-      await screen.getByLabel("Catalog title").first().fill("Renamed catalog");
-    },
-  },
-  {
-    name: "moving a List",
-    edit: (_, browser) => dragSecondAboveFirst(browser),
-  },
-  {
-    name: "adding a List",
-    edit: async (screen) => {
-      await addImdbChart(screen, /^Top 250 Movies/);
-    },
-  },
-  {
-    name: "removing a List",
-    edit: async (screen) => {
-      await screen.getByRole("button", "Remove Second catalog").tap();
-    },
-  },
-  {
-    name: "showing movies only",
-    edit: async (screen) => {
-      await screen.getByRole("button", "Settings for Test catalog").tap();
-      await screen.getByRole("radio", "Movies only").tap();
-    },
-  },
-];
-
-for (const { name, edit } of CATALOG_EDITS) {
-  test(`with Stremio linked, ${name} updates Stremio on save`, async ({
-    app,
-    screen,
-    browser,
-  }) => {
-    await browser.setViewport({ width: 1280, height: 1800 });
-    await preparePage(browser);
-    const stremio = await routeStremio(browser, {
-      linked: true,
-      config: { ...configuration, lists: [configuration.lists[0], second] },
-    });
-    await openConfigure(app, screen);
-    await expect(screen.getByText(LINKED)).toBeVisible();
-
-    await edit(screen, browser);
-    await expect(
-      screen.getByText("Stremio will update when you save."),
-    ).toBeVisible();
-    stremio.served = servedManifest;
-    await saveButton(screen).tap();
-    await expect(screen.getByText(UPDATED)).toBeVisible();
-    expect(stremlistEntry(stremio.collection)?.manifest).toEqual(
-      servedManifest,
-    );
-    expect(
-      stremio.calls.filter((c) => c === "addonCollectionSet"),
-    ).toHaveLength(1);
-  });
-}
+  await screen.getByRole("button", "Settings for Test catalog").tap();
+  await screen.getByLabel("Catalog title").first().fill("Renamed catalog");
+  await expect(
+    screen.getByText("Stremio will update when you save."),
+  ).toBeVisible();
+  stremio.served = servedManifest;
+  await saveButton(screen).tap();
+  await expect(screen.getByText(UPDATED)).toBeVisible();
+  expect(stremlistEntry(stremio.collection)?.manifest).toEqual(servedManifest);
+  expect(stremio.calls.filter((c) => c === "addonCollectionSet")).toHaveLength(
+    1,
+  );
+});
 
 test("an edit made during the save still lets Stremio get what was saved", async ({
   app,
@@ -601,10 +526,7 @@ test("an edit made during the save still lets Stremio get what was saved", async
   browser,
 }) => {
   await preparePage(browser);
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
   const stremio = await routeStremio(browser, { linked: true, gate });
   await openConfigure(app, screen);
   await expect(screen.getByText(LINKED)).toBeVisible();
@@ -643,10 +565,8 @@ test("a save made while Stremio updates becomes one more update", async ({
   await expect(screen.getByText(LINKED)).toBeVisible();
   expect(stremio.calls).toEqual(["update"]);
 
-  let release = () => {};
-  stremio.updateGate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+  stremio.updateGate = gate;
   const gated = Promise.withResolvers<void>();
   stremio.onGated = gated.resolve;
   await changeCatalogs(screen);

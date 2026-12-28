@@ -224,7 +224,7 @@ test(
 test(
   "a Legacy alias never previews through a Connection",
   { tags: ["local"] },
-  async ({ request }) => {
+  async () => {
     const accountId = await seedAccount({
       legacyImdbUserId: CATALOG_FIXTURE_USER,
     });
@@ -239,24 +239,6 @@ test(
         }),
       ).toEqual({ ok: false, reason: "needs_connection" });
     }
-
-    const malformed = await request.post(`${BACKEND_URL}/lists/preview`, {
-      data: { provider: "netflix", sourceRef: "x", sortOption: "title-asc" },
-    });
-    expect(malformed.status()).toBe(400);
-  },
-);
-
-test(
-  "an invalid Letterboxd reference is refused without a read",
-  { tags: ["local"] },
-  async () => {
-    expect(
-      await preview(api, {
-        provider: "letterboxd",
-        sourceRef: "someone/list/favorites",
-      }),
-    ).toEqual({ ok: false, reason: "not_found" });
   },
 );
 
@@ -340,10 +322,7 @@ test(
       unresolved: { count: 0, notCheckedYet: 0, entries: [] },
       withoutDetails: 0,
     };
-    let release = () => {};
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
+    const { promise: held, resolve: release } = Promise.withResolvers<void>();
     let previews = 0;
     await page.route(`${BACKEND_URL}/lists/preview`, async (route) => {
       if (route.request().method() !== "POST") {

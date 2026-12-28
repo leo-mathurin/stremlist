@@ -6,7 +6,6 @@ import {
   r2Unreadable,
   resetR2,
 } from "../../../test/helpers/r2.test-utils";
-import { resetSimklState } from "../../simkl";
 import { SIMKL_API } from "../../simkl/api";
 import type { Call } from "../oauth-harness";
 import {
@@ -73,7 +72,6 @@ export function resetSimklTest(server: SetupServer) {
   vi.stubEnv("SIMKL_CLIENT_ID", "client-123");
   vi.stubEnv("SIMKL_CLIENT_SECRET", "secret-456");
   resetR2();
-  resetSimklState();
   routes.clear();
   routes.set("GET /sync/activities", () =>
     activities({ all: "2026-10-01T10:00:00Z" }),

@@ -64,8 +64,8 @@ test(
 
 test(
   "newsletter retry keeps the email and accepts already-subscribed confirmation",
-  { tags: ["agent", "new-journeys"] },
-  async ({ app, agent, browser, screen }) => {
+  { tags: ["new-journeys"] },
+  async ({ app, browser, screen }) => {
     await holdToasts(browser);
     let attempts = 0;
     await browser.route(`${backend}/newsletter/subscribe`, async (route) => {
@@ -93,10 +93,7 @@ test(
       screen.getByText("Newsletter temporarily unavailable"),
     ).toBeVisible();
     await expect(email).toHaveValue("retry@example.test");
-    await agent.act(
-      "Retry the newsletter subscription using the email already in the form.",
-      { maxModelCalls: 4 },
-    );
+    await screen.getByRole("button", "Subscribe", { exact: true }).tap();
     await expect(screen.getByText(/You're already subscribed!/)).toBeVisible();
     await expect(
       screen.getByText("Newsletter temporarily unavailable"),
@@ -112,15 +109,12 @@ test("newsletter pending request blocks duplicate submissions", async ({
   screen,
 }) => {
   const started = Promise.withResolvers<void>();
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const gate = Promise.withResolvers<void>();
   let attempts = 0;
   await browser.route(`${backend}/newsletter/subscribe`, async (route) => {
     attempts++;
     started.resolve();
-    await gate;
+    await gate.promise;
     await route.fulfill({
       json: { success: true, message: "Fixture subscription saved" },
     });
@@ -134,7 +128,7 @@ test("newsletter pending request blocks duplicate submissions", async ({
     await started.promise;
     expect(attempts).toBe(1);
   } finally {
-    release();
+    gate.resolve();
   }
   await expect(screen.getByText("Fixture subscription saved")).toBeVisible();
   await expect(subscribe).toBeEnabled();

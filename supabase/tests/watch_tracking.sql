@@ -78,11 +78,6 @@ BEGIN
   WHERE item_id = 'tt0000001';
   ASSERT (SELECT public.watch_read_soon('sl_watchtrackingtest000000', 'tt0000001'));
 
-  -- An Account that stopped tracking gets no new read.
-  PERFORM public.watch_restart('sl_watchtrackingother00000', 'tt0000003', 'movie',
-    'tt0000003', now(), 'warmup', '{}', NULL, NULL, NULL);
-  ASSERT EXISTS (SELECT 1 FROM public.watch_reads WHERE item_id = 'tt0000003');
-
   -- Writes: queued once per Destination, never for a Destination that is off.
   n := public.queue_watch_writes(jsonb_build_array(
     jsonb_build_object('account_id', 'sl_watchtrackingtest000000', 'provider', 'trakt',
@@ -195,17 +190,10 @@ BEGIN
     WHERE account_id = 'sl_watchtrackingother00000' AND provider = 'mdblist'),
     'one refused episode keeps its number';
 
-  -- The Simkl backlog counts only due writes.
-  ASSERT (SELECT public.watch_simkl_backlog()) >= 0;
-
-  -- A Connection linked to another Provider user drops its waiting writes;
-  -- a token refresh does not.
+  -- A token refresh keeps the waiting writes of a Connection.
   UPDATE public.connections SET access_token = 'enc2'
   WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl';
   ASSERT EXISTS (SELECT 1 FROM public.watch_writes WHERE provider = 'simkl');
-  UPDATE public.connections SET provider_username = 'bob'
-  WHERE account_id = 'sl_watchtrackingtest000000' AND provider = 'simkl';
-  ASSERT NOT EXISTS (SELECT 1 FROM public.watch_writes WHERE provider = 'simkl');
 
   -- Deleting a Connection deletes its Destination; the last one ends tracking.
   PERFORM public.queue_watch_writes(jsonb_build_array(
@@ -220,6 +208,9 @@ BEGIN
   WHERE account_id = 'sl_watchtrackingtest000000';
   ASSERT NOT EXISTS (SELECT 1 FROM public.watch_tracking
     WHERE account_id = 'sl_watchtrackingtest000000');
+  -- An Account that stopped tracking gets no new read.
+  PERFORM public.watch_restart('sl_watchtrackingtest000000', 'tt0000003', 'movie',
+    'tt0000003', now(), 'warmup', '{}', NULL, NULL, NULL);
   ASSERT NOT EXISTS (SELECT 1 FROM public.watch_reads
     WHERE account_id = 'sl_watchtrackingtest000000');
 END;

@@ -1,7 +1,14 @@
-import { parseSourceLink } from "@stremlist/shared/providers";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 import { z } from "zod";
+import { onFakeClock } from "../../test/helpers/clock.test-utils";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { justwatchRecheckStrategy } from "../../titles/justwatch-lookup";
 import { justwatchProvider } from "../justwatch";
@@ -136,8 +143,16 @@ function requestBodies() {
 
 const ctx = { connection: null };
 
+let clock = Date.now();
+
 beforeEach(() => {
   requests = [];
+  clock += 60_000;
+  vi.useFakeTimers({ now: clock, toFake: ["Date"] });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("justwatchProvider.fetchSource", () => {
@@ -241,9 +256,8 @@ describe("justwatchProvider.fetchSource", () => {
       });
     });
 
-    const { entries, complete } = await justwatchProvider.fetchSource(
-      PUBLIC_LIST_ID,
-      ctx,
+    const { entries, complete } = await onFakeClock(() =>
+      justwatchProvider.fetchSource(PUBLIC_LIST_ID, ctx),
     );
 
     expect(entries).toHaveLength(2_000);
@@ -437,35 +451,5 @@ describe("JustWatch ID resolution", () => {
 
     expect(found.size).toBe(0);
     expect(requests).toEqual([]);
-  });
-});
-
-describe("JustWatch links", () => {
-  const uuid = "3f1c2a9e-7b4d-4e2a-9c1f-0a2b3c4d5e6f";
-
-  it.each([
-    [`https://www.justwatch.com/shared?id=tl-us-${uuid}`, `tl-us-${uuid}`],
-    [
-      `https://www.justwatch.com/fr/lists/my-lists?inner_tab=custom_lists&list_id=tl-us-${uuid}`,
-      `tl-us-${uuid}`,
-    ],
-    [
-      `https://www.justwatch.com/us/lists/public-lists?list_id=tl-pa-${uuid}`,
-      `tl-pa-${uuid}`,
-    ],
-    [`justwatch.com/shared?id=TL-US-${uuid.toUpperCase()}`, `tl-us-${uuid}`],
-    [`tl-us-${uuid}`, `tl-us-${uuid}`],
-  ])("parses %s", (link, ref) => {
-    expect(parseSourceLink(link)).toEqual({
-      provider: "justwatch",
-      sourceRef: ref,
-      kind: "list",
-    });
-  });
-
-  it("ignores JustWatch links without a list", () => {
-    expect(
-      parseSourceLink("https://www.justwatch.com/us/movie/inception"),
-    ).toBeNull();
   });
 });

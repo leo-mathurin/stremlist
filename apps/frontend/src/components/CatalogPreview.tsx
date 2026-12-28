@@ -37,8 +37,7 @@ import {
   countCatalogFilters,
 } from "@stremlist/shared/catalog-settings";
 import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
-import { DISPLAY_MODE_OPTIONS } from "@stremlist/shared/constants";
-import type { DisplayMode, TitleType } from "@stremlist/shared/constants";
+import type { DisplayMode } from "@stremlist/shared/constants";
 import { isMergedList, listSources } from "@stremlist/shared/list-merge";
 import { joinProviderLabels } from "@stremlist/shared/providers";
 import type { SourceId } from "@stremlist/shared/providers";
@@ -55,7 +54,7 @@ import { useCatalogTitles } from "@/hooks/useCatalogTitles";
 import { useNow } from "@/hooks/useNow";
 import { previewQueueMessage, queueProgress } from "@/lib/provider-queue";
 import type { QueueWait } from "@/lib/provider-queue";
-import { cn } from "@/lib/utils";
+import { cn, count } from "@/lib/utils";
 
 const UNRESOLVED_COLLAPSED = 5;
 const DIALOG_CHUNK = 60;
@@ -71,16 +70,6 @@ const TYPE_NOUNS = {
   series: { one: "TV show", other: "TV shows" },
 } as const;
 const OTHER_TYPE = { movie: "series", series: "movie" } as const;
-
-function count(value: number, one: string, other: string) {
-  return `${value.toLocaleString("en")} ${value === 1 ? one : other}`;
-}
-
-function showOnlyLabel(type: TitleType) {
-  const option = DISPLAY_MODE_OPTIONS.find((entry) => entry.value === type);
-  if (!option) throw new Error(`No Show option for ${type}.`);
-  return option.label;
-}
 
 function catalogLabel(row: CatalogPreviewRow) {
   const preset = CATALOG_PRESETS.find((entry) => entry.id === row.preset);
@@ -132,14 +121,17 @@ export default function CatalogPreview({
   const { state, retry } = useCatalogPreview({
     subject,
     accountKey,
+    posterSource,
     enabled: open && !unsavedNewTitles,
     stremioLinked: linked,
     refreshRevision,
+    firstTitles: posterSource === "imdb",
   });
   const [allTitlesOf, setAllTitlesOf] = useState<CatalogPreviewRow | null>(
     null,
   );
   const { displayMode, settings } = subjectCatalog(subject);
+  const partial = state.status === "ready" && state.partial === true;
   const watched =
     state.status === "ready" && settings.hideWatched
       ? state.preview.watched
@@ -161,10 +153,11 @@ export default function CatalogPreview({
           aria-live="polite"
           className="flex shrink-0 items-center gap-1.5 text-xs text-black/45 tabular-nums"
         >
-          {state.status === "ready" && state.updating && (
+          {state.status === "ready" && (state.updating || partial) && (
             <Loader2 className="size-3 animate-spin" aria-hidden="true" />
           )}
-          {state.status === "ready" && (
+          {partial && <span>Loading the rest</span>}
+          {state.status === "ready" && !partial && (
             <span>
               {!!state.preview.watched?.count &&
                 state.preview.catalogs.reduce(
@@ -216,7 +209,8 @@ export default function CatalogPreview({
             settings={settings}
             rpdbApiKey={rpdbApiKey}
             posterSource={posterSource}
-            onShowAll={state.updating ? null : setAllTitlesOf}
+            onShowAll={state.updating || partial ? null : setAllTitlesOf}
+            partial={partial}
           />
           {!!watched?.count && watchSummary}
         </div>
@@ -238,7 +232,11 @@ export default function CatalogPreview({
 }
 
 function isTemporaryProblem(reason: SourceProblemReason) {
-  return reason === "unavailable" || reason === "plex_server_unreachable";
+  return (
+    reason === "unavailable" ||
+    reason === "plex_server_unreachable" ||
+    reason === "rate_limited"
+  );
 }
 
 function problemMessage(source: SourceId, reason: SourceProblemReason) {
@@ -372,6 +370,7 @@ function PreviewBody({
   rpdbApiKey,
   posterSource,
   onShowAll,
+  partial,
 }: {
   preview: CatalogPreviewData;
   newTitles: boolean;
@@ -380,6 +379,7 @@ function PreviewBody({
   rpdbApiKey: string;
   posterSource: PosterSource;
   onShowAll: ((row: CatalogPreviewRow) => void) | null;
+  partial: boolean;
 }) {
   const shownType =
     displayMode === "split" || displayMode === "mixed" ? null : displayMode;
@@ -430,6 +430,7 @@ function PreviewBody({
             rpdbApiKey={rpdbApiKey}
             posterSource={posterSource}
             onShowAll={onShowAll && (() => onShowAll(row))}
+            partial={partial}
           />
         ))
       )}
@@ -446,7 +447,7 @@ function PreviewBody({
             )}{" "}
             {newTitles ? "detected" : "of this list"}{" "}
             {hiddenCount === 1 ? "does" : "do"} not show, because Show is set to{" "}
-            {showOnlyLabel(shownType)}.
+            {TYPE_LABELS[shownType]} only.
           </p>
         )}
 
@@ -483,6 +484,7 @@ function CatalogRow({
   rpdbApiKey,
   posterSource,
   onShowAll,
+  partial,
 }: {
   row: CatalogPreviewRow;
   newTitles: boolean;
@@ -491,6 +493,7 @@ function CatalogRow({
   rpdbApiKey: string;
   posterSource: PosterSource;
   onShowAll: (() => void) | null;
+  partial: boolean;
 }) {
   const headingId = useId();
   const more = row.total - row.titles.length;
@@ -505,7 +508,7 @@ function CatalogRow({
         id={headingId}
         className="flex flex-wrap items-baseline gap-x-2 text-xs font-semibold text-black/60 tabular-nums"
       >
-        {row.type === "mixed" && visible ? (
+        {row.type === "mixed" && visible && !partial ? (
           <>
             {row.preset && (
               <span>
@@ -523,13 +526,17 @@ function CatalogRow({
         ) : (
           <>
             {catalogLabel(row)}
-            <span className="font-normal text-black/45">
-              {count(row.total, "title", "titles")}
-            </span>
+            {!partial && (
+              <span className="font-normal text-black/45">
+                {count(row.total, "title", "titles")}
+              </span>
+            )}
           </>
         )}
       </h4>
-      {row.titles.length === 0 ? (
+      {row.titles.length === 0 && partial ? (
+        <PosterPlaceholders />
+      ) : row.titles.length === 0 ? (
         <p className="rounded-2xl border-2 border-dashed border-black/10 px-4 py-3 text-sm text-pretty text-black/55">
           {row.type === "mixed"
             ? filtered
@@ -544,7 +551,7 @@ function CatalogRow({
               : typeCounts[row.type] === 0
                 ? `This list has no ${nouns.other}, so this catalog stays empty in Stremio.${
                     typeCounts[OTHER_TYPE[row.type]] > 0
-                      ? ` Set Show to ${showOnlyLabel(OTHER_TYPE[row.type])} in Settings to remove it.`
+                      ? ` Set Show to ${TYPE_LABELS[OTHER_TYPE[row.type]]} only in Settings to remove it.`
                       : ""
                   }`
                 : filtered
@@ -610,7 +617,6 @@ function posterCandidates(
   return [
     ...new Set([
       choosePoster(title.id, posters, { posterSource, rpdbApiKey }),
-      choosePoster(title.id, posters, { posterSource }),
       title.poster,
     ]),
   ].filter((poster): poster is string => poster !== null);
@@ -740,6 +746,7 @@ function CatalogTitlesContent({
   const { titles, total, status, hasMore, loadMore } = useCatalogTitles({
     subject,
     accountKey,
+    posterSource,
     row,
   });
 
@@ -764,13 +771,11 @@ function CatalogTitlesContent({
 
   return (
     <>
-      <div className="flex items-start justify-between gap-3 border-b border-black/5 py-3 pr-12 pl-4 sm:pr-12 sm:pl-5">
-        <div className="min-w-0">
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription>
-            {catalogLabel(row)} · {count(total, "title", "titles")}
-          </DialogDescription>
-        </div>
+      <div className="border-b border-black/5 py-3 pr-12 pl-4 sm:pr-12 sm:pl-5">
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>
+          {catalogLabel(row)} · {count(total, "title", "titles")}
+        </DialogDescription>
       </div>
       <div
         ref={scroller}
@@ -956,7 +961,7 @@ function UnresolvedRow({ entry }: { entry: PreviewUnresolvedEntry }) {
 function WatchedPoster({ title }: { title: PreviewTitle }) {
   const [failed, setFailed] = useState(false);
   return (
-    <span className="flex aspect-[2/3] h-full shrink-0 items-center justify-center overflow-hidden rounded-sm bg-cloud ring-1 ring-black/10 ring-inset">
+    <span className="flex aspect-[2/3] h-12 shrink-0 items-center justify-center overflow-hidden rounded-sm bg-cloud ring-1 ring-black/10 ring-inset">
       {title.poster && !failed ? (
         <img
           src={title.poster}
@@ -1033,9 +1038,7 @@ function WatchSummary({
                     key={title.id}
                     className="flex min-w-0 items-center gap-2.5"
                   >
-                    <span className="h-12 shrink-0">
-                      <WatchedPoster title={title} />
-                    </span>
+                    <WatchedPoster title={title} />
                     <div className="min-w-0">
                       <p
                         className="line-clamp-2 text-xs leading-snug font-semibold text-ink"

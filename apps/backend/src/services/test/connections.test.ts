@@ -21,11 +21,15 @@ import {
   rpcCallsOf,
   rpcHandlers,
 } from "../../test/helpers/mock-supabase";
-import { oneSecondLater } from "../../test/helpers/clock.test-utils";
+import {
+  oneSecondLater,
+  onFakeClock,
+  untilSettled,
+} from "../../test/helpers/clock.test-utils";
 import { connectionRpcs } from "../../test/helpers/supabase/connection-rpcs";
 import { useBingersApp } from "../../test/helpers/bingers.test-utils";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
-import { decryptSecret, encryptSecret } from "../../lib/crypto";
+import { decryptSecret } from "../../lib/crypto";
 import { SIMKL_API } from "../../providers/simkl/api";
 import { TRAKT_AUTH } from "../../providers/trakt/api";
 import { ConnectionExpiredError } from "../../providers/types";
@@ -413,6 +417,7 @@ describe("getConnectionAccess", () => {
   });
 
   it("refreshes only once when two requests need a new token at the same time", async () => {
+    vi.useFakeTimers({ now: Date.now() });
     seedConnection(accountId, "trakt", {
       accessToken: "old",
       expiresAt: new Date(Date.now() + MINUTE),
@@ -455,30 +460,17 @@ describe("getConnectionAccess", () => {
     }
 
     await expect(firstToken).resolves.toBe("new");
-    await expect(secondToken).resolves.toBe("new");
+    if (!secondToken) throw new Error("The second caller never started");
+    await expect(untilSettled(secondToken)).resolves.toBe("new");
     expect(tokenRequests).toHaveLength(1);
     expect(rpcCallsOf("claim_connection_refresh")).toHaveLength(2);
-  });
-
-  it("waits for the other refresher's token when it does not get the lease", async () => {
-    seedConnection(accountId, "trakt", {
-      accessToken: "old",
-      expiresAt: new Date(Date.now() + MINUTE),
-    });
-    leaseTaken(() => {
-      connectionRow().access_token = encryptSecret("from-other-instance");
-      connectionRow().expires_at = inAnHour().toISOString();
-    });
-
-    await expect(accessToken()).resolves.toBe("from-other-instance");
-    expect(tokenRequests).toEqual([]);
   });
 
   it("keeps a database read failure distinct from an expired Connection while waiting for a refresh", async () => {
     seedConnection(accountId, "trakt", { expiresAt: ago() });
     leaseTaken(() => db.tableErrors.set("connections", "ECONNRESET"));
 
-    await expect(accessToken()).rejects.toMatchObject({
+    await expect(onFakeClock(() => accessToken())).rejects.toMatchObject({
       message: "ECONNRESET",
     });
     expect(connectionRow().needs_renewal_since).toBeNull();

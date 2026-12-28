@@ -16,11 +16,36 @@ The Mac, oracle-dev and tour each have the ChatGPT login for recording. If the l
 
 To check that production serves a merged pull request, run `bun run verify:production <PR number or merge SHA>`. It waits for CI and the deploy, stops at once when either fails, then compares the live version. Do not write your own polling loop: the deploy runs on the `chore(release)` commit, and a failed CI run on `main` never creates a deployment.
 
+# Code
+
+The lint gate (`bun run lint`, `bun run knip`) refuses code that is usual elsewhere. `bunx vp lint <file>` answers in a second. Write it this way from the first draft:
+
+- **Types:** let functions infer their return type. Narrow with a type guard or `?? fallback`; a narrowing `as`, `!`, `any` and `@ts-` comments fail.
+- **Comments:** only TSDoc (`/** */`) on an exported declaration. Put the reason for a change in the commit body.
+- **Tests:** real code with fixtures or MSW, without mocks, spies or fixed sleeps. Files end in `.test.ts`, in the `test/` folder beside the code.
+- **Exports:** knip refuses an export that only its own file uses, so add the export with its first importer.
+
+# Commits
+
+- Wrap **every** line of the commit body at 100 characters, the `Changelog: ` prefix included. commitlint checks this last, after the slow checks.
+- The hooks are the gate. When one fails or a tool is missing, fix the cause and commit again. If you cannot, leave the change uncommitted and report the hook's message: a commit that skipped a hook is not a delivery.
+- Check that the commit exists (`git log -1`) before you push.
+- Some jobs are not required checks (toolkit E2E, Database), and E2E does not run again on `main`. Merge only after every job of the pull request has finished green, not only the required ones.
+
+# Shared machine
+
+Other sessions run in sibling worktrees with the same ports and process names.
+
+- Stop a process by its PID, after `ss -ltnp` or `lsof -i` and its working directory show that it is yours. `pkill -f` also matches your own shell.
+- `apps/backend/.env` points to the production database. Start the app with `bun run dev:local`: it runs an isolated Supabase and cache for this worktree.
+- The Supabase project `stremlist` (ports 54321 and 54322) can belong to another session. When it already runs and you did not start it, leave it as it is, and start your own copy with `supabase start --workdir <dir>`, with another `project_id` and other ports.
+- Give a migration the current UTC time to the second as its version. After a rebase, `bun run test:tooling` finds two migrations with the same version.
+
 # Changelog
 
 Each release adds one entry to `apps/frontend/src/content/changelog.json`. The CI `version-bump` job writes it: one line for each `feat`, `fix` and `perf` commit of the merge, taken from the commit subject. Users read these lines on `/changelog`, so do not add release entries by hand.
 
-- When the subject does not tell a user what changed, add a `Changelog: <sentence for users>` line to the commit body. It replaces the subject. Keep each line below 100 characters. Start a continuation line with two spaces.
+- When the subject does not tell a user what changed, add a `Changelog: <sentence for users>` line to the commit body. It replaces the subject. Start a continuation line with two spaces.
 - When users cannot see the change, add `Changelog: skip` to the commit body. A release with no line left is omitted from `changelog.json`.
 - To correct a published entry, edit the JSON file in a pull request.
 

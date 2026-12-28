@@ -377,26 +377,6 @@ check marks on E01 and E02 all matched the cloud. Traps:
 - Stremio's own Trakt scrobble can disagree with the native state (close at
   98%: native watched, Trakt only paused).
 
-### 3. Android TV
-
-No events. Cloud pushes every 90 s during playback and at once on Back, Home
-and manual episode marks; a force-stop loses the last up to 90 s, including a
-watched crossing. Recommended fallback: `datastoreMeta` polling per Account
-(see T2).
-
-### 4. Stremio's Trakt integration
-
-Detectable from `getUser.trakt` (at once) and from the collection addon
-`org.trakt.<id>` (after a client reload). Stremio's scrobble made one history
-entry at a natural end, and none when the player closed before the end. The
-duplicate question for a Stremlist write is unverified.
-
-### 5. Simkl limit
-
-Not answered (no second user). With one user: limit header 500, shared by GET
-and POST, only on user-token requests, not reset within 59 minutes, no 429 at
-4 POST/s.
-
 ### 6. Inputs for the load simulation
 
 | API                            | Measured                                                                                                 | Limit signals seen                                                                    | Not measured                                                        |

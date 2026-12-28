@@ -1,19 +1,13 @@
 import { useId } from "react";
 import { ArrowDown, ArrowUp, ExternalLink } from "lucide-react";
 import { joinProviderLabels, PROVIDERS } from "@stremlist/shared/providers";
-import type { ActionKind, ProviderId } from "@stremlist/shared/providers";
-import { ADDON_MANAGER_URL } from "@/lib/list-sources";
+import type { ProviderId } from "@stremlist/shared/providers";
+import { SITE } from "@/content/site";
 import { ACTION_PROVIDERS } from "@/lib/provider-groups";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ProviderMark } from "./brand";
-
-const ACTION_LABELS: Record<ActionKind, string> = {
-  watchlist: "watchlist",
-  watched: "watched",
-  rating: "rating",
-};
 
 /**
  * Actions settings (ADR 0003): off by default, then an ordered choice of the
@@ -112,9 +106,7 @@ export default function ActionsSettings({
                           {PROVIDERS[provider].label}
                         </span>
                         <span className="block truncate text-xs text-black/50">
-                          {PROVIDERS[provider].actions
-                            .map((kind) => ACTION_LABELS[kind])
-                            .join(", ")}
+                          {PROVIDERS[provider].actions.join(", ")}
                         </span>
                       </label>
                       <div className="flex shrink-0 gap-0.5">
@@ -152,7 +144,7 @@ export default function ActionsSettings({
               addons go last. To see Actions at the top, move Stremlist just
               after Cinemeta with{" "}
               <a
-                href={ADDON_MANAGER_URL}
+                href={SITE.addonManager}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-0.5 font-semibold text-stremlist hover:underline"

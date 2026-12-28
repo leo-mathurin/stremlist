@@ -58,7 +58,7 @@ describe("providerFetch", () => {
     try {
       await expect(
         providerFetch("https://api.example.test/items", {
-          timeoutMs: 250,
+          timeoutMs: 10,
           signal: AbortSignal.timeout(60_000),
         }),
       ).rejects.toMatchObject({ name: "TimeoutError" });

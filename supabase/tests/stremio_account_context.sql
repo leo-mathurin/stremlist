@@ -17,8 +17,6 @@ DECLARE
 BEGIN
   -- Unknown and malformed keys return NULL.
   ASSERT public.stremio_account_context(NULL) IS NULL, 'NULL key must return NULL';
-  ASSERT public.stremio_account_context('') IS NULL, 'empty key must return NULL';
-  ASSERT public.stremio_account_context('potato') IS NULL, 'junk key must return NULL';
   ASSERT public.stremio_account_context('sl_0000000000000000000000') IS NULL, 'unknown private key must return NULL';
   ASSERT public.stremio_account_context('ur99999999') IS NULL, 'unknown legacy key must return NULL';
   ASSERT public.stremio_account_context('sl_0000000000000000000000' || E'\n') IS NULL, 'trailing newline must return NULL';

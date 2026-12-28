@@ -1,16 +1,12 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 
-@custom-variant dark (&:is(.dark *));
-
 :root {
   --edge-top-background: var(--color-paper);
   --edge-bottom-background: var(--color-paper);
   --radius: 0.625rem;
   --background: oklch(1 0 0);
   --foreground: oklch(0.145 0 0);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.145 0 0);
   --popover: oklch(1 0 0);
   --popover-foreground: oklch(0.145 0 0);
   /* The brand yellow is the primary action and focus color. */
@@ -32,8 +28,6 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
   --color-primary: var(--primary);
@@ -56,14 +50,10 @@
 }
 
 /* Brand tokens, defined in @theme (not inline) so Tailwind generates
-   bg-brand, text-ink, bg-paper, etc. utility classes. The yellow started as
-   IMDb's and is now Stremlist's accent; `imdb` stays as an alias for the
-   components that still use it. */
+   bg-brand, text-ink, bg-paper, etc. utility classes. */
 @theme {
   --color-brand: #f5c518;
   --color-brand-dark: #e0b015;
-  --color-imdb: var(--color-brand);
-  --color-imdb-dark: var(--color-brand-dark);
   --color-stremlist: #0d8aee;
   --color-ink: #141414;
   --color-paper: #f0f0f0;

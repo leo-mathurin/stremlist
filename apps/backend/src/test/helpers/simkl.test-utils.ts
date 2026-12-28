@@ -1,7 +1,7 @@
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { http, HttpResponse } from "msw";
 import { vi } from "vite-plus/test";
-import { unexpectedRequest } from "./msw.test-utils";
+import { statusAnswer, unexpectedRequest } from "./msw.test-utils";
 
 export const SIMKL_CDN = "https://data.simkl.in/discover";
 export const SIMKL_API = "https://api.simkl.com";
@@ -68,11 +68,6 @@ export class FakeSimkl {
     http.all(`${SIMKL_API}/*`, ({ request }) => this.answerApi(request)),
   ];
 
-  /** The MSW handler of the chart CDN only. */
-  get handler() {
-    return this.handlers[0];
-  }
-
   reset() {
     this.trending.clear();
     this.api.clear();
@@ -121,9 +116,7 @@ export class FakeSimkl {
         `FakeSimkl serves no ${request.method} API answer here`,
       );
     }
-    return answer.body === undefined
-      ? new HttpResponse(null, { status: answer.status })
-      : HttpResponse.json(answer.body, { status: answer.status });
+    return statusAnswer(answer);
   }
 
   /** The requests of one CDN file. */

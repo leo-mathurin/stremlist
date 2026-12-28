@@ -17,12 +17,12 @@ bun run test:toolkit:replay
 # One-time login, then record changed AI goals locally
 bun run --cwd apps/e2e e2e login openai --device
 bun run test:toolkit:record
-# Or use the workstation's subscription session:
-e2e-chatgpt-session bun run test:toolkit:record
 ```
 
-The toolkit starts Vite on `127.0.0.1:4311`; requests to `127.0.0.1:4314`
-are intercepted. Configuration lives in `e2e.config.ts`, journeys in `toolkit/`,
+The toolkit builds the frontend into `.e2e/app` and serves it on
+`127.0.0.1:4311`. The Vite dev server sends each module separately, which makes
+every page load slower. Requests to `127.0.0.1:4314` are intercepted.
+Configuration lives in `e2e.config.ts`, journeys in `toolkit/`,
 and shared routes/fixtures in `toolkit/config.fixture.ts`. Interception verifies
 UI behavior and requests; Integration verifies handlers and storage.
 

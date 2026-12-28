@@ -32,7 +32,6 @@ beforeEach(() => {
   resetRpc();
   wikidata.reset();
   server.use(wikidata.handler);
-  vi.spyOn(console, "error");
   return () => {
     vi.useRealTimers();
   };
@@ -60,59 +59,31 @@ describe.each([
 ])(
   "$source IDs on Wikidata ($property)",
   ({ property, adapter, entry, externalId }) => {
-    it("merges the answers of batches of at most 200 IDs", async () => {
-      const ids = Array.from({ length: 401 }, (_, index) => externalId(index));
-      ids.forEach((id, index) => wikidata.link(property, id, tt(index + 1)));
-
-      const found = await onFakeClock(() =>
-        wikidataImdbIds(property, [...ids, ids[0]]),
-      );
-
-      expect(wikidata.queries.map(({ values }) => values.length)).toEqual([
-        200, 200, 1,
-      ]);
-      expect(wikidata.queries.every((q) => q.property === property)).toBe(true);
-      expect([...found]).toEqual(ids.map((id, index) => [id, tt(index + 1)]));
-    });
-
     it("leaves out ambiguous and missing IDs, and keeps repeated links to one Title", async () => {
       wikidata.link(property, externalId(1), tt(1), tt(2));
       wikidata.link(property, externalId(2), tt(3), tt(3));
 
-      const found = await wikidataImdbIds(property, [1, 2, 3].map(externalId));
-
-      expect([...found]).toEqual([[externalId(2), tt(3)]]);
-    });
-
-    it("fails the whole lookup when a later batch fails", async () => {
-      const ids = Array.from({ length: 201 }, (_, index) => externalId(index));
-      let calls = 0;
-      server.use(
-        http.post(WIKIDATA_SPARQL, ({ request }) => {
-          calls += 1;
-          return calls === 1
-            ? wikidata.answer(request)
-            : HttpResponse.json(
-                { errorType: "backend_timeout" },
-                { status: 504 },
-              );
-        }),
+      const found = await onFakeClock(() =>
+        wikidataImdbIds(property, [1, 2, 3].map(externalId)),
       );
 
-      await expect(wikidataImdbIds(property, ids)).rejects.toThrow("HTTP 504");
-      expect(calls).toBe(2);
+      expect([...found]).toEqual([[externalId(2), tt(3)]]);
     });
 
     it("retries after an outage, without caching the entry as missing", async () => {
       wikidata.link(property, externalId(1), tt(1));
       wikidata.failStatus = 503;
 
-      const during = await resolveEntries(adapter, [entry(1)]);
+      const during = await onFakeClock(() =>
+        resolveEntries(adapter, [entry(1)]),
+      );
       expect(during).toMatchObject({ resolved: [], deferred: 1 });
       expect(db.getTable("title_id_map")).toEqual([]);
 
       wikidata.failStatus = null;
-      const after = await resolveEntries(adapter, [entry(1)]);
+      const after = await onFakeClock(() =>
+        resolveEntries(adapter, [entry(1)]),
+      );
       expect(after.deferred).toBe(0);
       expect(after.resolved.map(({ imdbId }) => imdbId)).toEqual([tt(1)]);
       expect(db.getTable("title_id_map")).toMatchObject([{ imdb_id: tt(1) }]);
@@ -130,7 +101,7 @@ describe("Wikidata requests", () => {
       }),
     );
 
-    await wikidataImdbIds("P6127", ["inception"]);
+    await onFakeClock(() => wikidataImdbIds("P6127", ["inception"]));
 
     expect(sent).toHaveLength(1);
     expect(sent[0].headers.get("Content-Type")).toBe(

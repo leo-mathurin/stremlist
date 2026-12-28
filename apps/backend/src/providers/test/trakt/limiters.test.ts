@@ -99,3 +99,26 @@ describe("Trakt limiters per user", () => {
     expect(Date.now()).toBeGreaterThanOrEqual(start + 1000);
   });
 });
+
+describe("Trakt reads without a Connection", () => {
+  it("sends the reads of many lists at once, and at most 450 in 5 minutes", async () => {
+    route("GET /movies/trending", json([]));
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    const start = Date.now();
+    const sentAt: number[] = [];
+    const reads = Array.from({ length: 460 }, () =>
+      traktGetJson("/movies/trending", null).then(() =>
+        sentAt.push(Date.now() - start),
+      ),
+    );
+
+    await Promise.all(reads.slice(0, 150));
+    expect(sentAt.every((at) => at === 0)).toBe(true);
+    await untilSettled(Promise.all(reads));
+
+    expect(calls).toHaveLength(460);
+    expect(sentAt[150]).toBeGreaterThanOrEqual(1000);
+    expect(sentAt[151]).toBeLessThan(3000);
+    expect(sentAt[450]).toBeGreaterThanOrEqual(5 * 60_000);
+  });
+});

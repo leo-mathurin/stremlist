@@ -75,7 +75,8 @@ creates or reuses an isolated stack in `.dev.local`, applies pending migrations,
 and starts a local S3-compatible cache. The backend receives the local connection
 settings for that process; `.env` is not rewritten. Provider credentials still
 come from `apps/backend/.env`. Stop an existing `bun dev` before switching modes.
-The containers and their data remain available after you stop the dev servers.
+The containers stop with the dev servers, and their data is kept for the next
+start. `.dev.local/cleanup.log` shows the last stop.
 
 Use the printed URLs or `bunx portless list`: worktrees add a branch prefix and
 proxy ports can vary. The browser calls `/api` on the frontend origin; Vite
@@ -115,7 +116,8 @@ sops decrypt apps/frontend/.env.enc > apps/frontend/.env
 Do not commit the decrypted `.env` files.
 
 `apps/backend/.env.production.enc` keeps the production
-`CONNECTION_ENCRYPTION_KEY`, which Vercel cannot show. See
+`CONNECTION_ENCRYPTION_KEY`, which Vercel cannot show. It needs other SOPS
+flags. See
 [Production deploy](docs/production-deploy.md#connection-encryption-key).
 
 ## Build and Quality Commands
@@ -245,7 +247,7 @@ supabase start
 bun run generate:types
 ```
 
-This writes `packages/shared/src/database.types.ts` and formats it with Oxfmt. Do not edit that file by hand. The Database job in CI runs the same command on a fresh local stack and fails when the committed file is different. CI uses the Supabase CLI version that `.github/actions/setup/action.yml` pins. Another CLI version can give a different result.
+This writes `packages/shared/src/database.types.ts` and formats it with Oxfmt. Do not edit that file by hand. The Database job in CI runs the same command on a fresh local stack and fails when the committed file is different. Another CLI version can give a different result, so the command always uses the version that `.github/actions/setup/action.yml` pins, through `bunx` when your own CLI is different.
 
 Code imports the schema from `@stremlist/shared/database`. That module adds what the generator cannot know, for example SQL function arguments that accept `NULL`.
 

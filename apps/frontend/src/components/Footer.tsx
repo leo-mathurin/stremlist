@@ -1,17 +1,14 @@
 import { SITE } from "../content/site";
 import { Link } from "react-router";
+import { preloadChangelog, preloadTerms } from "../lib/pages";
 import NewsletterForm from "./NewsletterForm";
 import { Button } from "@/components/ui/button";
 
 const NAV_LINKS = [
-  { label: "Terms", to: "/terms", internal: true },
-  { label: "Changelog", to: "/changelog", internal: true },
-  {
-    label: "Source code",
-    to: SITE.repository,
-    internal: false,
-  },
-  { label: "Contact", to: `mailto:${SITE.contact}`, internal: false },
+  { label: "Terms", to: "/terms", preload: preloadTerms },
+  { label: "Changelog", to: "/changelog", preload: preloadChangelog },
+  { label: "Source code", to: SITE.repository },
+  { label: "Contact", to: `mailto:${SITE.contact}` },
 ];
 
 const COPYRIGHT_YEAR = new Date().getFullYear();
@@ -29,8 +26,14 @@ export default function Footer() {
                 <span className="text-black/20 select-none mx-2">·</span>
               )}
               <Button variant="link-muted" size="inline" asChild>
-                {link.internal ? (
-                  <Link to={link.to}>{link.label}</Link>
+                {link.preload ? (
+                  <Link
+                    to={link.to}
+                    onPointerEnter={link.preload}
+                    onFocus={link.preload}
+                  >
+                    {link.label}
+                  </Link>
                 ) : (
                   <a
                     href={link.to}
@@ -73,11 +76,12 @@ export default function Footer() {
               width={250}
               height={30}
               className="scheme-normal"
+              loading="lazy"
             />
           </div>
         </div>
 
-        <p className="text-xs text-black/40">
+        <p className="text-xs text-black/40" suppressHydrationWarning>
           © {COPYRIGHT_YEAR} Stremlist. Not affiliated with Stremio, IMDb or any
           other list service. Logos are trademarks of their owners. IMDb and all
           related logos are trademarks of IMDb.com, Inc. or its affiliates.

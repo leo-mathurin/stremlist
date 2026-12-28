@@ -1,0 +1,1 @@
+This branch adds a migration and a SQL test. Run `supabase/tests/pinned_lists.sql` and `supabase/tests/account_writes.sql` against a local database that has the migrations of this branch, and tell me if both pass.

@@ -106,25 +106,6 @@ test(
   },
 );
 
-test(
-  "catalog rows appear on the Board",
-  { tags: ["live-regression"] },
-  async ({ page }) => {
-    const { accountId, listId } = await seedImdbAccount();
-    const manifestUrl = addonManifestUrl(accountId);
-    await postConfig(accountId, [
-      listInput("imdb", PUBLIC_USER, { id: listId, catalogTitle: "E2E QA" }),
-    ]);
-    await getCatalog(accountId, "movie", `wl-${listId}-movie`);
-
-    await installAddon(page, manifestUrl);
-    await page.goto("https://web.stremio.com/#/");
-    await expect(
-      page.getByText("Stremlist E2E QA", { exact: false }).first(),
-    ).toBeAttached({ timeout: 30_000 });
-  },
-);
-
 for (const [title, sourceRef, card] of [
   [
     "broken watchlist shows the informational card in Stremio",

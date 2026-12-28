@@ -1,5 +1,6 @@
 import type { Json } from "@stremlist/shared/database";
 import { METADATA_LANGUAGES } from "@stremlist/shared/metadata-language";
+import { POSTER_SOURCES } from "@stremlist/shared/poster";
 import type {
   StremioCatalogMeta,
   StremioManifest,
@@ -53,6 +54,16 @@ export const json: z.ZodType<Json> = z.lazy(() => jsonObject.nullable());
 export const errorBody = z.object({ error: z.string() }).loose();
 
 export const accountIdBody = z.object({ accountId: z.string() }).loose();
+
+/** What a read answers while it waits in the Letterboxd queue. */
+export const queuedBody = z.object({
+  ok: z.literal(false),
+  reason: z.literal("queued"),
+  provider: z.literal("letterboxd"),
+  waitMs: z.number(),
+  retryMs: z.number(),
+  ticket: z.string(),
+});
 
 const titleType = z.enum(["movie", "series"]);
 
@@ -140,13 +151,11 @@ export const stremioManifest = z
             key: z.string(),
             type: z.enum(["select", "text", "password", "checkbox"]),
             title: z.string(),
-            options: z.array(z.string()).optional(),
             default: z.string().optional(),
           })
           .loose(),
       )
       .optional(),
-    selfUrl: z.string().optional(),
   })
   .loose() satisfies z.ZodType<StremioManifest>;
 
@@ -157,16 +166,7 @@ export const streamsBody = z
         .object({
           name: z.string(),
           title: z.string().optional(),
-          description: z.string().optional(),
           externalUrl: z.string().optional(),
-          url: z.string().optional(),
-          behaviorHints: z
-            .object({
-              notWebReady: z.boolean().optional(),
-              bingeGroup: z.string().optional(),
-            })
-            .loose()
-            .optional(),
         })
         .loose() satisfies z.ZodType<StremioStream>,
     ),
@@ -191,7 +191,7 @@ export const configBody = z
     access: z.enum(["private", "legacy"]),
     accountId: z.string().nullable(),
     rpdbApiKey: z.string().nullable(),
-    posterSource: z.enum(["imdb", "tmdb", "rpdb"]).optional(),
+    posterSource: z.enum(POSTER_SOURCES).optional(),
     metadataLanguage: z.enum(METADATA_LANGUAGES).optional(),
     catalogNamePrefix: z.boolean().optional(),
     lists: z.array(configList),

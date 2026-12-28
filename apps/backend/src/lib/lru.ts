@@ -63,10 +63,6 @@ export class LruCache<K extends {}, V> {
     });
   }
 
-  get size() {
-    return this.cache.size;
-  }
-
   /** The total weight of the entries kept now. */
   get weight() {
     return this.cache.calculatedSize;
