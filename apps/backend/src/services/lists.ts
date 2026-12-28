@@ -60,8 +60,14 @@ import { forgetConnectionObjects } from "./actions";
 import { CATALOG_PAGE_SIZE, LARGE_CATALOG_SIZE } from "./catalog-pages";
 import type { CatalogSort } from "./catalog-sort";
 import { sortCatalog } from "./catalog-sort";
-import type { KnownAuthorizations } from "./connection-identity";
-import { readCurrentConnection } from "./connection-identity";
+import type {
+  ConnectionIdentity,
+  KnownAuthorizations,
+} from "./connection-identity";
+import {
+  isCurrentConnection,
+  readCurrentConnection,
+} from "./connection-identity";
 import { deleteConnection, getConnectionAccess } from "./connections";
 import type { OwnedConnectionAccess } from "./connections";
 import { recordSynchronization } from "./detections";
@@ -263,6 +269,7 @@ interface FreshList {
   generation: string | null;
   interrupted: boolean;
   ticket: string | null;
+  connection: ConnectionIdentity | null;
 }
 
 type PreparedList = FreshList & {
@@ -715,7 +722,11 @@ async function readAndCacheList(
   const { data, deferred } = built;
   const cachedAt = new Date();
   const interrupted = built.snapshot.interrupted === true;
-  const resume = { interrupted, ticket: queue.ticket };
+  const resume = {
+    interrupted,
+    ticket: queue.ticket,
+    connection: connection?.identity ?? null,
+  };
   if (signal.aborted) return { data, cachedAt, generation: null, ...resume };
   read.onSourceRead?.({
     kind: "built",
@@ -1423,13 +1434,14 @@ async function loadSourceCatalog(
       !prefetched &&
       !revalidateSource &&
       isPublicReadInFlight(source.provider, source.sourceRef);
-    const refresh = refreshList({
+    const interactive: SourceRead = {
       ...read,
       priority: "interactive",
       revalidateSource,
       missingManifest,
       prefetched,
-    });
+    };
+    let refresh = refreshList(interactive);
     const shared = refresh.joined || sharedPublic || sharedFirstPage;
     const cacheState = servable || explicitlyInvalidated ? "expired" : "cold";
     const cacheDetail: CatalogCacheDetail = explicitlyInvalidated
@@ -1472,7 +1484,16 @@ async function loadSourceCatalog(
       finishInBackground(read, refresh);
       return { ...expired, readAt: null, stale: true };
     }
-    const fresh: PreparedList = await ready;
+    let fresh: PreparedList = await ready;
+    while (
+      refresh.joined &&
+      fresh.connection &&
+      !(await isCurrentConnection(fresh.connection))
+    ) {
+      refresh = refreshList(interactive);
+      if (queued) continueInBackground(read, refresh);
+      fresh = await (read.onPublishing ? refresh.prepared : refresh.promise);
+    }
     report({
       provider: source.provider,
       cache: cacheState,
