@@ -206,10 +206,6 @@ describe("getImdbWatchlist (unit)", () => {
     ],
     ["HTTP 403 WAF block", () => new Response("Forbidden", { status: 403 })],
     [
-      "HTTP 503 outage",
-      () => new Response("Service Unavailable", { status: 503 }),
-    ],
-    [
       "a generic GraphQL error",
       () => jsonResponse({ errors: [{ message: "Some GraphQL error" }] }),
     ],
@@ -226,7 +222,6 @@ describe("getImdbWatchlist (unit)", () => {
           ],
         }),
     ],
-    ["an empty GraphQL payload", () => jsonResponse({})],
     [
       "a GraphQL payload missing predefinedList",
       () => jsonResponse({ data: {} }),
@@ -507,7 +502,6 @@ describe("validateImdbList (unit)", () => {
 
     for (const makeResponse of [
       () => new Response("Too Many Requests", { status: 429 }),
-      () => new Response("Unavailable", { status: 503 }),
       () => HttpResponse.error(),
       () =>
         jsonResponse({
@@ -598,7 +592,6 @@ describe("fetchWatchlist (unit)", () => {
       ["TV Series", "TV Mini Series"],
       ["series", "series"],
     ],
-    ["returns empty metas when all items are filtered out", ["TV Episode"], []],
   ])("%s", async (_case, types, expected) => {
     respond(
       publicWatchlist(

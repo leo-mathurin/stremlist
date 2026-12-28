@@ -1163,7 +1163,6 @@ describe("listMdblistUserSources", () => {
   });
 
   it("still offers the other lists when liked lists and recommendations fail", async () => {
-    vi.spyOn(console, "error");
     handler = (url) => {
       if (url.pathname === "/lists/user") return Response.json([ownList]);
       if (
