@@ -190,9 +190,8 @@ export function scheduleMembershipRefresh(
         memoryMembership.delete(key);
       }
     } catch (error) {
-      if (!(error instanceof ConnectionReplacedError)) {
-        failedRefreshes.set(key, true);
-      }
+      if (error instanceof ConnectionReplacedError) return;
+      failedRefreshes.set(key, true);
       console.error(
         `Refreshing ${provider} membership for ${accountId} failed, next try in ${REFRESH_COOLDOWN_MS / 60_000} minutes:`,
         error instanceof Error ? error.message : error,

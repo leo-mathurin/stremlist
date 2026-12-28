@@ -370,8 +370,16 @@ async function refreshUnderLease(connection: StoredConnection) {
           latest.redirectUri,
         );
       } catch (refreshError) {
-        if (refreshError instanceof ConnectionExpiredError)
+        if (refreshError instanceof ConnectionExpiredError) {
           await setNeedsRenewal(latest, true);
+          const current = await readConnection(accountId, provider);
+          if (
+            current &&
+            current.authorizationVersion !== latest.authorizationVersion
+          ) {
+            return current;
+          }
+        }
         throw refreshError;
       }
       const sealedToken = await updateTokens(latest, leaseToken, tokens);

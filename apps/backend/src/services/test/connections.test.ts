@@ -409,6 +409,18 @@ describe("getConnectionAccess", () => {
     expect(connectionRow().provider_username).toBe("other");
   });
 
+  it("reports a replaced account when the Provider refuses the old refresh token", async () => {
+    seedConnection(accountId, "trakt", { expiresAt: ago() });
+    answerRefresh(async () => {
+      await save("reconnected", {}, "other");
+      return HttpResponse.json({ error: "invalid_grant" }, { status: 400 });
+    });
+
+    await expect(accessToken()).rejects.toBeInstanceOf(ConnectionReplacedError);
+    await expect(accessToken()).resolves.toBe("reconnected");
+    expect(connectionRow().needs_renewal_since ?? null).toBeNull();
+  });
+
   it("keeps the old refresh token when the Provider does not rotate it", async () => {
     seedConnection(accountId, "simkl", {
       refreshToken: "kept",

@@ -793,6 +793,22 @@ describe("getListCatalog", () => {
       });
     });
 
+    it("keeps the new copy fresh when a refresh of the replaced account ends late", async () => {
+      const { read, answer } = traktRead(2 * HOUR);
+      await expect(read()).resolves.toEqual({ metas: [MOVIE], stale: true });
+
+      const [{ account_id }] = db.getTable("connections");
+      db.tables.connections = [];
+      seedConnection(String(account_id), "trakt", { username: "sam" });
+      cache.seed(LIST_ID, [NEW]);
+      answer.resolve();
+      await background.settle();
+
+      expect(cache.get(LIST_ID)?.cachedAt.getTime()).toBeGreaterThan(0);
+      await expect(read()).resolves.toEqual({ metas: [NEW] });
+      expect(trakt.requestsOf("/users/me/watchlist")).toHaveLength(1);
+    });
+
     it("keeps serving the copy without a long wait while the Provider is down", async () => {
       const { read, answer } = traktRead(2 * HOUR);
       trakt.fail("/users/me/watchlist", 503);
