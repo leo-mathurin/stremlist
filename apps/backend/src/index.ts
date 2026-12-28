@@ -16,7 +16,7 @@ import watch from "./routes/watch";
 
 const app = new Hono();
 
-app.use("*", cors({ origin: "*" }));
+app.use("*", cors({ origin: "*", maxAge: 7200 }));
 app.use("*", logger(logRequest));
 
 app.route("", api);
