@@ -5,6 +5,7 @@ interface ForeignJoin {
   column: string;
   target: string;
   targetColumn: string;
+  shared?: string[];
   many?: boolean;
 }
 
@@ -41,6 +42,39 @@ const FOREIGN_JOINS = new Map<string, Map<string, ForeignJoin>>([
           column: "id",
           target: "lists",
           targetColumn: "account_id",
+          many: true,
+        },
+      ],
+      [
+        "watch_tracking",
+        { column: "id", target: "watch_tracking", targetColumn: "account_id" },
+      ],
+    ]),
+  ],
+  [
+    "watch_tracking",
+    new Map([
+      [
+        "watch_destinations",
+        {
+          column: "account_id",
+          target: "watch_destinations",
+          targetColumn: "account_id",
+          many: true,
+        },
+      ],
+    ]),
+  ],
+  [
+    "watch_destinations",
+    new Map([
+      [
+        "watch_writes",
+        {
+          column: "account_id",
+          target: "watch_writes",
+          targetColumn: "account_id",
+          shared: ["provider"],
           many: true,
         },
       ],
@@ -119,7 +153,10 @@ const embeddedTables: (table: string, select: string | null) => string[] = (
   ]);
 
 function joinMatches(fk: ForeignJoin, row: Row, candidate: Row) {
-  return candidate[fk.targetColumn] === row[fk.column];
+  return (
+    candidate[fk.targetColumn] === row[fk.column] &&
+    (fk.shared ?? []).every((column) => candidate[column] === row[column])
+  );
 }
 
 function compareValues(a: unknown, b: unknown) {
