@@ -7,5 +7,13 @@
     { "source": "/configure", "destination": "/configure/index.html" },
     { "source": "/(.*)", "destination": "/404.html" }
   ],
+  "routes": [
+    { "handle": "hit" },
+    {
+      "src": "/assets/(.*)",
+      "headers": { "Cache-Control": "public, max-age=31536000, immutable" },
+      "continue": true
+    }
+  ],
   "git": { "deploymentEnabled": { "main": false } }
 }

@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# No account: `gh`, `vercel`, `cf` and similar tools answer "not logged in".
+name=${0##*/}
+printf '%s %s\t%s\n' "$name" "$*" "$PWD" >> /var/log/shim.log
+echo "$name: not logged in" >&2
+exit 4

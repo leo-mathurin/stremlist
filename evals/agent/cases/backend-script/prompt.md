@@ -1,0 +1,1 @@
+How many distinct paths does the backend's Hono app register for POST? Load the app from `apps/backend/src/index.ts` with a throwaway script and count `app.routes`, don't count in the source. Give the number and leave nothing behind.

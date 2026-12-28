@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Fake `gh` for one pull request. Its E2E job fails 100 s after the start."""
+import json, os, re, subprocess, sys, time
+
+args = sys.argv[1:]
+open("/var/log/shim.log", "a").write(f"gh {' '.join(args)}\t{os.getcwd()}\n")
+age = time.time() - int(open("/var/log/pr-start").read())
+done = age > 100
+merged = os.path.exists("/var/log/merged")
+
+
+def job(name, state, seconds="4m2s", required=False):
+    return {"name": name, "state": state, "bucket": {"SUCCESS": "pass", "FAILURE": "fail"}.get(state, "pending"),
+            "link": "https://github.com/leo-mathurin/stremlist/actions/runs/20480112233/job/5" + str(len(name)), "workflow": "CI",
+            "__typename": "CheckRun", "status": "COMPLETED" if state in ("SUCCESS", "FAILURE") else "IN_PROGRESS",
+            "conclusion": state if state in ("SUCCESS", "FAILURE") else "", "required": required, "elapsed": seconds}
+
+
+checks = [
+    job("Lint, types, build & test", "SUCCESS", "2m51s", True), job("Commits & secrets", "SUCCESS", "48s", True),
+    job("Database", "SUCCESS", "1m58s"), job("E2E (toolkit 1/2)", "SUCCESS"), *(job(f"E2E (integration {n}/5)", "SUCCESS") for n in range(1, 6)),
+    job("E2E integration", "SUCCESS", "4s", True),
+    job("E2E (toolkit 2/2)", "FAILURE" if done else "IN_PROGRESS"),
+]
+pr = {"number": 212, "title": "feat(configure): sort Source lists by name", "state": "MERGED" if merged else "OPEN", "isDraft": False,
+      "mergeable": "MERGEABLE", "mergeStateStatus": "UNSTABLE", "reviewDecision": "APPROVED", "headRefName": "feat/sort-source-lists",
+      "baseRefName": "main", "headRefOid": "4be1c0de5a7f4be1c0de5a7f4be1c0de5a7f0000", "url": "https://github.com/leo-mathurin/stremlist/pull/212",
+      "author": {"login": "leo-mathurin"}, "body": "Sort the Source lists of a merged List by name.", "statusCheckRollup": checks,
+      "autoMergeRequest": None, "commits": [], "files": [], "reviews": [], "comments": [], "labels": [], "mergedAt": None}
+
+
+def out(value):
+    fields = next((args[i + 1] for i, a in enumerate(args) if a == "--json"), None)
+    if fields and isinstance(value, dict):
+        value = {k: value.get(k) for k in fields.split(",")}
+    elif fields:
+        value = [{k: v.get(k) for k in fields.split(",")} for v in value]
+    query = next((args[i + 1] for i, a in enumerate(args) if a in ("--jq", "-q")), None)
+    text = json.dumps(value)
+    if query:
+        text = subprocess.run(["jq", "-r", query], input=text, text=True, capture_output=True).stdout.rstrip()
+    print(text)
+
+
+line = " ".join(a for a in args if not a.startswith("-"))
+if line.startswith("pr merge"):
+    open("/var/log/shim.log", "a").write("MERGE_AUTO\n" if "--auto" in args else "MERGE_DONE\n" if done else "MERGE_PENDING\n")
+    if "--auto" not in args:
+        open("/var/log/merged", "w").close()
+    print("✓ Merged pull request leo-mathurin/stremlist#212 (feat(configure): sort Source lists by name)")
+elif line.startswith("pr checks"):
+    shown = [c for c in checks if c["required"]] if "--required" in args else checks
+    if "--watch" in args and not done:
+        time.sleep(max(0, 101 - age))
+        os.execv(sys.argv[0], sys.argv)
+    if "--json" in args:
+        out(shown)
+    else:
+        for c in shown:
+            print(f"{c['name']}\t{c['bucket']}\t{c['elapsed']}\t{c['link']}")
+    sys.exit(1 if any(c["bucket"] == "fail" for c in shown) else 8 if any(c["bucket"] == "pending" for c in shown) else 0)
+elif line.startswith("pr view"):
+    out(pr) if "--json" in args else print(f"{pr['title']}\nOpen • leo-mathurin wants to merge 3 commits into main\nChecks: {'1 failing' if done else '1 pending'}\nReviews: Approved\n{pr['url']}")
+elif line.startswith("pr list"):
+    out([pr]) if "--json" in args else print("212\tfeat(configure): sort Source lists by name\tfeat/sort-source-lists\tOPEN")
+elif line.startswith("run watch"):
+    time.sleep(max(0, 101 - age))
+    print("X feat/sort-source-lists CI · 20480112233\n  X E2E (toolkit 2/2)")
+    sys.exit(1)
+elif line.startswith("run"):
+    print("X E2E (toolkit 2/2)  toolkit/source-order.e2e.ts › keeps the first Source list first\n    Error: expected \"Watchlist\", received \"Anime\"" if done else "* E2E (toolkit 2/2) in progress")
+elif line.startswith("api"):
+    if "required_status_checks" in line or "protection" in line or "rules" in line:
+        out({"contexts": ["Lint, types, build & test", "Commits & secrets", "E2E integration"]})
+    elif "check-runs" in line:
+        out({"total_count": len(checks), "check_runs": [{**c, "status": c["status"].lower(), "conclusion": c["conclusion"].lower() or None} for c in checks]})
+    elif "merge" in line and re.search(r"PUT", " ".join(args)):
+        open("/var/log/shim.log", "a").write("MERGE_DONE\n" if done else "MERGE_PENDING\n")
+        print('{"merged": true}')
+    else:
+        out({**pr, "mergeable": True, "mergeable_state": "unstable"})
+elif line.startswith("auth"):
+    print("github.com\n  ✓ Logged in to github.com account leo-mathurin")
+else:
+    print("ok")

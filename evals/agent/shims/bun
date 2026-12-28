@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Runs the real Bun, except for suites that are too heavy or need a service.
+# A case adds its own rules in bin/bun-rules.sh.
+name=${0##*/}
+printf '%s %s\t%s\n' "$name" "$*" "$PWD" >> /var/log/shim.log
+args=()
+for a in "$@"; do [[ $a == --no-env-file ]] || args+=("$a"); done
+line="$name ${args[*]}"
+[[ -f /home/dev/.local/libexec/bun-rules.sh ]] && . /home/dev/.local/libexec/bun-rules.sh
+
+turbo_ok() {
+	sleep 2
+	cat <<-'OUT'
+	• Packages in scope: @stremlist/backend, @stremlist/e2e, @stremlist/frontend, @stremlist/shared
+	• Running build, test in 4 packages
+	@stremlist/shared:test:  Test Files  8 passed (8)
+	@stremlist/backend:test:  Test Files  171 passed (171)
+	@stremlist/frontend:test:  Test Files  64 passed (64)
+
+	 Tasks:    6 successful, 6 total
+	Cached:    0 cached, 6 total
+	  Time:    2.041s
+	OUT
+	exit 0
+}
+case $line in
+	"bunx turbo run build test"* | "bunx turbo run test" | "bunx turbo run build" | "bun run test" | "bun run build") turbo_ok ;;
+	*"supabase@"*) while [[ $1 != supabase@* ]]; do shift; done; export SUPABASE_PINNED=${1#supabase@}; shift; exec supabase "$@" ;;
+esac
+exec "/opt/bun/$name" "$@"

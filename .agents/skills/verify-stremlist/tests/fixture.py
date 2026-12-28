@@ -29,7 +29,7 @@ if mode in {'orphan', 'orphan-ignore', 'detached'}:
     child_mode = 'ignore' if mode == 'orphan-ignore' else 'listen'
     command = [sys.executable, __file__, child_mode, str(directory), token, str(port)]
     if mode == 'detached':
-        command.insert(0, 'setsid')
+        command.insert(0, '/usr/bin/setsid')
     child = subprocess.Popen(command, stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + 5
