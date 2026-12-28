@@ -296,8 +296,9 @@ export async function readHistory(accountId: string, source: SourceId) {
 /**
  * Record a complete synchronization. Returns the number of new entries
  * (0 for a Baseline), or null when a newer synchronization is already
- * recorded. `connection` is the Connection the read went through, for a
- * Source list that only a Connection can read. Errors throw.
+ * recorded, also one of a newer Connection. `connection` is the Connection
+ * the read went through, for a Source list that only a Connection can read.
+ * Errors throw.
  */
 export async function recordHistory(
   accountId: string,
@@ -314,6 +315,13 @@ export async function recordHistory(
       stored.history && historyApplies(stored.history, source, connection)
         ? stored.history
         : null;
+    if (
+      stored.history?.source === sourceKey(source) &&
+      !previous &&
+      syncedAt.getTime() < Date.parse(stored.history.lastSyncAt)
+    ) {
+      return null;
+    }
     if (previous) {
       const seen = lastSeenSyncAt.get(key);
       if (
