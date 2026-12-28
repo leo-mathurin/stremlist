@@ -10,7 +10,10 @@ import { sleep } from "../providers/http";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type { ConnectionAccess } from "../providers/types";
 import { ConnectionExpiredError } from "../providers/types";
-import type { ConnectionIdentity } from "./connection-identity";
+import type {
+  ConnectionIdentity,
+  KnownAuthorizations,
+} from "./connection-identity";
 import type { OAuthTokens } from "./oauth";
 import { refreshTokens } from "./oauth";
 
@@ -80,12 +83,12 @@ export async function listConnections(
   accountId: string,
   { throwOnReadError = false } = {},
 ) {
-  const { data, error } = await supabase
+  const { data, error, status } = await supabase
     .from("connections")
     .select("provider, provider_username, created_at, needs_renewal_since")
     .eq("account_id", accountId);
   if (error) {
-    if (throwOnReadError) throw error;
+    if (throwOnReadError) throw supabaseError(error, status);
     console.error(`Failed to list connections of ${accountId}:`, error.message);
     return [];
   }
@@ -101,6 +104,59 @@ export async function listConnections(
         ]
       : [],
   );
+}
+
+/** The Connections of one Account, from one read that a request shares. */
+export interface KnownConnections extends KnownAuthorizations {
+  byProvider: ReadonlyMap<
+    ProviderId,
+    {
+      username: string | null;
+      connectedAt: string;
+      needsRenewalSince: string | null;
+      authorization: string;
+    }
+  >;
+  /** The read failed: `byProvider` is empty, but Connections may exist. */
+  readFailed: boolean;
+}
+
+/**
+ * Every Connection with its authorization, in one read. Server side only:
+ * the authorizations must never reach the browser. Never throws.
+ */
+export async function readKnownConnections(accountId: string) {
+  const { data, error } = await supabase
+    .from("connections")
+    .select(
+      "provider, provider_username, created_at, needs_renewal_since, authorization_version",
+    )
+    .eq("account_id", accountId);
+  if (error) {
+    console.error(`Failed to list connections of ${accountId}:`, error.message);
+  }
+  const known: KnownConnections = {
+    accountId,
+    byProvider: new Map(
+      (data ?? []).flatMap((row) =>
+        isProviderId(row.provider)
+          ? [
+              [
+                row.provider,
+                {
+                  username: row.provider_username,
+                  connectedAt: row.created_at,
+                  needsRenewalSince: row.needs_renewal_since,
+                  authorization: row.authorization_version,
+                },
+              ] as const,
+            ]
+          : [],
+      ),
+    ),
+    readFailed: !!error,
+  };
+  return known;
 }
 
 /**

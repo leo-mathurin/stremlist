@@ -33,7 +33,8 @@ import {
   catalogSettingsSchema,
   newTitlesSettingsSchema,
 } from "./catalog-settings";
-import { listConnections } from "./connections";
+import type { KnownConnections } from "./connections";
+import { listConnections, readKnownConnections } from "./connections";
 import { getNewTitlesSummary } from "./detections";
 import { normalizeImdbUserId } from "./imdb-scraper";
 import { getListReadQueue } from "./read-queue";
@@ -261,19 +262,57 @@ export async function normalizeLists(
   return normalized;
 }
 
-/** The Providers that the Account has a Connection with. */
+/**
+ * The Providers that the Account has a Connection with. A failed read throws:
+ * a save that takes it for no Connection would clear the Action Providers.
+ */
 export async function connectedProviders(access: AccountAccess) {
   if (access.via !== "private") return new Set<ProviderId>();
   return new Set(
-    (await listConnections(access.account.id)).map((c) => c.provider),
+    (await listConnections(access.account.id, { throwOnReadError: true })).map(
+      (c) => c.provider,
+    ),
   );
 }
 
+/**
+ * One read of the Connections for a whole `configSnapshot`. Undefined for a
+ * Legacy alias, which shows no Connection: a public Source list that was
+ * cached through one is then checked on its own.
+ */
+export async function knownConnections(access: AccountAccess) {
+  return access.via === "private"
+    ? readKnownConnections(access.account.id)
+    : undefined;
+}
+
+function publicConnections(known: KnownConnections) {
+  // WARNING: the browser gets this. Never spread: it would leak `authorization`.
+  return [...known.byProvider].map(([provider, connection]) => ({
+    provider,
+    username: connection.username,
+    connectedAt: connection.connectedAt,
+    needsRenewalSince: connection.needsRenewalSince,
+  }));
+}
+
+async function shownConnections(
+  access: AccountAccess,
+  known?: KnownConnections,
+) {
+  if (access.via !== "private") return [];
+  return known ? publicConnections(known) : listConnections(access.account.id);
+}
+
 /** The sync status of these Lists and the Account's Connections. */
-export async function syncSnapshot(access: AccountAccess, lists: ConfigList[]) {
+export async function syncSnapshot(
+  access: AccountAccess,
+  lists: ConfigList[],
+  known?: KnownConnections,
+) {
   const [statuses, connections, readQueue] = await Promise.all([
-    getListSyncStatuses(lists),
-    access.via === "private" ? listConnections(access.account.id) : [],
+    getListSyncStatuses(lists, known),
+    shownConnections(access, known),
     getListReadQueue(lists.map((list) => list.id)),
   ]);
   return { ...statuses, connections, readQueue };
@@ -287,11 +326,12 @@ export async function syncSnapshot(access: AccountAccess, lists: ConfigList[]) {
 export async function configSnapshot(
   access: AccountAccess,
   lists: ConfigList[],
+  known?: KnownConnections,
 ) {
   const [withGenres, sync, summary] = await Promise.all([
-    withAvailableGenres(lists),
-    syncSnapshot(access, lists),
-    getNewTitlesSummary(access, lists),
+    withAvailableGenres(lists, known),
+    syncSnapshot(access, lists, known),
+    getNewTitlesSummary(access, lists, known),
   ]);
   return { lists: withGenres, sync, summary };
 }

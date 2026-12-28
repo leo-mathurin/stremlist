@@ -531,12 +531,16 @@ export async function getCachedListSummary(
  * from the manifest only. Null when nothing is cached or the cache was marked
  * stale.
  */
-export async function getCachedListInfo(listId: string, source?: CacheSource) {
+export async function getCachedListInfo(
+  listId: string,
+  source?: CacheSource,
+  authorizations?: KnownAuthorizations,
+) {
   try {
     const manifest = await readManifest(listId);
     if (
       !manifest ||
-      !(await servesSource(listId, manifest, source)) ||
+      !(await servesSource(listId, manifest, source, authorizations)) ||
       new Date(manifest.cachedAt).getTime() <= 0
     ) {
       return null;
