@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.32",
+    "date": "December 28, 2026",
+    "changes": [
+      {
+        "type": "performance",
+        "label": "Performance",
+        "text": "List previews and link checks on the configure page start a little sooner."
+      }
+    ]
+  },
+  {
     "version": "v2.31.31",
     "date": "December 28, 2026",
     "changes": [
