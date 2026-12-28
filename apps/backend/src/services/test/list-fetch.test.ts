@@ -48,7 +48,11 @@ import {
   simklPageOf,
   useSimklApp,
 } from "../../test/helpers/simkl.test-utils";
-import { FakeTrakt, useTraktApp } from "../../test/helpers/trakt.test-utils";
+import {
+  FakeTrakt,
+  traktItems,
+  useTraktApp,
+} from "../../test/helpers/trakt.test-utils";
 import { FakeWikidata } from "../../test/helpers/wikidata.test-utils";
 import { encryptSecret } from "../../lib/crypto";
 import { currentReadPriority } from "../../providers/read-priority";
@@ -412,6 +416,41 @@ describe("getListCatalog", () => {
         { status: "fulfilled", value: { metas: [LATER] } },
       ]);
       expect(tokens()).toEqual(["leo-token", "sam-token"]);
+    });
+
+    it("never mixes the Titles of two Provider users in one read", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(clock);
+      const read = seedPrivateRead();
+      db.tables.connections = [];
+      seedConnection(read.accountId, "trakt", {
+        accessToken: "leo-token",
+        expiresAt: new Date(clock + 11 * 60_000),
+      });
+      imdb.titles.set(LATER.id, LATER);
+      server.use(
+        http.get(TRAKT_API + PRIVATE_PATH, async ({ request }) => {
+          await trakt.answer(request);
+          const page = new URL(request.url).searchParams.get("page");
+          if (page === "1") {
+            vi.setSystemTime(clock + 2 * 60_000);
+            db.tables.connections = [];
+            seedConnection(read.accountId, "trakt", {
+              username: "sam",
+              accessToken: "sam-token",
+            });
+          }
+          return HttpResponse.json(traktItems([page === "1" ? MOVIE : LATER]), {
+            headers: { "X-Pagination-Page-Count": "2" },
+          });
+        }),
+      );
+
+      await expect(readList(read)).rejects.toMatchObject({
+        reason: "needs_connection",
+      });
+      expect(tokens()).not.toContain("sam-token");
+      expect(listCache.writeCachedList).not.toHaveBeenCalled();
     });
 
     it("shares the refresh while the Connection stays the same", async () => {
