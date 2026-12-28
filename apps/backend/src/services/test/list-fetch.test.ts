@@ -285,38 +285,60 @@ describe("getListCatalog", () => {
     const PRIVATE_PATH = "/users/me/watchlist";
     const LATER = meta("tt0000002");
 
-    async function joinDuringSave(change: (accountId: string) => void) {
+    function seedPrivateRead() {
       serveTrakt(PRIVATE_PATH, [MOVIE]);
       const account = seedAccount();
-      seedConnection(account.id, "trakt", { username: "leo" });
-      const read = config({
+      seedConnection(account.id, "trakt", { accessToken: "leo-token" });
+      return config({
         accountId: account.id,
         provider: "trakt",
         sourceRef: "me/watchlist",
         allowConnection: true,
       });
-      const joined = Promise.withResolvers<ReturnType<typeof readList>>();
+    }
+
+    function disconnect() {
+      db.tables.connections = [];
+    }
+
+    function connectOther({ accountId }: TestRead) {
+      disconnect();
+      seedConnection(accountId, "trakt", {
+        username: "sam",
+        accessToken: "sam-token",
+      });
+      serveTrakt(PRIVATE_PATH, [LATER]);
+    }
+
+    async function join(read: TestRead) {
+      const lookups = cacheLookups.mock.settledResults;
+      const before = lookups.length;
+      const second = Promise.allSettled([readList(read)]);
+      await vi.waitFor(() =>
+        expect(lookups.at(before)?.type).toBe("fulfilled"),
+      );
+      await nextLoopTurn();
+      return { second };
+    }
+
+    function tokens() {
+      return trakt.requestsOf(PRIVATE_PATH).map(({ token }) => token);
+    }
+
+    async function joinDuringSave(change: (read: TestRead) => void) {
+      const read = seedPrivateRead();
+      const joined = Promise.withResolvers<Awaited<ReturnType<typeof join>>>();
       r2Puts.before = async () => {
         r2Puts.before = null;
-        change(account.id);
-        const lookups = cacheLookups.mock.settledResults;
-        const before = lookups.length;
-        const second = readList(read);
-        second.catch(() => undefined);
-        await vi.waitFor(() =>
-          expect(lookups.at(before)?.type).toBe("fulfilled"),
-        );
-        await nextLoopTurn();
-        joined.resolve(second);
+        change(read);
+        joined.resolve(await join(read));
       };
       const first = await readList(read);
-      return { first, second: await Promise.allSettled([joined.promise]) };
+      return { first, second: await (await joined.promise).second };
     }
 
     it("never gets the private Titles after a disconnect", async () => {
-      const { first, second } = await joinDuringSave(() => {
-        db.tables.connections = [];
-      });
+      const { first, second } = await joinDuringSave(disconnect);
 
       expect(first.metas.map(({ id }) => id)).toEqual([MOVIE.id]);
       expect(second).toMatchObject([
@@ -325,15 +347,37 @@ describe("getListCatalog", () => {
     });
 
     it("gets the Titles of the new Provider user after a reconnect", async () => {
-      const { second } = await joinDuringSave((accountId) => {
-        db.tables.connections = [];
-        seedConnection(accountId, "trakt", { username: "sam" });
-        serveTrakt(PRIVATE_PATH, [LATER]);
-      });
+      const { second } = await joinDuringSave(connectOther);
 
       expect(second).toMatchObject([
         { status: "fulfilled", value: { metas: [{ id: LATER.id }] } },
       ]);
+      expect(tokens()).toEqual(["leo-token", "sam-token"]);
+    });
+
+    it("reads again when the reconnect makes the joined refresh fail", async () => {
+      const read = seedPrivateRead();
+      const joined = Promise.withResolvers<Awaited<ReturnType<typeof join>>>();
+      server.use(
+        http.get(
+          TRAKT_API + PRIVATE_PATH,
+          async ({ request }) => {
+            const answer = await trakt.answer(request);
+            connectOther(read);
+            joined.resolve(await join(read));
+            return answer;
+          },
+          { once: true },
+        ),
+      );
+
+      await expect(readList(read)).rejects.toMatchObject({
+        reason: "needs_connection",
+      });
+      expect(await (await joined.promise).second).toMatchObject([
+        { status: "fulfilled", value: { metas: [{ id: LATER.id }] } },
+      ]);
+      expect(tokens()).toEqual(["leo-token", "sam-token"]);
     });
 
     it("shares the refresh while the Connection stays the same", async () => {
@@ -342,7 +386,7 @@ describe("getListCatalog", () => {
       expect(second).toMatchObject([
         { status: "fulfilled", value: { metas: [{ id: MOVIE.id }] } },
       ]);
-      expect(trakt.requestsOf(PRIVATE_PATH)).toHaveLength(1);
+      expect(tokens()).toEqual(["leo-token"]);
     });
   });
 

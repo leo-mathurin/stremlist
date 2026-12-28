@@ -263,6 +263,8 @@ interface SourceRead extends Omit<ListRead, "sort"> {
   digitalReleases: boolean;
 }
 
+class ConnectionReplacedError extends ConnectionExpiredError {}
+
 interface FreshList {
   data: SourceCatalogData;
   cachedAt: Date;
@@ -717,7 +719,7 @@ async function readAndCacheList(
       source,
       accountId: read.accountId,
     });
-    throw new ConnectionExpiredError(source.provider);
+    throw new ConnectionReplacedError(source.provider);
   }
   const { data, deferred } = built;
   const cachedAt = new Date();
@@ -1048,6 +1050,35 @@ function continueInBackground(read: SourceRead, refresh: InFlightRefresh) {
       );
     }
   });
+}
+
+async function currentRefresh(
+  read: SourceRead,
+  started: ReturnType<typeof refreshList>,
+  onRetry: (refresh: InFlightRefresh) => void,
+) {
+  let refresh = started;
+  for (;;) {
+    try {
+      const fresh: PreparedList = await (read.onPublishing
+        ? refresh.prepared
+        : refresh.promise);
+      if (
+        !refresh.joined ||
+        !fresh.connection ||
+        (await isCurrentConnection(fresh.connection))
+      ) {
+        return { fresh, refresh };
+      }
+    } catch (error) {
+      if (!refresh.joined || !(error instanceof ConnectionReplacedError)) {
+        throw error;
+      }
+      await Promise.allSettled([refresh.promise]);
+    }
+    refresh = refreshList(read);
+    onRetry(refresh);
+  }
 }
 
 async function settlesWithin(work: Promise<unknown>, ms: number) {
@@ -1441,8 +1472,8 @@ async function loadSourceCatalog(
       missingManifest,
       prefetched,
     };
-    let refresh = refreshList(interactive);
-    const shared = refresh.joined || sharedPublic || sharedFirstPage;
+    const started = refreshList(interactive);
+    const shared = started.joined || sharedPublic || sharedFirstPage;
     const cacheState = servable || explicitlyInvalidated ? "expired" : "cold";
     const cacheDetail: CatalogCacheDetail = explicitlyInvalidated
       ? "invalidated"
@@ -1469,8 +1500,10 @@ async function loadSourceCatalog(
       blockingReason,
       metaCount: cachedCount,
     });
-    if (queued) continueInBackground(read, refresh);
-    const ready = read.onPublishing ? refresh.prepared : refresh.promise;
+    if (queued) continueInBackground(read, started);
+    const ready = currentRefresh(interactive, started, (retry) => {
+      if (queued) continueInBackground(read, retry);
+    });
     if (expired && !(await settlesWithin(ready, STALE_WAIT_MS))) {
       report({
         provider: source.provider,
@@ -1481,19 +1514,10 @@ async function loadSourceCatalog(
         metaCount: cachedCount,
       });
       hooks?.onServable?.();
-      finishInBackground(read, refresh);
+      finishInBackground(read, started);
       return { ...expired, readAt: null, stale: true };
     }
-    let fresh: PreparedList = await ready;
-    while (
-      refresh.joined &&
-      fresh.connection &&
-      !(await isCurrentConnection(fresh.connection))
-    ) {
-      refresh = refreshList(interactive);
-      if (queued) continueInBackground(read, refresh);
-      fresh = await (read.onPublishing ? refresh.prepared : refresh.promise);
-    }
+    const { fresh, refresh } = await ready;
     report({
       provider: source.provider,
       cache: cacheState,
