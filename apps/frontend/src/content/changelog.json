@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.39",
+    "date": "December 28, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "A list no longer mixes titles from two accounts after you connect another one."
+      }
+    ]
+  },
+  {
     "version": "v2.31.36",
     "date": "December 28, 2026",
     "changes": [
