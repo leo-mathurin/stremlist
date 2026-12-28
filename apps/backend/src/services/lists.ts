@@ -38,6 +38,7 @@ import type {
 } from "../providers/types";
 import {
   ConnectionExpiredError,
+  ConnectionReplacedError,
   ReversePageUnsupportedError,
   SourceBusyError,
   SourceUnavailableError,
@@ -262,8 +263,6 @@ interface SourceRead extends Omit<ListRead, "sort"> {
   prefetched?: BuiltCatalog;
   digitalReleases: boolean;
 }
-
-class ConnectionReplacedError extends ConnectionExpiredError {}
 
 interface FreshList {
   data: SourceCatalogData;
@@ -700,7 +699,9 @@ async function readAndCacheList(
       }));
   } catch (error) {
     if (!(error instanceof SourceBusyError)) {
-      await record({ kind: "failed", problem: sourceProblemReason(error) });
+      if (!(error instanceof ConnectionReplacedError)) {
+        await record({ kind: "failed", problem: sourceProblemReason(error) });
+      }
       read.onSourceRead?.({
         kind: "failed",
         source,
@@ -1093,6 +1094,7 @@ function finishInBackground(read: SourceRead, refresh: InFlightRefresh) {
         error instanceof Error ? error.message : error,
       );
       if (await forgetRevokedCatalog(source, cacheKey, error)) return;
+      if (error instanceof ConnectionReplacedError) return;
       if (sourceProblemReason(error) === "needs_connection") {
         await markCachedListStale(cacheKey);
       }

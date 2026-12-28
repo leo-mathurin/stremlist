@@ -33,7 +33,10 @@ import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { decryptSecret } from "../../lib/crypto";
 import { SIMKL_API } from "../../providers/simkl/api";
 import { TRAKT_AUTH } from "../../providers/trakt/api";
-import { ConnectionExpiredError } from "../../providers/types";
+import {
+  ConnectionExpiredError,
+  ConnectionReplacedError,
+} from "../../providers/types";
 import { isCurrentConnection } from "../connection-identity";
 import {
   deleteConnection,
@@ -399,6 +402,7 @@ describe("getConnectionAccess", () => {
       });
     });
 
+    await expect(accessToken()).rejects.toBeInstanceOf(ConnectionReplacedError);
     await expect(accessToken()).resolves.toBe("reconnected");
     expect(storedToken("access_token")).toBe("reconnected");
     expect(storedToken("refresh_token")).toBe("reconnected-refresh");

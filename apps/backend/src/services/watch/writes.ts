@@ -11,6 +11,7 @@ import { isProviderEnabled } from "../../providers/registry";
 import { traktPlays } from "../../providers/trakt/actions";
 import {
   ConnectionExpiredError,
+  ConnectionReplacedError,
   UnknownTitleError,
 } from "../../providers/types";
 import { getAccountLists } from "../accounts";
@@ -211,6 +212,7 @@ function isUncertain(error: unknown) {
 }
 
 function errorCode(error: unknown) {
+  if (error instanceof ConnectionReplacedError) return "provider_error";
   if (error instanceof ConnectionExpiredError) return "needs_renewal";
   if (error instanceof UnknownTitleError) return "not_found";
   if (error instanceof HttpError && error.status === 429) return "rate_limited";

@@ -200,6 +200,9 @@ export class ConnectionExpiredError extends Error {
   }
 }
 
+/** The user disconnected or connected again while a read was running. */
+export class ConnectionReplacedError extends ConnectionExpiredError {}
+
 /** IMDb rejected a reverse first-page sort; callers fall back to a full read. */
 export class ReversePageUnsupportedError extends Error {
   constructor() {

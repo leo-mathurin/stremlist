@@ -21,7 +21,7 @@ import {
 } from "../../test/helpers/account.fixture";
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
 import { cache } from "../../test/helpers/list-cache.test-utils";
-import { db, resetRpc } from "../../test/helpers/mock-supabase";
+import { db, resetRpc, rpcCallsOf } from "../../test/helpers/mock-supabase";
 import {
   FakeImdb,
   IMDB_GRAPHQL,
@@ -422,35 +422,36 @@ describe("getListCatalog", () => {
       vi.useFakeTimers({ toFake: ["Date"] });
       vi.setSystemTime(clock);
       const read = seedPrivateRead();
-      db.tables.connections = [];
+      disconnect();
       seedConnection(read.accountId, "trakt", {
         accessToken: "leo-token",
         expiresAt: new Date(clock + 11 * 60_000),
       });
-      imdb.titles.set(LATER.id, LATER);
+      const joined = Promise.withResolvers<Awaited<ReturnType<typeof join>>>();
       server.use(
-        http.get(TRAKT_API + PRIVATE_PATH, async ({ request }) => {
-          await trakt.answer(request);
-          const page = new URL(request.url).searchParams.get("page");
-          if (page === "1") {
+        http.get(
+          TRAKT_API + PRIVATE_PATH,
+          async ({ request }) => {
+            await trakt.answer(request);
             vi.setSystemTime(clock + 2 * 60_000);
-            db.tables.connections = [];
-            seedConnection(read.accountId, "trakt", {
-              username: "sam",
-              accessToken: "sam-token",
+            connectOther(read);
+            joined.resolve(await join(read));
+            return HttpResponse.json(traktItems([MOVIE]), {
+              headers: { "X-Pagination-Page-Count": "2" },
             });
-          }
-          return HttpResponse.json(traktItems([page === "1" ? MOVIE : LATER]), {
-            headers: { "X-Pagination-Page-Count": "2" },
-          });
-        }),
+          },
+          { once: true },
+        ),
       );
 
       await expect(readList(read)).rejects.toMatchObject({
         reason: "needs_connection",
       });
-      expect(tokens()).not.toContain("sam-token");
-      expect(listCache.writeCachedList).not.toHaveBeenCalled();
+      expect(await (await joined.promise).second).toMatchObject([
+        { status: "fulfilled", value: { metas: [{ id: LATER.id }] } },
+      ]);
+      expect(tokens()).toEqual(["leo-token", "sam-token"]);
+      expect(rpcCallsOf("record_list_refresh")).toEqual([]);
     });
 
     it("shares the refresh while the Connection stays the same", async () => {

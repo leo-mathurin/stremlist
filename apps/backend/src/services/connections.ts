@@ -9,7 +9,10 @@ import { revokePendingPlexGrants } from "./plex-grants";
 import { sleep } from "../providers/http";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type { ConnectionAccess } from "../providers/types";
-import { ConnectionExpiredError } from "../providers/types";
+import {
+  ConnectionExpiredError,
+  ConnectionReplacedError,
+} from "../providers/types";
 import type {
   ConnectionIdentity,
   KnownAuthorizations,
@@ -390,8 +393,8 @@ async function refreshUnderLease(connection: StoredConnection) {
 /**
  * Access to an Account's Connection with a Provider, or null if there is
  * none. Tokens are decrypted and refreshed only when a request needs them.
- * After its first token, the access stays with that authorization: when the
- * user connects again in the meantime, it gives no token of the new one.
+ * The access stays with the authorization it started with: when the user
+ * connects again in the meantime, it gives no token of the new one.
  * A failed read also gives null, unless `throwOnReadError` is set: then the
  * caller can tell a lost connection to the database from a missing
  * Connection.
@@ -408,7 +411,6 @@ export async function getConnectionAccess(
   );
   if (!stored) return null;
   let current = stored;
-  let tokenGiven = false;
   return {
     accountId,
     provider,
@@ -428,15 +430,11 @@ export async function getConnectionAccess(
     async getAccessToken() {
       if (!isFresh(current)) {
         const renewed = await refreshUnderLease(current);
-        if (
-          tokenGiven &&
-          renewed.authorizationVersion !== current.authorizationVersion
-        ) {
-          throw new ConnectionExpiredError(provider);
+        if (renewed.authorizationVersion !== stored.authorizationVersion) {
+          throw new ConnectionReplacedError(provider);
         }
         current = renewed;
       }
-      tokenGiven = true;
       return current.accessToken;
     },
     async reportRefused() {
