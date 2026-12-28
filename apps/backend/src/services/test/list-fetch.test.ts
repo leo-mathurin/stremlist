@@ -3,6 +3,7 @@ import type { ListSource } from "@stremlist/shared/list-merge";
 import type { ProviderId } from "@stremlist/shared/providers";
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { http, HttpResponse } from "msw";
+import { setImmediate as nextLoopTurn } from "node:timers/promises";
 import {
   afterEach,
   beforeEach,
@@ -80,7 +81,7 @@ const letterboxd = new FakeLetterboxd();
 const server = useMswServer();
 const background = useBackgroundTasks();
 
-vi.spyOn(listCache, "getCachedList");
+const cacheLookups = vi.spyOn(listCache, "getCachedList");
 vi.spyOn(listCache, "writeCachedList");
 
 function imdbDown() {
@@ -278,6 +279,149 @@ describe("getListCatalog", () => {
     ]);
     expect(imdb.requestsOf("ListPage")).toHaveLength(1);
     expect(listCache.writeCachedList).toHaveBeenCalledOnce();
+  });
+
+  describe("a request that joins a running refresh after the Connection changed", () => {
+    const PRIVATE_PATH = "/users/me/watchlist";
+    const LATER = meta("tt0000002");
+
+    function seedPrivateRead() {
+      serveTrakt(PRIVATE_PATH, [MOVIE]);
+      const account = seedAccount();
+      seedConnection(account.id, "trakt", { accessToken: "leo-token" });
+      return config({
+        accountId: account.id,
+        provider: "trakt",
+        sourceRef: "me/watchlist",
+        allowConnection: true,
+      });
+    }
+
+    function disconnect() {
+      db.tables.connections = [];
+    }
+
+    function connectOther({ accountId }: TestRead) {
+      disconnect();
+      seedConnection(accountId, "trakt", {
+        username: "sam",
+        accessToken: "sam-token",
+      });
+      serveTrakt(PRIVATE_PATH, [LATER]);
+    }
+
+    async function join(read: TestRead) {
+      const lookups = cacheLookups.mock.settledResults;
+      const before = lookups.length;
+      const second = Promise.allSettled([readList(read)]);
+      while (lookups.at(before)?.type !== "fulfilled") await nextLoopTurn();
+      await nextLoopTurn();
+      return { second };
+    }
+
+    function tokens() {
+      return trakt.requestsOf(PRIVATE_PATH).map(({ token }) => token);
+    }
+
+    async function joinDuringSave(change: (read: TestRead) => void) {
+      const read = seedPrivateRead();
+      const joined = Promise.withResolvers<Awaited<ReturnType<typeof join>>>();
+      r2Puts.before = async () => {
+        r2Puts.before = null;
+        change(read);
+        joined.resolve(await join(read));
+      };
+      const first = await readList(read);
+      return { first, second: await (await joined.promise).second };
+    }
+
+    it("never gets the private Titles after a disconnect", async () => {
+      const { first, second } = await joinDuringSave(disconnect);
+
+      expect(first.metas.map(({ id }) => id)).toEqual([MOVIE.id]);
+      expect(second).toMatchObject([
+        { status: "rejected", reason: { reason: "needs_connection" } },
+      ]);
+    });
+
+    it("gets the Titles of the new Provider user after a reconnect", async () => {
+      const { second } = await joinDuringSave(connectOther);
+
+      expect(second).toMatchObject([
+        { status: "fulfilled", value: { metas: [{ id: LATER.id }] } },
+      ]);
+      expect(tokens()).toEqual(["leo-token", "sam-token"]);
+    });
+
+    it("reads again when the reconnect makes the joined refresh fail", async () => {
+      const read = seedPrivateRead();
+      const joined = Promise.withResolvers<Awaited<ReturnType<typeof join>>>();
+      server.use(
+        http.get(
+          TRAKT_API + PRIVATE_PATH,
+          async ({ request }) => {
+            const answer = await trakt.answer(request);
+            connectOther(read);
+            joined.resolve(await join(read));
+            return answer;
+          },
+          { once: true },
+        ),
+      );
+
+      await expect(readList(read)).rejects.toMatchObject({
+        reason: "needs_connection",
+      });
+      expect(await (await joined.promise).second).toMatchObject([
+        { status: "fulfilled", value: { metas: [{ id: LATER.id }] } },
+      ]);
+      expect(tokens()).toEqual(["leo-token", "sam-token"]);
+    });
+
+    it("never gets the saved Titles while the new Provider user is slow", async () => {
+      vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+      vi.setSystemTime(clock);
+      const read = seedPrivateRead();
+      seedList(read.accountId, {
+        id: LIST_ID,
+        provider: "trakt",
+        source_ref: "me/watchlist",
+      });
+      cache.seed(LIST_ID, [MOVIE], new Date(clock - 2 * 60 * 60_000));
+      const joined = Promise.withResolvers<Awaited<ReturnType<typeof join>>>();
+      let reads = 0;
+      server.use(
+        http.get(TRAKT_API + PRIVATE_PATH, async ({ request }) => {
+          reads += 1;
+          const answer = await trakt.answer(request);
+          if (reads === 1) {
+            joined.resolve(await join(read));
+            connectOther(read);
+          } else {
+            vi.advanceTimersByTime(1_000);
+            await nextLoopTurn();
+          }
+          return answer;
+        }),
+      );
+
+      await expect(readList(read)).rejects.toMatchObject({
+        reason: "needs_connection",
+      });
+      expect(await (await joined.promise).second).toEqual([
+        { status: "fulfilled", value: { metas: [LATER] } },
+      ]);
+      expect(tokens()).toEqual(["leo-token", "sam-token"]);
+    });
+
+    it("shares the refresh while the Connection stays the same", async () => {
+      const { second } = await joinDuringSave(() => undefined);
+
+      expect(second).toMatchObject([
+        { status: "fulfilled", value: { metas: [{ id: MOVIE.id }] } },
+      ]);
+      expect(tokens()).toEqual(["leo-token"]);
+    });
   });
 
   it("shares a public IMDb read across Lists and keeps the original freshness deadline", async () => {
