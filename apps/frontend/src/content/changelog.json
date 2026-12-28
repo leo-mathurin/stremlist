@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.35",
+    "date": "December 28, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Refuse a save when the connections cannot be read."
+      }
+    ]
+  },
+  {
     "version": "v2.31.32",
     "date": "December 28, 2026",
     "changes": [
