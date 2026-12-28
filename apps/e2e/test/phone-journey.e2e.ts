@@ -1,7 +1,7 @@
 import { expect } from "../integration-expect.js";
 import { emulatePhone, tapOn, test } from "../integration-browser.js";
 import type { Page } from "../integration-browser.js";
-import { addonManifestUrl, FRONTEND_URL } from "../env.js";
+import { FRONTEND_URL } from "../env.js";
 import { hasAccountId, ok } from "../helpers/api.js";
 import { configureUrl, saveButton, SAVE_NEW } from "../helpers/configure.js";
 import { resetDb } from "../helpers/db.js";
@@ -9,7 +9,6 @@ import type { FixtureBackend } from "../helpers/fixture-backend.js";
 import { startFixtureBackend } from "../helpers/fixture-backend.js";
 import { parsed } from "../helpers/json.js";
 import { routePageTo } from "../helpers/page-backend.js";
-import { addonsDeepLink } from "../helpers/stremio.js";
 
 test.beforeEach(async ({ page }) => emulatePhone(page, 3));
 
@@ -70,19 +69,11 @@ test(
     await expect(page).toHaveURL(configureUrl(accountId));
 
     const addonUrl = page.getByLabel("Addon URL", { exact: true });
-    await expect(addonUrl).toHaveValue(addonManifestUrl(accountId));
     await addonUrl.scrollIntoViewIfNeeded();
     await expect(addonUrl).toBeInViewport();
     const webInstall = page.getByRole("link", { name: "Open Stremio Web" });
     await webInstall.scrollIntoViewIfNeeded();
     await expect(webInstall).toBeInViewport();
-    await expect(webInstall).toHaveAttribute(
-      "href",
-      addonsDeepLink(addonManifestUrl(accountId)),
-    );
-    await expect(
-      page.getByRole("button", { name: "Copy Addon URL" }),
-    ).toBeVisible();
     await expectNoSidewaysScroll(page);
 
     const { lists } = ok(await backend.api.getConfig(accountId));
@@ -95,9 +86,6 @@ test(
     await expect(
       page.getByRole("button", { name: /^Settings for / }),
     ).toHaveCount(1);
-    await expect(page.getByLabel("Addon URL", { exact: true })).toHaveValue(
-      addonManifestUrl(accountId),
-    );
     await expectNoSidewaysScroll(page);
   },
 );

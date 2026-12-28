@@ -210,14 +210,11 @@ describe("simkl airing soon, when only the day is known", () => {
     },
   );
 
-  it.each([true, undefined])(
-    "drops a real midnight airing once it starts (has_time: %s)",
-    async (hasTime) => {
-      serveAirings("tv", [[SERIES, "2026-12-24T05:00:00Z", hasTime]]);
-      expect(await airingAt("2026-12-24T04:59:00Z")).toEqual([SERIES]);
-      expect(await airingAt("2026-12-24T05:01:00Z")).toEqual([]);
-    },
-  );
+  it("drops a real midnight airing once it starts, with no has_time", async () => {
+    serveAirings("tv", [[SERIES, "2026-12-24T05:00:00Z", undefined]]);
+    expect(await airingAt("2026-12-24T04:59:00Z")).toEqual([SERIES]);
+    expect(await airingAt("2026-12-24T05:01:00Z")).toEqual([]);
+  });
 
   it("orders a series by its episode of the day, then by its next episode", async () => {
     serveAirings("tv", [

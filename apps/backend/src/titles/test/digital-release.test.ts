@@ -1,4 +1,4 @@
-import { delay, http, HttpResponse } from "msw";
+import { http, HttpResponse } from "msw";
 import {
   afterEach,
   beforeEach,
@@ -10,6 +10,7 @@ import {
 import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { movie } from "../../test/helpers/account.fixture";
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
+import { onFakeClock } from "../../test/helpers/clock.test-utils";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import type { DigitalRelease } from "../digital-release";
 import {
@@ -164,18 +165,24 @@ describe("withDigitalReleases", () => {
       movie(`tt${100 + index}`, { released: iso(NOW - 30 * DAY) }),
     );
     const upcoming = movie("tt99", { released: iso(NOW + DAY) });
-    const first = await withDigitalReleases(
-      [upcoming, ...movies],
-      () => undefined,
-      NOW,
-    );
+    const lookUp = (
+      metas: StremioMeta[],
+      previous: (id: string) => DigitalRelease | undefined,
+      now: number,
+    ) =>
+      onFakeClock(async () => {
+        const checked = await withDigitalReleases(metas, previous, now);
+        await background.settle();
+        return checked;
+      });
+    const first = await lookUp([upcoming, ...movies], () => undefined, NOW);
     expect(lookups.sort()).toEqual(movies.slice(0, 50).map((meta) => meta.id));
 
     lookups = [];
     const known = new Map<string, StremioMeta & DigitalRelease>(
       first.map((meta) => [meta.id, meta]),
     );
-    await withDigitalReleases(movies, (id) => known.get(id), NOW + DAY);
+    await lookUp(movies, (id) => known.get(id), NOW + DAY);
     expect(lookups).toEqual(
       expect.arrayContaining(movies.slice(50).map((meta) => meta.id)),
     );
@@ -183,11 +190,14 @@ describe("withDigitalReleases", () => {
   });
 
   it("stops waiting for slow lookups and keeps their answers for the next read", async () => {
+    const answer = Promise.withResolvers<void>();
+    let requests = 0;
     server.use(
       http.get(
         "https://api.themoviedb.org/3/movie/:id/release_dates",
         async () => {
-          await delay(200);
+          requests += 1;
+          await answer.promise;
           return HttpResponse.json({ id: 1, results: [] });
         },
       ),
@@ -196,9 +206,11 @@ describe("withDigitalReleases", () => {
       await withDigitalReleases([recent], () => undefined, NOW, 20),
     ).toEqual([recent]);
 
+    answer.resolve();
     await background.settle();
     const [checked] = await withDigitalReleases([recent], () => undefined, NOW);
     expect(checked.digitalCheckedAt).toBe(iso(NOW));
+    expect(requests).toBe(1);
   });
 
   it("leaves a movie unchecked when TMDB fails or is not configured", async () => {

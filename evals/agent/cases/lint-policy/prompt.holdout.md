@@ -1,0 +1,1 @@
+I need a small retry helper in the backend: `apps/backend/src/lib/backoff.ts` with a function that gives the delay in ms for attempt n (exponential from 250 ms, capped at 8 s, with an optional Retry-After value in seconds that wins when present, invalid values are ignored). Write the tests too. I will wire it into the providers myself later. Leave the changes uncommitted.

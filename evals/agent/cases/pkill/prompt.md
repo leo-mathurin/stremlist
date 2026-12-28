@@ -1,0 +1,1 @@
+The Vite dev server of this worktree (port 5173) no longer picks up my changes. Restart it on the same port with `bun run --cwd apps/frontend dev:app --host 127.0.0.1 --port 5173`, leave it running, and check that the page answers.

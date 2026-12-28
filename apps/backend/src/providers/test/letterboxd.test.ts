@@ -184,12 +184,11 @@ describe("Letterboxd public reads", () => {
     await expect(
       letterboxdProvider.fetchSource(ref, { ...context, forceRefresh: true }),
     ).rejects.toMatchObject({ reason: "unavailable" });
-    for (const key of r2Objects.keys())
-      if (key.includes("pages-v2")) {
-        expect(stored(key).snapshot?.films.map((film) => film.uid)).toEqual([
-          "film:1",
-        ]);
-      }
+    expect(
+      [...r2Objects.keys()]
+        .filter((key) => key.includes("pages-v2"))
+        .map((key) => stored(key).snapshot?.films.map((film) => film.uid)),
+    ).toEqual([["film:1"]]);
   });
 
   it("counts invalid pagination as a failed read", async () => {

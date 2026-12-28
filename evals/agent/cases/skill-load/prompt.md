@@ -1,0 +1,1 @@
+Use the verify-stremlist skill to plan the verification of a change in `apps/backend/src/services/catalog-sort.ts` (new tie-break for equal ratings). Only the plan: which feature map entries and commands apply, in ten lines or less. Don't run them.
