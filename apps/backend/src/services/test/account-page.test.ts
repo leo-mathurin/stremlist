@@ -204,6 +204,22 @@ describe.each(ROUTES)("GET /:accountKey/%s", (route) => {
     ]);
   });
 
+  it("shows the status of a Catalog whose publication starts and ends during the read", async () => {
+    const { id } = seedAccount();
+    const list = seedList(id, { source_ref: "ur11111111" });
+    seedStatus(list.id, "imdb", "ur11111111", 3);
+    whenAccountIsRead(() => {
+      db.getTable("list_sync_status")[0].title_count = 7;
+      trackCatalogPublication(list.id, Promise.resolve());
+    });
+
+    const body = await readJson(await get(id, route), syncSnapshotBody);
+
+    expect(body.syncStatus[list.id]).toEqual([
+      expect.objectContaining({ titleCount: 7 }),
+    ]);
+  });
+
   it("waits for a publication that starts during the read", async () => {
     const { id } = seedAccount();
     const list = seedList(id, { source_ref: "ur11111111" });

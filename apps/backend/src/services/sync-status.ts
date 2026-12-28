@@ -96,8 +96,10 @@ async function recordStatus(
 }
 
 const publishing = new Map<string, Promise<void>>();
+let publicationsStarted = 0;
 
 export function trackCatalogPublication(listId: string, done: Promise<void>) {
+  publicationsStarted += 1;
   publishing.set(listId, done);
   const clear = () => {
     if (publishing.get(listId) === done) publishing.delete(listId);
@@ -106,19 +108,19 @@ export function trackCatalogPublication(listId: string, done: Promise<void>) {
 }
 
 /**
- * The Catalogs being published on this instance now. Copy them before a read
- * of the recorded statuses: one that ends during the read may be missing
- * from its rows.
+ * The Catalogs being published on this instance now, and how many started so
+ * far. Take them before a read of the recorded statuses: one that ends during
+ * the read may be missing from its rows, even when it also started during it.
  */
 export function publicationsNow() {
-  return new Map(publishing);
+  return { running: new Map(publishing), started: publicationsStarted };
 }
 
 /** Statuses that were read together with their Lists. */
 export interface RecordedStatuses {
   statuses: StatusRow[];
   /** `publicationsNow()` from before the read. */
-  publishing: ReadonlyMap<string, Promise<void>>;
+  publications: ReturnType<typeof publicationsNow>;
 }
 
 function problemOf(reason: string | null) {
@@ -190,21 +192,25 @@ async function sourceStatusesOf(
  * the recorded statuses cannot be read, only the cache answers: the page
  * shows Lists as waiting, not as broken.
  *
- * `recorded` statuses are read again only when a List was being published, and
- * then a failed read throws.
+ * `recorded` statuses are read again only when a Catalog was being published
+ * meanwhile, and then a failed read throws.
  */
 export async function getListSyncStatuses(
   lists: ConfigList[],
   authorizations?: KnownAuthorizations,
   recorded?: RecordedStatuses,
 ) {
-  const pending = [publishing, recorded?.publishing].flatMap((running) =>
-    lists.flatMap(({ id }) => running?.get(id) ?? []),
+  const pending = [publishing, recorded?.publications.running].flatMap(
+    (running) => lists.flatMap(({ id }) => running?.get(id) ?? []),
   );
+  const mayBeStale =
+    !recorded ||
+    pending.length > 0 ||
+    recorded.publications.started !== publicationsStarted;
   if (pending.length) await Promise.allSettled(pending);
   if (lists.length === 0) return { syncStatus: {} };
   let rows = recorded?.statuses ?? [];
-  if (!recorded || pending.length) {
+  if (mayBeStale) {
     const { data, error } = await supabase
       .from("list_sync_status")
       .select("*")

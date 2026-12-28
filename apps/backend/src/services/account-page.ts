@@ -43,7 +43,7 @@ async function readPageRow(
 export async function readAccountPage(key: string) {
   const lookup = accountKeyLookup(key);
   if (!lookup) return null;
-  const publishing = publicationsNow();
+  const publications = publicationsNow();
   const data = await readPageRow(lookup, key);
   const access = accessTo(data, lookup.via);
   if (!data || !access) return null;
@@ -60,7 +60,7 @@ export async function readAccountPage(key: string) {
     recorded: {
       statuses: rows.flatMap((row) => row.list_sync_status),
       queue: rows.flatMap((row) => row.list_read_queue),
-      publishing,
+      publications,
     },
   };
 }
