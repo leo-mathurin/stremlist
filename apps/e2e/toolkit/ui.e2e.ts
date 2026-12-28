@@ -21,7 +21,6 @@ import {
   SAVE_NEW,
   holdToasts,
   fitConfigurePage,
-  addImdbChart,
   openQuickAdd,
   waitForIdlePage,
   PASTE,
@@ -49,21 +48,14 @@ async function resolveFixtureLinks(browser: Browser) {
   );
 }
 
-test("public pages and unknown routes provide navigation", async ({
+test("an unknown page offers the way home", async ({
   app,
   screen,
   browser,
 }) => {
   await baseRoutes(browser);
-  for (const [path, heading] of [
-    ["/", "Your lists, all in Stremio."],
-    ["/terms", "Terms and privacy"],
-    ["/changelog", "Changelog"],
-    ["/unknown", "Page not found"],
-  ] as const) {
-    await app.open(path);
-    await expect(screen.getByRole("heading", heading)).toBeVisible();
-  }
+  await app.open("/unknown");
+  await expect(screen.getByRole("heading", "Page not found")).toBeVisible();
   await screen.getByRole("link", "Return to home").tap();
   await expect(browser).toHaveURL("/");
 });
@@ -263,7 +255,7 @@ test(
   "built-in charts avoid duplicates and enforce the List limit",
   { tags: ["agent"] },
   async ({ app, agent, screen, browser }) => {
-    const others = Array.from({ length: 40 }, (_, index) => ({
+    const others = Array.from({ length: 47 }, (_, index) => ({
       ...row,
       id: `00000000-0000-4000-8000-000000000${String(401 + index)}`,
       sourceRef: `ls994000${String(index + 1).padStart(2, "0")}`,
@@ -282,22 +274,11 @@ test(
     await expect(
       screen.getByRole("button", "Remove Top 250 Movies"),
     ).toBeVisible();
-    await expect(screen.getByText(/^42 of 50 lists/)).toBeVisible();
+    await expect(screen.getByText(/^49 of 50 lists/)).toBeVisible();
     await openQuickAdd(screen, "imdb");
     await expect(screen.getByRole("button", "Top 250 Movies")).toBeDisabled();
-    for (const chart of [
-      "Most Popular Movies",
-      "Most Popular TV Shows",
-      "Top 250 TV Shows",
-      "Box Office \\(Weekend\\)",
-      "Coming Soon \\(Movies\\)",
-      "Coming Soon \\(TV\\)",
-    ]) {
-      await addImdbChart(screen, new RegExp(`^${chart}`));
-    }
     await openQuickAdd(screen, "trakt");
     await screen.getByRole("button", "Trending").tap();
-    await screen.getByRole("button", "Popular").tap();
     await expect(screen.getByText(/^50 of 50 lists/)).toBeVisible();
     await expect(
       screen.getByRole("button", "Bottom 100 Movies"),

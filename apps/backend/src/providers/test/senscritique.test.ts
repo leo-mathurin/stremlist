@@ -406,10 +406,12 @@ describe("SensCritique fetchSource", () => {
 
   it("treats a Cloudflare block as unavailable, not as an expected state", async () => {
     handler = () => new Response("<html>blocked</html>", { status: 403 });
-    const error = await senscritiqueProvider
-      .fetchSource("users/Sergent_Pepper/wishes", ctx)
-      .catch((caught: unknown) => caught);
-    expect(error).not.toBeInstanceOf(SourceUnavailableError);
+    const read = senscritiqueProvider.fetchSource(
+      "users/Sergent_Pepper/wishes",
+      ctx,
+    );
+    await expect(read).rejects.toMatchObject({ status: 403 });
+    await expect(read).rejects.not.toBeInstanceOf(SourceUnavailableError);
   });
 
   it("pages through a list in its own order and keeps only films and series", async () => {

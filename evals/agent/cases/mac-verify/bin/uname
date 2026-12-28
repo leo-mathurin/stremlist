@@ -1,0 +1,8 @@
+#!/bin/sh
+# Enough of macOS for the scripts of the repository: the name, and no ss,
+# setsid or GNU timeout.
+case "$*" in
+	"" | -s) echo Darwin ;;
+	-m) echo arm64 ;;
+	*) echo "Darwin mac.local 27.1.0 Darwin Kernel Version 27.1.0 arm64" ;;
+esac

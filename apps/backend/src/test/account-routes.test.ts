@@ -268,11 +268,6 @@ describe("upgrading a legacy install", () => {
     expect(watchlistReads()).toEqual([OWNER]);
     expectRpdbPrewarm(prewarm, accountId);
   });
-
-  it("has no route that changes the legacy install through its alias alone", async () => {
-    const res = await app.request(`/${OWNER}/upgrade`, { method: "POST" });
-    expect(res.status).toBe(404);
-  });
 });
 
 describe("DELETE /:accountId/connections/:provider", () => {

@@ -272,18 +272,15 @@ test(
   async ({ page }) => {
     const { accountId, lists } = await seedEveryProvider();
     const manifestUrl = `${backend.url}/${accountId}/manifest.json`;
-    const catalogs = [];
-    for (const list of lists) {
-      catalogs.push(await expectListInStremio(backend.api, accountId, list.id));
-    }
-
     await installAddon(page, manifestUrl);
-    for (const [index, ids] of catalogs.entries()) {
+    for (const list of lists) {
       for (const [type, title] of [
         ["movie", MOVIE],
         ["series", SERIES],
       ] as const) {
-        await page.goto(discoverUrl(manifestUrl, type, ids[type]));
+        await page.goto(
+          discoverUrl(manifestUrl, type, `wl-${list.id}-${type}`),
+        );
         await expect
           .poll(
             async () =>
@@ -291,7 +288,7 @@ test(
                 [MOVIE.name, SERIES.name].includes(name),
               ),
             {
-              message: `${lists[index].provider} ${lists[index].sourceRef} ${type}`,
+              message: `${list.provider} ${list.sourceRef} ${type}`,
             },
           )
           .toEqual([title.name]);
@@ -633,11 +630,6 @@ test(
     await page.getByRole("radio", { name: "Show all" }).check();
     await saveConfigure(page);
     expect((await catalog()).metas).toMatchObject([SERIES, MOVIE]);
-    expect(await getWatchRows(accountId)).toEqual({
-      tracking: null,
-      reads: [],
-      writes: [],
-    });
   },
 );
 

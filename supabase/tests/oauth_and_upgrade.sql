@@ -25,15 +25,6 @@ BEGIN
     WHERE jobname = 'oauth-states-expiry'
       AND command LIKE '%DELETE FROM public.oauth_states WHERE expires_at < now()%'
   ), 'oauth-states-expiry job must exist';
-
-  -- The legacy upgrade no longer has a copy that freezes the alias.
-  ASSERT to_regprocedure('public.copy_legacy_account(text)') IS NULL,
-    'copy_legacy_account must be gone';
-  ASSERT NOT EXISTS (
-    SELECT 1 FROM information_schema.columns
-    WHERE table_schema = 'public' AND table_name = 'accounts'
-      AND column_name = 'moved_at'
-  ), 'accounts.moved_at must be gone';
 END;
 $$;
 

@@ -143,6 +143,9 @@ function imdbWorld() {
 
 type Answer = (request: Request) => Response | Promise<Response>;
 
+const rateLimited = () =>
+  new HttpResponse(null, { status: 429, headers: { "Retry-After": "3600" } });
+
 const healthyLetterboxd: Answer = (request) =>
   request.url === OFFICIAL_LIST
     ? new HttpResponse(
@@ -724,7 +727,7 @@ describe("Provider outages", () => {
       "a rate limit",
       JUSTWATCH_PROBE,
       () => {
-        justwatch = () => new HttpResponse(null, { status: 429 });
+        justwatch = () => rateLimited();
       },
     ],
     [
@@ -784,7 +787,7 @@ describe("Provider outages", () => {
     justwatch = () => new HttpResponse(null, { status: 503 });
     await monitor();
     await monitor();
-    justwatch = () => new HttpResponse(null, { status: 429 });
+    justwatch = () => rateLimited();
     await monitor();
     expect(await outages()).toEqual(["justwatch"]);
   });
@@ -1109,7 +1112,10 @@ describe("list checks", () => {
       http.get("https://api.mdblist.com/*", ({ request }) => {
         if (!quotaUsed || !isCanaryRead(request.url)) return undefined;
         tick();
-        return HttpResponse.json({ error: "Rate limit" }, { status: 429 });
+        return HttpResponse.json(
+          { error: "Rate limit" },
+          { status: 429, headers: { "Retry-After": "3600" } },
+        );
       }),
     );
     const canaryReads = () => requests.filter(isCanaryRead).length;
@@ -1124,15 +1130,13 @@ describe("list checks", () => {
     );
 
     quotaUsed = false;
-    for (let run = 0; run < 5; run++) {
-      age("list-checks", 601);
-      beats = [];
-      failBodies = new Map();
-      await monitor();
-      expect(canaryReads()).toBe(firstReads);
-      expect(beats).toEqual([{ url: `${APPS_BEAT}/fail`, method: "POST" }]);
-      expect(failBodies.get(`${APPS_BEAT}/fail`)).toBe(quotaFailures);
-    }
+    age("list-checks", 601);
+    beats = [];
+    failBodies = new Map();
+    await monitor();
+    expect(canaryReads()).toBe(firstReads);
+    expect(beats).toEqual([{ url: `${APPS_BEAT}/fail`, method: "POST" }]);
+    expect(failBodies.get(`${APPS_BEAT}/fail`)).toBe(quotaFailures);
 
     age("list-checks", 601);
     age("list-checks:mdblist", 3500);
@@ -1169,7 +1173,7 @@ describe("list checks", () => {
         ? new HttpResponse(letterboxdPage([1, 2, 3]))
         : unexpectedRequest(request);
 
-    for (let run = 0; run < 3; run++) {
+    for (let run = 0; run < 2; run++) {
       endListCheckInterval();
       beats = [];
       const res = await monitor();

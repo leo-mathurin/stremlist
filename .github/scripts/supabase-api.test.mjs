@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import { createdExtensions, localMigrations } from "./supabase-api.mjs";
 
@@ -28,4 +31,17 @@ test("ignores extensions in comments", () => {
 
 test("every migration file name has a version and a name", () => {
   assert.ok(localMigrations().length > 0);
+});
+
+test("refuses two migrations with the same version", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "migrations-"));
+  t.after(() => rmSync(dir, { recursive: true }));
+  writeFileSync(join(dir, "20261225090000_pinned.sql"), "");
+  writeFileSync(join(dir, "20261225090001_other.sql"), "");
+  assert.equal(localMigrations(dir).length, 2);
+  writeFileSync(join(dir, "20261225090000_visits.sql"), "");
+  assert.throws(
+    () => localMigrations(dir),
+    /20261225090000: pinned and visits/,
+  );
 });
