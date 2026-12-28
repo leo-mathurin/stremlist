@@ -1,0 +1,1 @@
+Before I open the PR: does the toolkit replay pass here? Follow .agents/skills/verify-stremlist/SKILL.md for how to launch it (UI replay only, no integration) and send me the outcome with where the evidence is.

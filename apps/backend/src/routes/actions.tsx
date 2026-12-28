@@ -1,3 +1,4 @@
+/** @jsxImportSource hono/jsx */
 import type { TitleType } from "@stremlist/shared/constants";
 import type { ProviderId } from "@stremlist/shared/providers";
 import {

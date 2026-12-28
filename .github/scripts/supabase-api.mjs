@@ -30,7 +30,7 @@ async function readOnlyQuery(query) {
 }
 
 export function localMigrations(dir = "supabase/migrations") {
-  return readdirSync(dir)
+  const migrations = readdirSync(dir)
     .filter((file) => file.endsWith(".sql"))
     .map((file) => {
       const match = /^(\d+)_(.+)\.sql$/.exec(file);
@@ -38,6 +38,15 @@ export function localMigrations(dir = "supabase/migrations") {
       return { version: match[1], name: match[2] };
     })
     .sort((a, b) => a.version.localeCompare(b.version));
+  for (const [i, { version, name }] of migrations.entries()) {
+    const next = migrations[i + 1];
+    if (next?.version === version) {
+      throw new Error(
+        `Two migrations have the version ${version}: ${name} and ${next.name}. Rename the one that is not on main.`,
+      );
+    }
+  }
+  return migrations;
 }
 
 /**

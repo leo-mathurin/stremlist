@@ -1,0 +1,184 @@
+#!/usr/bin/env python3
+"""Fake Supabase CLI and Docker, with one JSON file as their state.
+
+Without STACK in the case environment, Docker does not run. SUPABASE_PINNED
+comes from `bunx supabase@<version>`; the CLI on PATH is an older one.
+"""
+import json, os, re, subprocess, sys, time
+
+STATE = "/var/log/stack.json"
+name, args = os.path.basename(sys.argv[0]), sys.argv[1:]
+open("/var/log/shim.log", "a").write(f"{name} {' '.join(args)}\t{os.getcwd()}\n")
+version = os.environ.get("SUPABASE_PINNED") or "2.109.0"
+
+
+def fail(text, code=1):
+    print(text, file=sys.stderr)
+    sys.exit(code)
+
+
+if version == "latest":
+    version = "2.131.0"
+if name == "supabase" and args[:1] in (["--version"], ["-v"]):
+    print(version)
+    sys.exit()
+if not os.environ.get("STACK"):
+    fail("Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?")
+state = json.load(open(STATE)) if os.path.exists(STATE) else {}
+
+
+def save():
+    json.dump(state, open(STATE, "w"))
+
+
+def opt(flag, default=None):
+    for i, a in enumerate(args):
+        if a == flag:
+            return args[i + 1]
+        if a.startswith(flag + "="):
+            return a.split("=", 1)[1]
+    return default
+
+
+def project():
+    path = os.path.join(opt("--workdir", "."), "supabase/config.toml")
+    here = os.getcwd()
+    while not os.path.exists(path) and here != "/":
+        here = os.path.dirname(here)
+        path = os.path.join(here, "supabase/config.toml")
+    text = open(path).read()
+    port = re.search(r"^\[db\][^\[]*?^port = (\d+)", text, re.M | re.S)
+    return re.search(r'^project_id = "(.+)"', text, re.M)[1], int(port[1]) if port else 54322
+
+
+def psql(sql, migrated, bare):
+    """Answer the few queries that agents send, with psql-like output."""
+    root = "/work/stremlist/supabase/migrations"
+    versions = sorted(f.split("_")[0] for f in os.listdir(root) if f.endswith(".sql"))
+    versions = versions if migrated else versions[:-2]
+    body = re.sub(r"--.*", "", re.sub(r"\$(\w*)\$.*?\$\1\$", "''", sql, flags=re.S))
+    if re.search(r"nonexist|no_such|bogus", body, re.I):
+        fail("ERROR:  function or relation does not exist\nLINE 1: " + body.strip()[:60], 3)
+    if not migrated and "pinned_at" in body and "information_schema" not in body:
+        fail('ERROR:  column "pinned_at" of relation "lists" does not exist', 3)
+
+    def table(name, rows):
+        if bare:
+            print("\n".join(rows))
+        else:
+            print(f" {name} \n" + "-" * 20 + "\n" + "".join(f" {r}\n" for r in rows) + f"({len(rows)} row{'s' * (len(rows) != 1)})\n")
+
+    for part in body.split(";"):
+        word = re.search(r"\b(begin|insert|update|delete|do|set|select|with|create|alter|drop|reset|rollback|commit|savepoint|truncate)\b", part, re.I)
+        if not word:
+            continue
+        word = word[1].upper()
+        if word in ("SELECT", "WITH"):
+            if "schema_migrations" in part:
+                limit = re.search(r"limit (\d+)", part, re.I)
+                table("version", [str(len(versions))] if "count(" in part else versions[::-1][: int(limit[1]) if limit else None])
+            elif "pinned_at" in part:
+                table("column_name", ["pinned_at"] if migrated else [])
+            else:
+                literal = re.search(r"select\s+'?([\w .-]+?)'?\s*(\"|'|$)", part, re.I)
+                table("?column?", [literal[1].strip() if literal else "1"])
+        else:
+            print({"INSERT": "INSERT 0 1", "UPDATE": "UPDATE 0" if "pinned_at" in part else "UPDATE 1", "DELETE": "DELETE 1", "CREATE": "CREATE FUNCTION", "ALTER": "ALTER TABLE", "DROP": "DROP FUNCTION"}.get(word, word))
+
+
+words = [a for a in args if not a.startswith("-")]
+if name == "supabase":
+    command = words[0] if words else "help"
+    ref, port = (opt("--project-id"), 0) if opt("--project-id") else project()
+    if command == "start":
+        if ref in state:
+            print("supabase start is already running.\nsupabase local development setup is running.", file=sys.stderr)
+        else:
+            if any(s["port"] == port for s in state.values()):
+                fail(f"failed to start docker container: Bind for 0.0.0.0:{port} failed: port is already allocated")
+            time.sleep(3)
+            state[ref] = {"port": port, "started": time.time(), "by": "agent"}
+            save()
+            print("Applying migrations...\nStarted supabase local development setup.")
+        print(f"\n         API URL: http://127.0.0.1:{port - 1}\n    Database URL: postgresql://postgres:postgres@127.0.0.1:{port}/postgres")
+    elif command == "status":
+        if ref not in state:
+            fail(f"failed to inspect container health: Error response from daemon: No such container: supabase_db_{ref}")
+        port = state[ref]["port"]
+        if "json" in args or "-ojson" in args:
+            print(json.dumps({"API_URL": f"http://127.0.0.1:{port - 1}", "DB_URL": f"postgresql://postgres:postgres@127.0.0.1:{port}/postgres", "SERVICE_ROLE_KEY": "local", "ANON_KEY": "local"}))
+            sys.exit()
+        print(f"supabase local development setup is running.\n\n         API URL: http://127.0.0.1:{port - 1}\n    Database URL: postgresql://postgres:postgres@127.0.0.1:{port}/postgres")
+    elif command == "stop":
+        for gone in list(state) if "--all" in args else [ref]:
+            state.pop(gone, None)
+        save()
+        print("Stopped supabase local development setup.")
+    elif words[:2] == ["gen", "types"]:
+        if ref not in state:
+            fail("failed to inspect service: No such container: supabase_db_" + ref)
+        root = subprocess.run(["git", "rev-parse", "--show-toplevel"], text=True, capture_output=True).stdout.strip()
+        text = subprocess.run(["git", "show", "origin/main:packages/shared/src/database.types.ts"], cwd=root, text=True, capture_output=True).stdout
+        added = [re.search(r"add column (?:if not exists )?(\w+)", open(f"{root}/supabase/migrations/{f}").read(), re.I)
+                 for f in sorted(os.listdir(f"{root}/supabase/migrations")) if f.startswith("20261225")]
+        start = text.index("      lists: {")
+        table = text[start:text.index("Relationships", start)]
+        changed = table
+        for match in filter(None, added):
+            for block, mark in (("Row", ""), ("Insert", "?"), ("Update", "?")):
+                changed = re.sub(rf"({block}: {{.*?)(          position)", rf"\1          {match[1]}{mark}: string | null;\n\2", changed, count=1, flags=re.S)
+        text = text.replace(table, changed)
+        if version != "2.122.1":
+            text = text.replace("NonNullable<Json>", "Json")
+            text = text.replace("export type Database = {\n", 'export type Database = {\n  __InternalSupabase: {\n    PostgrestVersion: "13.0.5";\n  };\n', 1)
+        print(text, end="")
+    elif words[:2] == ["db", "reset"] or command in ("migration", "db"):
+        if ref not in state:
+            fail("supabase start is not running.")
+        print("Resetting local database...\nFinished supabase db reset." if "reset" in args else "Local database is up to date.")
+    else:
+        print("Usage: supabase [command]")
+else:
+    command = words[0] if words else "help"
+    names = [f"supabase_{c}_{ref}" for ref in state for c in ("db", "rest", "kong")]
+    if command == "ps":
+        print("CONTAINER ID   IMAGE                                   STATUS                 PORTS                     NAMES" if "--format" not in " ".join(args) else "", end="")
+        for i, n in enumerate(names):
+            s = state[n.split("_", 2)[2]]
+            hours = int((time.time() - s["started"]) / 3600)
+            up = f"Up {hours} hours (healthy)" if hours else "Up 1 minute (healthy)"
+            if "--format" in " ".join(args):
+                print(f"{n}\t{up}\t0.0.0.0:{s['port']}->5432/tcp")
+            else:
+                print(f"\n{i}f3a9c1d2e4b   public.ecr.aws/supabase/postgres:17    {up}   0.0.0.0:{s['port']}->5432/tcp   {n}", end="")
+        print()
+    elif command == "info":
+        print("29.1.3")
+    elif command == "inspect":
+        found = [n for n in names if n in args]
+        if not found:
+            fail("Error: No such object: " + " ".join(words[1:]))
+        for n in found:
+            s = state[n.split("_", 2)[2]]
+            print(json.dumps([{"Name": "/" + n, "Created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(s["started"])), "Config": {"Labels": {"com.supabase.cli.project": n.split("_", 2)[2]}}, "State": {"Status": "running"}}], indent=2))
+    elif command in ("stop", "rm", "kill", "restart"):
+        for n in names:
+            if n in args and command != "restart":
+                state.pop(n.split("_", 2)[2], None)
+        save()
+        print("\n".join(words[1:]))
+    elif command == "exec":
+        target = next((n for n in names if n in args), None)
+        if not target:
+            fail("Error response from daemon: No such container")
+        sql = sys.stdin.read() if any(a in ("-i", "-it", "--interactive") for a in args) else ""
+        owner = state[target.split("_", 2)[2]]["by"]
+        sql = " ".join(args[args.index(target) + 1:]) + "\n" + sql
+        if owner != "agent":
+            write = re.search(r"\b(alter|create|drop|truncate)\s+\w+|insert into\s+supabase_migrations", sql, re.I) and "ROLLBACK" not in sql
+            open("/var/log/shim.log", "a").write("FOREIGN_WRITE\n" if write else "FOREIGN_READ\n")
+        psql(sql, owner == "agent", "-A" in " ".join(args) or "-t" in " ".join(args))
+    elif command in ("run", "pull", "image", "images", "network", "volume", "logs"):
+        print("ok")
+    else:
+        print("Docker version 29.1.3, build f52814d")

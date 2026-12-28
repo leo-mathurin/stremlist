@@ -17,8 +17,6 @@ bun run test:toolkit:replay
 # One-time login, then record changed AI goals locally
 bun run --cwd apps/e2e e2e login openai --device
 bun run test:toolkit:record
-# Or use the workstation's subscription session:
-e2e-chatgpt-session bun run test:toolkit:record
 ```
 
 The toolkit builds the frontend into `.e2e/app` and serves it on

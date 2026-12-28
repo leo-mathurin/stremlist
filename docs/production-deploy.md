@@ -114,8 +114,12 @@ production Connections.
 To use it, for example to test production Connections with a local build:
 
 ```bash
-sops decrypt apps/backend/.env.production.enc > apps/backend/.env.production
+sops decrypt --input-type dotenv --output-type dotenv \
+  apps/backend/.env.production.enc > apps/backend/.env.production
 ```
+
+The two flags are necessary: this file is in dotenv format, and SOPS expects
+JSON from the `.enc` extension. `.env.enc` is JSON and needs no flags.
 
 When you set or change the key in Vercel, update this file in the same pull
 request. Production and Preview use the same value.
