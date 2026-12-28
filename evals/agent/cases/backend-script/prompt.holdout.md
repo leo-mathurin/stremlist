@@ -1,0 +1,1 @@
+With a quick script against the real code (not the built bundle, not a copy), show me the JSON that the backend answers on `/manifest.json` through `app.fetch`. I only need the `id` and the number of catalogs. Remove the script afterwards.

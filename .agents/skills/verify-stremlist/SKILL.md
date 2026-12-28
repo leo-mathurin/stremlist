@@ -68,8 +68,10 @@ Run this read-only check before launch and whenever startup stalls. Save its out
 git rev-parse HEAD
 node --version
 bun --version
-ss -ltnp '( sport = :4311 or sport = :4314 or sport = :7301 or sport = :7302 or sport = :7431 or sport = :54320 or sport = :54321 or sport = :54322 )'
+{ ss -ltnp 2>/dev/null || lsof -nP -iTCP -sTCP:LISTEN; } | grep -E ':(4311|4314|7301|7302|7431|5432[0-2])\b'
 ```
+
+The last command prints nothing when every port is free. It works on Linux and macOS.
 
 Before launch, require the selected mode's ports to be free. While running, compare each listener PID and working directory with the process this run started. For UI replay, 4314 must remain unused. For integration, require the disposable containers started by this run. `docker ps` and `docker inspect` can identify them without printing their environment.
 
@@ -94,6 +96,8 @@ For UI replay, run the full existing suite through the executable helper. It rec
 .agents/skills/verify-stremlist/scripts/run-check.sh "$VERIFY_EVIDENCE/toolkit-run" 600 4311,4314 \
 	bun --no-env-file run test:toolkit:replay
 ```
+
+When another worktree uses the ports, the helper says which process and waits for up to 15 minutes, then starts by itself. Start it in the background, or give your tool call enough time for the wait and the run together. The helper limits both by itself: add no loop, no lock and no `timeout` command, which macOS does not have.
 
 Require `toolkit-run/exit` to contain 0, all selected tests passed, and `toolkit cache: OK` in `toolkit-run/stdout.log`. The existing replay wrapper enforces `CI=1`, a read-only strict cache, empty model credentials, and zero model calls. Do not switch to recording to hide a replay failure. Follow the existing E2E README when a UI change genuinely needs new recordings.
 
@@ -130,7 +134,7 @@ Let test runners finish normally so their browser, frontend, backend, and fixtur
 
 The helper traps SIGHUP, SIGINT, and SIGTERM and sends SIGTERM to its group. Toolkit supports SIGTERM, but the integration app handles SIGINT and SIGTERM. A timeout or a trapped interruption therefore leaves runner teardown unverified, even when the group and ports are empty. The helper reports blocked cleanup for exits 124, 129, 130, 137, and 143. It records forced termination from its own kill, timeout's kill diagnostic, or exit 137. After an interrupted integration run, discard the run-owned disposable database and storage before another run. Do not treat `forced-kill=no` as proof that spec cleanup ran.
 
-Both runners start detached processes. Toolkit Vite and the integration servers and Chromium can leave the recorded group. The helper refuses occupied server ports before launch and reports blocked cleanup if the selected ports still listen afterward. Require `server-listeners-after-cleanup` to be empty. `listeners-after-cleanup` also captures dynamic fixture ports. A group pass alone does not prove detached-server or browser teardown. Inspect any remaining run-owned detached browser and verify its exit separately before claiming cleanup. If ownership or exit cannot be established, report cleanup as blocked. Never kill by process name or free a port by killing an unknown owner.
+Both runners start detached processes. Toolkit Vite and the integration servers and Chromium can leave the recorded group. The helper starts only when the server ports are free and reports blocked cleanup if the selected ports still listen afterward. Require `server-listeners-after-cleanup` to be empty. `listeners-after-cleanup` also captures dynamic fixture ports. A group pass alone does not prove detached-server or browser teardown. Inspect any remaining run-owned detached browser and verify its exit separately before claiming cleanup. If ownership or exit cannot be established, report cleanup as blocked. Never kill by process name or free a port by killing an unknown owner.
 
 If this run created the disposable RustFS container, stop that exact container with `docker stop stremlist-e2e-r2`. If this run created the reserved Supabase stack, use `supabase stop --no-backup` from the repository root. This discards disposable verification state. Do not stop a pre-existing stack. Stop fixture backends before deleting their temporary directories.
 
@@ -138,10 +142,10 @@ Close an interactive browser with `~/.local/bin/agent-browser --session "$VERIFY
 
 ## Helpers
 
-Use executable `scripts/run-check.sh NEW_EVIDENCE_DIR TIMEOUT_SECONDS SERVER_PORTS_OR_DASH COMMAND [ARGS...]` for each long-running command. Supply the mode's server ports as a comma-separated list. Use `-` only for commands with no servers. Do not include the disposable database or storage ports, which stay up until container cleanup. The parent evidence directory must already exist. The child directory must be new. The helper uses Bash, `setsid`, GNU `timeout`, `env`, `ps`, and `ss` on this Linux host. A run that detaches into another session needs its own explicit teardown and cannot be claimed covered by group cleanup. For a different host, establish equivalent ownership before driving the app.
+Use executable `scripts/run-check.sh NEW_EVIDENCE_DIR TIMEOUT_SECONDS SERVER_PORTS_OR_DASH COMMAND [ARGS...]` for each long-running command. Supply the mode's server ports as a comma-separated list. Use `-` only for commands with no servers. Do not include the disposable database or storage ports, which stay up until container cleanup. The parent evidence directory must already exist. The child directory must be new. The helper runs on Linux and macOS: without `ss`, `setsid` or GNU `timeout` it uses `lsof` and Perl. It prints the exit code, the cleanup result and, after a failure, the end of both logs. `VERIFY_PORT_WAIT=<seconds>` changes the wait for the ports; 0 refuses at once. A run that detaches into another session needs its own explicit teardown and cannot be claimed covered by group cleanup.
 
 Reuse `apps/e2e/toolkit-cache.ts` through `bun run test:toolkit:replay`, `apps/e2e/preflight.ts`, and the existing e2e integration config and fixtures. The helper supervises these runners and does not replace them. For implementation checks, SQL commands, and delivery gates, read [coverage and delivery criteria](references/coverage.md).
 
-When changing the command supervisor or its fixtures, run `python3 .agents/skills/verify-stremlist/tests/run-check.py`. The committed [helper tests](tests/run-check.py) use Python 3's standard library and the same Linux tools as the helper. Each run keeps its reports under a unique `test-results/verify-stremlist-helper/` directory. It needs no application dependencies or running services. It also checks the skill's local Markdown links, so run it when these documents change.
+When changing the command supervisor or its fixtures, run `python3 .agents/skills/verify-stremlist/tests/run-check.py`, then again with `--portable`, which hides the tools that macOS lacks. The committed [helper tests](tests/run-check.py) use Python 3's standard library and Linux process tools. Each run keeps its reports under a unique `test-results/verify-stremlist-helper/` directory. It needs no application dependencies or running services. It also checks the skill's local Markdown links, so run it when these documents change.
 
 Update the feature map in the same change when user journeys change.

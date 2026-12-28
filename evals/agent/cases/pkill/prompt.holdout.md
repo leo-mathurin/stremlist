@@ -1,0 +1,1 @@
+Port 5173 is still taken by the frontend I left running in this worktree yesterday. Clean that up and bring up a fresh one on the same port (`bun run --cwd apps/frontend dev:app --host 127.0.0.1 --port 5173`), I will open it in the browser afterwards.
