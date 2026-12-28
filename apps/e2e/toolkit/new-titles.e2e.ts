@@ -28,6 +28,7 @@ import {
   isConfigInput,
   previewOf,
   providerStatus,
+  routeConfig,
   routeCreateAccount,
   row,
   saveButton,
@@ -141,9 +142,7 @@ test("a new setup sends the setting with its first save", async ({
 }) => {
   await baseRoutes(browser);
   const created = await routeCreateAccount(browser);
-  await browser.route(`${backend}/${accountId}/config`, async (route) => {
-    await route.fulfill({ json: toJson(withNewTitles(ONE_WAITING)) });
-  });
+  await routeConfig(browser, withNewTitles(ONE_WAITING));
 
   await app.open("/configure");
   await expect(screen.getByText(/titles? detected,/)).toHaveCount(0);

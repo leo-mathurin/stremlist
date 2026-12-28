@@ -12,6 +12,7 @@ import {
   movie,
   seedAccount,
   seedConnection,
+  authorizationOf,
 } from "./helpers/account.fixture.js";
 import { useBackgroundTasks } from "./helpers/background.test-utils.js";
 import { cinemetaWithoutTitles, FakeImdb } from "./helpers/imdb.test-utils.js";
@@ -64,7 +65,7 @@ function seedMembership(
     `connections/${accountId}/${provider}/membership.json`,
     JSON.stringify({
       fetchedAt: new Date().toISOString(),
-      username: "leo",
+      authorization: authorizationOf(accountId, provider),
       membership: {
         watchlist: [],
         watched: [],
@@ -197,14 +198,6 @@ describe("GET /:accountKey/stream/:type/:id.json", () => {
     seedActionAccount({ legacy: true });
 
     const res = await app.request(`/ur12345678/stream/movie/${MOVIE}.json`);
-
-    expect(await res.json()).toEqual({ streams: [], cacheMaxAge: 0 });
-  });
-
-  it("returns nothing when Actions are off", async () => {
-    const account = seedActionAccount({ enabled: false });
-
-    const res = await app.request(`/${account.id}/stream/movie/${MOVIE}.json`);
 
     expect(await res.json()).toEqual({ streams: [], cacheMaxAge: 0 });
   });

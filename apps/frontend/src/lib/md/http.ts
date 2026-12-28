@@ -1,3 +1,4 @@
+import { markdownPath } from "../../content/page-heads";
 import { absoluteUrl } from "../../content/site";
 import { publicUserCount } from "../public-stats";
 import {
@@ -12,7 +13,6 @@ import {
 } from "./discovery";
 import {
   getMarkdownPage,
-  markdownPath,
   PASSTHROUGH_MARKDOWN_ROUTES,
   renderMarkdownPage,
 } from "./registry";
@@ -86,12 +86,16 @@ export function aiRequestPath(request: Request) {
   if (/^\/(?:api|assets|providers|_next|\.well-known)(?:\/|$)/.test(path))
     return null;
   if (path.endsWith(".md")) return path;
-  if (url.searchParams.has("userId") || url.searchParams.has("account"))
-    return null;
+  if (opensAccount(url)) return null;
   const page = getMarkdownPage(path);
   return page && prefersMarkdown(request.headers.get("accept"))
     ? markdownPath(page.path)
     : null;
+}
+
+/** Whether the address opens an account, so the app chooses what to show. */
+export function opensAccount(url: URL) {
+  return url.searchParams.has("account") || url.searchParams.has("userId");
 }
 
 export function htmlHeaders(path: string) {

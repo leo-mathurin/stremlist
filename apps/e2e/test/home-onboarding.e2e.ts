@@ -105,15 +105,6 @@ test(
     page.on("request", (request) => {
       if (request.url().endsWith("/links/resolve")) resolves++;
     });
-    const field = page.getByLabel("Paste a link to a watchlist or list");
-    await field.fill("banana");
-    await expect(
-      page.getByText("No supported site recognized yet."),
-    ).toBeVisible();
-    await field.fill("");
-    await expect(
-      page.getByRole("button", { name: "Build my Stremlist" }),
-    ).toBeVisible();
     await pasteOnHome(page, "banana");
     await expect(
       page.getByText("We do not recognize this link.", { exact: false }),

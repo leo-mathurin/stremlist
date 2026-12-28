@@ -84,15 +84,10 @@ export function parseLetterboxdPage(html: string, { diary = false } = {}) {
       invalid.push("poster");
       continue;
     }
-    const uid = posterIdentifier.safeParse(identifier);
-    if (!uid.success || !uid.data.uid.startsWith("film:")) {
-      invalid.push("identifier");
-      continue;
-    }
     const name = attribute(card, "data-item-name") ?? "";
     const match = /^(.*?)\s*\((\d{4})\)$/.exec(name);
     const parsed = letterboxdFilmSchema.safeParse({
-      uid: uid.data.uid,
+      uid: posterIdentifier.safeParse(identifier).data?.uid,
       slug: attribute(card, "data-item-slug"),
       title: match?.[1] ?? name,
       year: match ? Number(match[2]) : undefined,

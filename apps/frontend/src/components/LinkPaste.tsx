@@ -121,10 +121,10 @@ function describeLinkProblem(
     case "premium_only":
     case "not_titles":
     case "plex_server_unreachable":
+    case "rate_limited":
     case "unavailable":
       return { provider, message: `${title}. ${fix}` } satisfies LinkProblem;
   }
-  return { provider, message: `${title}. ${fix}` } satisfies LinkProblem;
 }
 
 async function resolveLink(
@@ -273,12 +273,7 @@ export default function LinkPaste({
       );
       return;
     }
-    const resolvedProblem = onResolved({
-      provider: body.provider,
-      sourceRef: body.sourceRef,
-      suggestedTitle: body.suggestedTitle,
-      defaultDisplayMode: body.defaultDisplayMode,
-    });
+    const resolvedProblem = onResolved(body);
     if (resolvedProblem) setProblem(resolvedProblem);
     else setValue("");
   };

@@ -22,6 +22,7 @@ import {
   seedList,
 } from "../../test/helpers/account.fixture.js";
 import { useBackgroundTasks } from "../../test/helpers/background.test-utils.js";
+import { postJson } from "../../test/helpers/config-api.js";
 import {
   cinemetaWithoutTitles,
   FakeImdb,
@@ -363,12 +364,8 @@ describe("saving the metadata language", () => {
     sortOption: "added_at-asc",
   };
 
-  async function save(accountId: string, body: Record<string, unknown>) {
-    return app.request(`/${accountId}/config`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lists: [list], ...body }),
-    });
+  function save(accountId: string, body: Record<string, unknown>) {
+    return postJson(`/${accountId}/config`, { lists: [list], ...body });
   }
 
   async function savedLanguage(accountId: string) {
@@ -377,20 +374,15 @@ describe("saving the metadata language", () => {
   }
 
   it("starts new Accounts on en-US", async () => {
-    const res = await app.request("/accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lists: [list] }),
-    });
+    const res = await postJson("/accounts", { lists: [list] });
     const { accountId } = await readJson(res, createdAccountBody);
     expect(await savedLanguage(accountId)).toBe("en-US");
   });
 
   it("creates an Account with the chosen language", async () => {
-    const res = await app.request("/accounts", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ lists: [list], metadataLanguage: "it-IT" }),
+    const res = await postJson("/accounts", {
+      lists: [list],
+      metadataLanguage: "it-IT",
     });
     const { accountId } = await readJson(res, createdAccountBody);
     expect(await savedLanguage(accountId)).toBe("it-IT");

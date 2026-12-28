@@ -1,4 +1,11 @@
-import { afterEach, beforeEach, describe, expect, it } from "vite-plus/test";
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vite-plus/test";
 import {
   decryptSecret,
   encryptSecret,
@@ -16,19 +23,15 @@ function tamper(stored: string, index: number) {
   return `${version}:${raw.toString("base64")}`;
 }
 
+beforeEach(() => {
+  vi.stubEnv("CONNECTION_ENCRYPTION_KEY", KEY);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+});
+
 describe("Connection secret encryption", () => {
-  let saved: string | undefined;
-
-  beforeEach(() => {
-    saved = process.env.CONNECTION_ENCRYPTION_KEY;
-    process.env.CONNECTION_ENCRYPTION_KEY = KEY;
-  });
-
-  afterEach(() => {
-    if (saved === undefined) delete process.env.CONNECTION_ENCRYPTION_KEY;
-    else process.env.CONNECTION_ENCRYPTION_KEY = saved;
-  });
-
   it.each(["access-token", "", "é🔑 unicode", "x".repeat(4096)])(
     "round-trips %j",
     (secret) => {
@@ -59,7 +62,7 @@ describe("Connection secret encryption", () => {
 
   it("does not decrypt with another key", () => {
     const stored = encryptSecret("access-token");
-    process.env.CONNECTION_ENCRYPTION_KEY = OTHER_KEY;
+    vi.stubEnv("CONNECTION_ENCRYPTION_KEY", OTHER_KEY);
     expect(() => decryptSecret(stored)).toThrow();
   });
 
@@ -71,7 +74,7 @@ describe("Connection secret encryption", () => {
   );
 
   it("refuses to work without a key", () => {
-    delete process.env.CONNECTION_ENCRYPTION_KEY;
+    vi.stubEnv("CONNECTION_ENCRYPTION_KEY", undefined);
     expect(() => encryptSecret("access-token")).toThrow(
       "Missing CONNECTION_ENCRYPTION_KEY environment variable",
     );
@@ -81,7 +84,7 @@ describe("Connection secret encryption", () => {
     ["too short", Buffer.alloc(16, 1).toString("base64")],
     ["too long", Buffer.alloc(48, 1).toString("base64")],
   ])("refuses a key that is %s", (_label, key) => {
-    process.env.CONNECTION_ENCRYPTION_KEY = key;
+    vi.stubEnv("CONNECTION_ENCRYPTION_KEY", key);
     expect(() => encryptSecret("access-token")).toThrow(
       "CONNECTION_ENCRYPTION_KEY must be 32 bytes in base64",
     );
@@ -89,16 +92,6 @@ describe("Connection secret encryption", () => {
 });
 
 describe("stable secret encryption", () => {
-  let saved: string | undefined;
-  beforeEach(() => {
-    saved = process.env.CONNECTION_ENCRYPTION_KEY;
-    process.env.CONNECTION_ENCRYPTION_KEY = KEY;
-  });
-  afterEach(() => {
-    if (saved === undefined) delete process.env.CONNECTION_ENCRYPTION_KEY;
-    else process.env.CONNECTION_ENCRYPTION_KEY = saved;
-  });
-
   it.each(["token", "", "é🔑 unicode", "x".repeat(4096)])(
     "round-trips %j",
     (secret) => {

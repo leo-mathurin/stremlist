@@ -24,11 +24,9 @@ export function isPublicReadInFlight(
   ref: string,
   firstPage?: { reverse: boolean },
 ) {
-  const full = `${adapterId}:${ref}`;
   return (
-    activeReads.has(full) ||
-    (firstPage !== undefined &&
-      activeReads.has(snapshotKey(adapterId, ref, firstPage)))
+    activeReads.has(snapshotKey(adapterId, ref)) ||
+    activeReads.has(snapshotKey(adapterId, ref, firstPage))
   );
 }
 
@@ -69,14 +67,9 @@ function publicSnapshot(
   if (forceRefresh) {
     reads.delete(`${full}:first`);
     reads.delete(`${full}:last`);
-  }
-  if (!forceRefresh) {
-    const cachedFull = reads.get(full);
-    if (cachedFull) return cachedFull;
-    if (firstPage) {
-      const cachedPage = reads.get(key);
-      if (cachedPage) return cachedPage;
-    }
+  } else {
+    const cached = reads.get(full) ?? reads.get(key);
+    if (cached) return cached;
   }
   const ttlMs = adapter.freshnessFor?.(ref) ?? adapter.freshnessMs;
   activeReads.add(key);

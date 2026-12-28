@@ -15,6 +15,7 @@ export const SOURCE_PROBLEM_REASONS = [
   "premium_only",
   "not_titles",
   "plex_server_unreachable",
+  "rate_limited",
   "unavailable",
 ] as const;
 
@@ -147,6 +148,11 @@ export function sourceProblemCopy(
       return {
         title: "Stremlist cannot reach this Plex Media Server",
         fix: "Check that the server is running and Remote Access is enabled in Plex.",
+      } satisfies SourceProblemCopy;
+    case "rate_limited":
+      return {
+        title: `Your ${label} account reached its request limit`,
+        fix: `All the apps connected to your ${label} account share this limit. Try again later.`,
       } satisfies SourceProblemCopy;
     case "unavailable":
       return {

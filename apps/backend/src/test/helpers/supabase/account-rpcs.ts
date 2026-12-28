@@ -133,16 +133,10 @@ function createAccountWithConfig(args: RpcArgs) {
   const account = db.insert("accounts", { is_active: true });
   const accountId = mustString(account.id, "accounts.id");
   const saved = replaceAccountConfig({
+    ...args,
     p_account_id: accountId,
-    p_rpdb_api_key: args.p_rpdb_api_key,
-    p_lists: args.p_lists,
     p_actions_enabled: null,
     p_action_providers: null,
-    p_new_titles_catalog: args.p_new_titles_catalog,
-    p_new_titles_settings: args.p_new_titles_settings,
-    p_poster_source: args.p_poster_source,
-    p_metadata_language: args.p_metadata_language,
-    p_catalog_name_prefix: args.p_catalog_name_prefix,
   });
   if (saved.error) {
     db.delete("accounts", (row) => row.id === accountId);

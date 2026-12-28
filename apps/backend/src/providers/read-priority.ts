@@ -29,6 +29,8 @@ export interface QueuePolicy {
 export interface ReadQueue {
   /** Only List refreshes use local pacing. Drop queued work on cancellation. */
   readonly refreshSignal?: AbortSignal;
+  /** Drops queued work on cancellation, without the pacing of a refresh. */
+  readonly cancelSignal?: AbortSignal;
   readonly deadline: number;
   readonly answerAtMs: number | null;
   readonly partial: boolean;
@@ -47,10 +49,15 @@ interface ReadContext {
 const storage = new AsyncLocalStorage<ReadContext>();
 
 /** The queue state of a new read. */
-export function readQueue(policy: QueuePolicy, refreshSignal?: AbortSignal) {
+export function readQueue(
+  policy: QueuePolicy,
+  refreshSignal?: AbortSignal,
+  cancelSignal?: AbortSignal,
+) {
   return {
     deadline: Date.now() + policy.maxWaitMs,
     refreshSignal,
+    cancelSignal,
     answerAtMs: policy.answerAtMs ?? null,
     partial: policy.partial ?? false,
     ticket: policy.ticket ?? null,
@@ -68,6 +75,20 @@ export function withReadPriority<T>(
   queue: ReadQueue | null = null,
 ) {
   return storage.run({ priority, queue }, read);
+}
+
+/**
+ * Run a part of a read with the send slots that are free now. It never goes
+ * before someone who waits: without a free slot, it fails with a
+ * `SourceBusyError`.
+ */
+export function withFreeSlots<T>(read: () => Promise<T>) {
+  const { refreshSignal, cancelSignal } = currentReadQueue();
+  return withReadPriority(
+    "background",
+    read,
+    readQueue({ maxWaitMs: 0 }, undefined, refreshSignal ?? cancelSignal),
+  );
 }
 
 /** Reads started outside withReadPriority are interactive. */

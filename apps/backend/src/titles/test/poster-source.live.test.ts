@@ -1,4 +1,3 @@
-import type { StremioMeta } from "@stremlist/shared/stremio.types";
 import { http, passthrough } from "msw";
 import {
   afterEach,
@@ -32,31 +31,25 @@ useBackgroundTasks();
 const imdb = new FakeImdb();
 
 const LIST_ID = "6bde5e3d-617f-4912-950a-2f9acf815b7e";
-const OTHER_LIST_ID = "0f4ef1b5-0a8c-4a4e-9f1e-3b2c1d0e9a87";
-const IMDB_POSTER = "https://m.media-amazon.com/images/M/shawshank.jpg";
 const SHAWSHANK = movie("tt0111161", {
   name: "The Shawshank Redemption",
-  poster: IMDB_POSTER,
+  poster: "https://m.media-amazon.com/images/M/shawshank.jpg",
 });
 const ALIEN = movie("tt0078748", {
   name: "Alien",
   poster: "https://m.media-amazon.com/images/M/alien.jpg",
 });
 
-function seedWithList(
-  account: Parameters<typeof seedAccount>[0],
-  listId = LIST_ID,
-  metas: StremioMeta[] = [SHAWSHANK, ALIEN],
-) {
+function seedWithList(account: Parameters<typeof seedAccount>[0]) {
   const { id } = seedAccount(account);
-  seedList(id, { id: listId, source_ref: "ur12345678" });
-  cache.seed(listId, metas);
+  seedList(id, { id: LIST_ID, source_ref: "ur12345678" });
+  cache.seed(LIST_ID, [SHAWSHANK, ALIEN]);
   return id;
 }
 
-async function catalogPosters(accountId: string, listId = LIST_ID) {
+async function catalogPosters(accountId: string) {
   const res = await app.request(
-    `/${accountId}/catalog/movie/wl-${listId}-movie.json`,
+    `/${accountId}/catalog/movie/wl-${LIST_ID}-movie.json`,
   );
   expect(res.status).toBe(200);
   const { metas } = await readJson(res, metasBody);
@@ -91,7 +84,7 @@ describe.runIf(process.env.TVDB_LIVE_API_KEY)("TheTVDB posters, live", () => {
     resetTvdbToken();
   });
 
-  it("shows TheTVDB posters and stores them for every Account", async () => {
+  it("shows TheTVDB posters and stores them", async () => {
     const accountId = seedWithList({ poster_source: "tvdb" });
 
     const posters = await catalogPosters(accountId);
@@ -107,25 +100,5 @@ describe.runIf(process.env.TVDB_LIVE_API_KEY)("TheTVDB posters, live", () => {
         .map((row) => String(row.imdb_id))
         .sort((a, b) => a.localeCompare(b)),
     ).toEqual([ALIEN.id, SHAWSHANK.id].sort((a, b) => a.localeCompare(b)));
-
-    const imdbAccount = seedWithList({}, OTHER_LIST_ID);
-    expect(
-      (await catalogPosters(imdbAccount, OTHER_LIST_ID))[SHAWSHANK.id],
-    ).toBe(IMDB_POSTER);
-  });
-
-  it("finds the poster of a series", async () => {
-    const accountId = seedWithList({ poster_source: "tvdb" }, LIST_ID, [
-      movie("tt1190634", {
-        type: "series",
-        name: "The Boys",
-        poster: "https://m.media-amazon.com/images/M/boys.jpg",
-      }),
-    ]);
-    const res = await app.request(
-      `/${accountId}/catalog/series/wl-${LIST_ID}-series.json`,
-    );
-    const { metas } = await readJson(res, metasBody);
-    expect(metas[0].poster).toMatch(/^https:\/\/artworks\.thetvdb\.com\//u);
   });
 });

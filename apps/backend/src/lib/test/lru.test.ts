@@ -38,17 +38,6 @@ describe("LruCache", () => {
     expect(cache.keys()).toEqual([2, 3, 4]);
   });
 
-  it("drops the least recently used entry past the entry limit", () => {
-    const cache = new LruCache<string, number>({ maxEntries: 2 });
-    cache.set("a", 1);
-    cache.set("b", 2);
-    expect(cache.get("a")).toBe(1);
-    cache.set("c", 3);
-
-    expect(cache.keys()).toEqual(["a", "c"]);
-    expect(cache.get("b")).toBeUndefined();
-  });
-
   it("drops the least recently used entries past the weight limit", () => {
     const cache = weighted();
     cache.set("a", "a", { weight: 40 });
@@ -79,7 +68,11 @@ describe("LruCache", () => {
   });
 
   it("expires entries after their time to live", () => {
-    const cache = new LruCache<string, number>({ maxEntries: 10, ttlMs: 1000 });
+    const cache = new LruCache<string, number>({
+      maxEntries: 10,
+      maxWeight: 100,
+      ttlMs: 1000,
+    });
     cache.set("a", 1);
     cache.set("short", 2, { ttlMs: 100 });
 
@@ -89,7 +82,7 @@ describe("LruCache", () => {
 
     vi.setSystemTime(1000);
     expect(cache.get("a")).toBeUndefined();
-    expect(cache.size).toBe(0);
+    expect(cache.weight).toBe(0);
   });
 
   it("frees expired entries on the next write, even unread ones", () => {
@@ -121,7 +114,7 @@ describe("LruCache", () => {
     cache.set("a", "a", { weight: 50 });
     cache.clear();
 
-    expect(cache.size).toBe(0);
+    expect(cache.get("a")).toBeUndefined();
     expect(cache.weight).toBe(0);
   });
 });

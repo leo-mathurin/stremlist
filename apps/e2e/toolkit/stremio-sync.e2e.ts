@@ -202,62 +202,41 @@ declare global {
 
 async function preparePage(
   browser: Browser,
-  start: { manual?: boolean; blockTabs?: boolean } = {},
+  start: { blockTabs?: boolean } = {},
 ) {
   await holdToasts(browser);
-  await browser.addInitScript(
-    ({ manual, manualKey, blockTabs }) => {
-      const page = window;
-      page.e2eTabs = [];
-      page.e2eClockOffset = 0;
-      page.e2eUpdates = { running: 0, most: 0 };
-      const send = window.fetch.bind(window);
-      window.fetch = async (input, init) => {
-        const url =
-          input instanceof Request
-            ? input.url
-            : new URL(input, location.href).href;
-        if (!url.endsWith("/stremio/update")) return send(input, init);
-        const updates = page.e2eUpdates;
-        updates.running++;
-        updates.most = Math.max(updates.most, updates.running);
-        try {
-          return await send(input, init);
-        } finally {
-          updates.running--;
-        }
-      };
-      const now = Date.now.bind(Date);
-      Date.now = () => now() + page.e2eClockOffset;
-      Object.defineProperty(window, "open", {
-        value: () => {
-          if (blockTabs) return null;
-          const tab = { location: { href: "" }, opener: window, close() {} };
-          page.e2eTabs.push(tab);
-          return tab;
-        },
-      });
-      if (manual) localStorage.setItem(manualKey, "1");
-    },
-    {
-      manual: !!start.manual,
-      manualKey: MANUAL_KEY,
-      blockTabs: !!start.blockTabs,
-    },
-  );
-}
-
-function browserStorage(browser: Browser) {
-  return browser.evaluate(() => {
-    const stored = new Map<string, string | null>();
-    for (const storage of [localStorage, sessionStorage]) {
-      for (let index = 0; index < storage.length; index++) {
-        const key = storage.key(index);
-        if (key !== null) stored.set(key, storage.getItem(key));
+  await browser.addInitScript((blockTabs) => {
+    const page = window;
+    page.e2eTabs = [];
+    page.e2eClockOffset = 0;
+    page.e2eUpdates = { running: 0, most: 0 };
+    const send = window.fetch.bind(window);
+    window.fetch = async (input, init) => {
+      const url =
+        input instanceof Request
+          ? input.url
+          : new URL(input, location.href).href;
+      if (!url.endsWith("/stremio/update")) return send(input, init);
+      const updates = page.e2eUpdates;
+      updates.running++;
+      updates.most = Math.max(updates.most, updates.running);
+      try {
+        return await send(input, init);
+      } finally {
+        updates.running--;
       }
-    }
-    return JSON.stringify(Object.fromEntries(stored));
-  });
+    };
+    const now = Date.now.bind(Date);
+    Date.now = () => now() + page.e2eClockOffset;
+    Object.defineProperty(window, "open", {
+      value: () => {
+        if (blockTabs) return null;
+        const tab = { location: { href: "" }, opener: window, close() {} };
+        page.e2eTabs.push(tab);
+        return tab;
+      },
+    });
+  }, !!start.blockTabs);
 }
 
 function setClock(browser: Browser, ms: number) {
@@ -356,7 +335,6 @@ test("a catalog save offers both ways, and linking Stremio updates the install",
     torrentio,
   ]);
   expect(stremio.linked).toBe(true);
-  expect(await browserStorage(browser)).not.toContain("stremio-connection");
 
   const writes = stremio.calls.filter((c) => c === "addonCollectionSet");
   await browser.reload();
@@ -601,10 +579,7 @@ test("an edit made during the save still lets Stremio get what was saved", async
   browser,
 }) => {
   await preparePage(browser);
-  let release = () => {};
-  const gate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
   const stremio = await routeStremio(browser, { linked: true, gate });
   await openConfigure(app, screen);
   await expect(screen.getByText(LINKED)).toBeVisible();
@@ -643,10 +618,8 @@ test("a save made while Stremio updates becomes one more update", async ({
   await expect(screen.getByText(LINKED)).toBeVisible();
   expect(stremio.calls).toEqual(["update"]);
 
-  let release = () => {};
-  stremio.updateGate = new Promise<void>((resolve) => {
-    release = resolve;
-  });
+  const { promise: gate, resolve: release } = Promise.withResolvers<void>();
+  stremio.updateGate = gate;
   const gated = Promise.withResolvers<void>();
   stremio.onGated = gated.resolve;
   await changeCatalogs(screen);

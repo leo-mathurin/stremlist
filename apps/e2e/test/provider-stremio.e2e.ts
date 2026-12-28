@@ -716,27 +716,6 @@ test(
   },
 );
 
-async function pagedCatalog() {
-  const username = `fixture_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
-  const {
-    accountId,
-    listIds: [id],
-  } = await seedAccountWithLists([
-    {
-      provider: "letterboxd",
-      sourceRef: `users/${username}/lists/paged`,
-      catalogTitle: "Pagination",
-      displayMode: "movie",
-    },
-  ]);
-  return {
-    accountId,
-    listId: id,
-    catalogId: `wl-${id}-movie`,
-    manifestUrl: `${backend.url}/${accountId}/manifest.json`,
-  };
-}
-
 const filmNames = Array.from(
   { length: 215 },
   (_, i) => `Film ${String(i + 1).padStart(3, "0")}`,
@@ -789,7 +768,20 @@ test(
   "Stremio Web loads the next Letterboxd page on scroll",
   { tags: ["live-regression"] },
   async ({ page }) => {
-    const { manifestUrl, catalogId } = await pagedCatalog();
+    const username = `fixture_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
+    const {
+      accountId,
+      listIds: [id],
+    } = await seedAccountWithLists([
+      {
+        provider: "letterboxd",
+        sourceRef: `users/${username}/lists/paged`,
+        catalogTitle: "Pagination",
+        displayMode: "movie",
+      },
+    ]);
+    const catalogId = `wl-${id}-movie`;
+    const manifestUrl = `${backend.url}/${accountId}/manifest.json`;
     await installAddon(page, manifestUrl);
     await page.goto(discoverUrl(manifestUrl, "movie", catalogId));
     const links = page.locator('a[href^="#/detail/"][title^="Film "]');

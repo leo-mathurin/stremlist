@@ -2,6 +2,7 @@ import { z } from "zod";
 import { scheduleBackgroundTask } from "../lib/background";
 import { sendHeartbeat } from "../lib/heartbeat";
 import { supabase } from "../lib/supabase";
+import { sleep } from "./http";
 import type { LetterboxdRequestDetails } from "./letterboxd-request-log";
 import {
   letterboxdRecordArgs,
@@ -64,21 +65,18 @@ const reportSchema = z.object({
 });
 const statusSchema = z.object({
   halted: z.boolean(),
-  halt_reason: z.enum(["blocked", "rate_limited"]).nullable(),
   probe_due: z.boolean(),
   paused_ms: z.number(),
   rate: z.number(),
   slow_ms: z.number(),
 });
 
-const sleep = (ms: number) =>
-  new Promise<void>((resolve) => setTimeout(resolve, ms));
 const halted = () =>
   new SourceUnavailableError(
     "disabled",
     "Letterboxd is temporarily unavailable",
   );
-const unreadable = () =>
+export const unreadable = () =>
   new SourceUnavailableError(
     "unavailable",
     "Letterboxd is temporarily unavailable",
@@ -268,12 +266,13 @@ export async function withLetterboxdPermit<T>(
   const target = letterboxdTargetRate();
   const lane =
     priority === "background" ? "background" : first ? "first" : "later";
+  const signal = queue.refreshSignal ?? queue.cancelSignal;
   const askedAt = Date.now();
   const waiting = paceRefresh(lane, queue, restMs, target);
   if (waiting) await waiting;
   let slot: z.infer<typeof takeSchema>;
   for (;;) {
-    queue.refreshSignal?.throwIfAborted();
+    signal?.throwIfAborted();
     const { data, error } = await supabase.rpc("letterboxd_take_turn", {
       p_target: target,
       p_priority: lane,
@@ -310,7 +309,7 @@ export async function withLetterboxdPermit<T>(
     }
   }
   const waitMs = Date.now() - askedAt;
-  queue.refreshSignal?.throwIfAborted();
+  signal?.throwIfAborted();
   let result: LetterboxdOutcome = "failed";
   let retryAfterMs = 0;
   let details: LetterboxdRequestDetails | undefined;

@@ -1,7 +1,7 @@
 import type { StremioManifest } from "./stremio.types";
 
 export const APP_NAME = "Stremlist";
-export const ADDON_VERSION = "2.31.20";
+export const ADDON_VERSION = "2.31.27";
 export const APP_DESCRIPTION = "Your watchlists and lists, all in Stremio";
 
 export const SORT_OPTIONS = [
@@ -22,29 +22,17 @@ export const SORT_OPTIONS = [
 
 export const DEFAULT_SORT_OPTION = "added_at-asc";
 
-export const DISPLAY_MODE_OPTIONS = [
-  { value: "split", label: "Movies & TV shows" },
-  { value: "mixed", label: "Movies & TV shows together" },
-  { value: "movie", label: "Movies only" },
-  { value: "series", label: "TV shows only" },
-] as const;
+export const DISPLAY_MODES = ["split", "mixed", "movie", "series"] as const;
 
 export const DEFAULT_DISPLAY_MODE = "split";
 
-export type DisplayMode = (typeof DISPLAY_MODE_OPTIONS)[number]["value"];
+export type DisplayMode = (typeof DISPLAY_MODES)[number];
 
 export type CatalogType = Exclude<DisplayMode, "split">;
 export type TitleType = "movie" | "series";
 
-export type SortField =
-  | "added_at"
-  | "random"
-  | "title"
-  | "year"
-  | "released"
-  | "rating"
-  | "runtime";
-export type SortOrder = "asc" | "desc";
+export type SortField = (typeof VALID_SORT_FIELDS)[number];
+export type SortOrder = (typeof VALID_SORT_ORDERS)[number];
 export interface SortOptions {
   by: SortField;
   order: SortOrder;
@@ -55,7 +43,7 @@ export const DEFAULT_SORT_OPTIONS: SortOptions = {
   order: "asc",
 };
 
-const VALID_SORT_FIELDS: readonly SortField[] = [
+const VALID_SORT_FIELDS = [
   "title",
   "year",
   "released",
@@ -63,8 +51,8 @@ const VALID_SORT_FIELDS: readonly SortField[] = [
   "runtime",
   "added_at",
   "random",
-];
-const VALID_SORT_ORDERS: readonly SortOrder[] = ["asc", "desc"];
+] as const;
+const VALID_SORT_ORDERS = ["asc", "desc"] as const;
 
 function isSortField(value: string | undefined): value is SortField {
   return VALID_SORT_FIELDS.some((field) => field === value);

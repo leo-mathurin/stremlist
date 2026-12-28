@@ -182,11 +182,8 @@ async function lookUpAll(
       }
     })();
     inFlight.set(key, lookup);
-    try {
-      await lookup;
-    } finally {
-      if (inFlight.get(key) === lookup) inFlight.delete(key);
-    }
+    await lookup;
+    if (inFlight.get(key) === lookup) inFlight.delete(key);
   });
   if (answered.length > 0) {
     const checkedAt = new Date().toISOString();

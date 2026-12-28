@@ -43,12 +43,8 @@ export function redirectUri(provider: ProviderId, origin: string) {
   return `${origin}/oauth/${provider}/callback`;
 }
 
-function pkceChallenge(verifier: string) {
-  return createHash("sha256").update(verifier).digest("base64url");
-}
-
-function hashBrowserKey(browserKey: string) {
-  return createHash("sha256").update(browserKey).digest("base64url");
+function sha256Base64Url(value: string) {
+  return createHash("sha256").update(value).digest("base64url");
 }
 
 /**
@@ -79,7 +75,7 @@ export async function startAuthorization(
     account_id: accountId,
     provider,
     code_verifier: verifier,
-    browser_key_hash: hashBrowserKey(browserKey),
+    browser_key_hash: sha256Base64Url(browserKey),
     expires_at: new Date(Date.now() + STATE_TTL_MS).toISOString(),
   });
   if (error) throw error;
@@ -99,7 +95,7 @@ function oauthAuthorization(
   url.searchParams.set("client_id", config.clientId() ?? "");
   url.searchParams.set("redirect_uri", callback);
   url.searchParams.set("state", state);
-  url.searchParams.set("code_challenge", pkceChallenge(verifier));
+  url.searchParams.set("code_challenge", sha256Base64Url(verifier));
   url.searchParams.set("code_challenge_method", "S256");
   if (config.scopes?.length)
     url.searchParams.set("scope", config.scopes.join(" "));
@@ -123,7 +119,7 @@ export async function consumeState(
     .delete()
     .eq("state", state)
     .eq("provider", provider)
-    .eq("browser_key_hash", hashBrowserKey(browserKey))
+    .eq("browser_key_hash", sha256Base64Url(browserKey))
     .select("*")
     .maybeSingle();
   if (error || !data) return null;

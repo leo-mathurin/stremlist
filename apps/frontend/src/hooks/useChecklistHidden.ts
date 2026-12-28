@@ -1,22 +1,8 @@
 import { useCallback, useState } from "react";
+import { readStorage, writeStorage } from "../lib/storage";
 
 function hiddenStorageKey(legacyKey: string) {
   return `stremlist:v2-checklist-hidden:${legacyKey}`;
-}
-
-function readHidden(legacyKey: string) {
-  try {
-    return localStorage.getItem(hiddenStorageKey(legacyKey)) === "1";
-  } catch {
-    return false;
-  }
-}
-
-function writeHidden(legacyKey: string, hidden: boolean) {
-  try {
-    if (hidden) localStorage.setItem(hiddenStorageKey(legacyKey), "1");
-    else localStorage.removeItem(hiddenStorageKey(legacyKey));
-  } catch {}
 }
 
 /**
@@ -27,12 +13,13 @@ function writeHidden(legacyKey: string, hidden: boolean) {
 export function useChecklistHidden(legacyKey: string | null) {
   const [chosen, setChosen] = useState<Record<string, boolean>>({});
   const hidden = legacyKey
-    ? (chosen[legacyKey] ?? readHidden(legacyKey))
+    ? (chosen[legacyKey] ??
+      readStorage("local", hiddenStorageKey(legacyKey)) === "1")
     : false;
   const setHidden = useCallback(
     (next: boolean) => {
       if (!legacyKey) return;
-      writeHidden(legacyKey, next);
+      writeStorage("local", hiddenStorageKey(legacyKey), next ? "1" : null);
       setChosen((current) => ({ ...current, [legacyKey]: next }));
     },
     [legacyKey],

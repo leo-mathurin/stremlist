@@ -23,7 +23,7 @@ for (const editFilter of [false, true]) {
   }) => {
     const { submissions, release } = await gatedSaves(
       browser,
-      { ...configuration, lastFetchedAt: null, lists: [list] },
+      { ...configuration, lastFetchedAt: "", lists: [list] },
       ["Drama"],
     );
     await browser.route(`${backend}/${accountId}/refresh`, async (route) => {

@@ -8,8 +8,10 @@ import {
   catalogTiming,
   recordCatalogDecisions,
 } from "../lib/catalog-timing";
+import type { CatalogSettings } from "@stremlist/shared/catalog-settings";
 import type { TitleType } from "@stremlist/shared/constants";
 import type { MergeableList } from "@stremlist/shared/list-merge";
+import { sourceKey } from "@stremlist/shared/list-merge";
 import type { ProviderId, SourceId } from "@stremlist/shared/providers";
 import {
   PROVIDERS,
@@ -24,6 +26,7 @@ import type {
   ReadPriority,
   ReadQueue,
 } from "../providers/read-priority";
+import { OWN_LIST_FRESHNESS_MS } from "../providers/freshness";
 import { readQueue, withReadPriority } from "../providers/read-priority";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type {
@@ -38,7 +41,11 @@ import {
   SourceBusyError,
   SourceUnavailableError,
 } from "../providers/types";
-import { isRecentMovie, withDigitalReleases } from "../titles/digital-release";
+import {
+  isRecentMovie,
+  withDigitalReleases,
+  withFirstDigitalReleases,
+} from "../titles/digital-release";
 import { enrichTitles } from "../titles/enrich";
 import { DEFAULT_RESOLVE_BUDGET_MS, resolveEntries } from "../titles/resolver";
 import type { AccountAccess } from "./accounts";
@@ -57,6 +64,7 @@ import { isCurrentConnection } from "./connection-identity";
 import { deleteConnection, getConnectionAccess } from "./connections";
 import type { OwnedConnectionAccess } from "./connections";
 import { recordSynchronization } from "./detections";
+import type { FirstTitlesFinder } from "./first-titles";
 import { FIRST_CATALOG_PAGE_SIZE } from "./imdb-scraper";
 import type { PublicImdbValidation } from "./imdb-stale-refresh";
 import {
@@ -97,6 +105,11 @@ import {
   sourceAccess,
 } from "./public-source-reads";
 import { listReadQueueMark } from "./read-queue";
+import {
+  isSharedChart,
+  readSharedChart,
+  writeSharedChart,
+} from "./shared-charts";
 import type { RefreshOutcome } from "./sync-status";
 import { recordRefreshOutcome, trackCatalogPublication } from "./sync-status";
 import { deleteState } from "./watch/state";
@@ -221,7 +234,14 @@ export interface ListRead {
 }
 
 /** The List fields that a read needs. */
-type ReadableList = MergeableList & { id: string };
+type ReadableList = MergeableList & {
+  id: string;
+  catalogSettings?: CatalogSettings;
+};
+
+export function needsDigitalReleases({ catalogSettings }: ReadableList) {
+  return catalogSettings?.hideUnreleased === "digital";
+}
 
 interface SourceRead extends Omit<ListRead, "sort"> {
   source: SourceId;
@@ -233,6 +253,7 @@ interface SourceRead extends Omit<ListRead, "sort"> {
   revalidateSource?: boolean;
   backgroundWrite?: "create" | "replace";
   prefetched?: BuiltCatalog;
+  digitalReleases: boolean;
 }
 
 interface FreshList {
@@ -305,6 +326,7 @@ function toSourceMeta(
   const linked: SourceMeta = {
     ...toStremioMeta(withLinkBack(meta, provider, entry.sourceUrl)),
     ...(meta.enrichedAt ? { enrichedAt: meta.enrichedAt } : {}),
+    ...(meta.fallbackDetails ? { fallbackDetails: true } : {}),
   };
   const time = entry.addedAt ? Date.parse(entry.addedAt) : Number.NaN;
   if (Number.isFinite(time)) linked.addedAt = new Date(time).toISOString();
@@ -324,7 +346,12 @@ function toSourceMeta(
   return linked;
 }
 
-async function previousMetas(config: SourceId & { cacheKey?: string }) {
+/**
+ * The metadata of the Titles in the Catalog cached at `cacheKey`. It gives
+ * only the details of a Title: which Titles a Source list has always comes
+ * from its Provider.
+ */
+export async function previousMetas(config: SourceId & { cacheKey?: string }) {
   const previous = new Map<string, SourceMeta>();
   const cached = config.cacheKey
     ? await getCachedList(config.cacheKey, config)
@@ -354,32 +381,119 @@ export interface BuiltCatalog {
   imdbIds: ReadonlyMap<SourceEntry, string>;
 }
 
+/** Where an Account keeps its saved Catalog of a Source list, if it has one. */
+export async function savedSourceKey(accountId: string, source: SourceId) {
+  try {
+    return (await getAccountLists(accountId))
+      .flatMap(sourceCaches)
+      .find((cache) => sourceKey(cache.source) === sourceKey(source))?.cacheKey;
+  } catch {
+    return undefined;
+  }
+}
+
+interface BuildConfig extends SourceId {
+  /** Where the Source list keeps its cached Catalog. */
+  cacheKey?: string;
+  /** Time the ID resolver may spend on entries without an IMDb ID. */
+  resolveBudgetMs?: number;
+  /** Metadata to reuse in place of the Catalog cached at `cacheKey`. */
+  savedMetas?: Promise<ReadonlyMap<string, SourceMeta>>;
+  /** Wait for the digital release dates: only Lists that hide by them do. */
+  digitalReleases?: boolean;
+  /** Finds the first Titles before the rest (a preview). */
+  firstTitles?: FirstTitlesFinder;
+}
+
+async function reusableMetas(config: BuildConfig, shared: SourceMeta[] = []) {
+  const previous = new Map(await (config.savedMetas ?? previousMetas(config)));
+  for (const meta of shared) {
+    previous.set(meta.id, { ...previous.get(meta.id), ...meta });
+  }
+  return previous;
+}
+
 /**
- * Turn a Provider snapshot into a canonical Catalog (provider order). Without
- * a `cacheKey` (a preview), no cached metadata is reused.
+ * The canonical Catalog of a Source list, in provider order. A preview has no
+ * `cacheKey`, so it reuses only the metadata that `savedMetas` gives. A
+ * public chart is the same for everybody, so the first Account that needs it
+ * builds it and the others take that copy while it is fresh. A forced refresh
+ * always asks the Provider.
  */
 export async function buildCatalog(
   adapter: ProviderAdapter,
-  config: SourceId & {
-    /** Where the Source list keeps its cached Catalog. */
-    cacheKey?: string;
-    /** Time the ID resolver may spend on entries without an IMDb ID. */
-    resolveBudgetMs?: number;
-  },
+  config: BuildConfig,
   ctx: ProviderContext,
 ) {
+  if (ctx.connection || !isSharedChart(config)) {
+    return buildFromProvider(adapter, config, ctx);
+  }
+  const shared = await readSharedChart(config);
+  const oldest = Math.max(
+    Date.now() - freshnessOf(adapter, config.sourceRef),
+    ctx.minFetchedAt ?? 0,
+  );
+  if (shared && !ctx.forceRefresh && shared.fetchedAt > oldest) {
+    return config.digitalReleases
+      ? {
+          ...shared.built,
+          data: {
+            metas: await addDigitalReleases(
+              shared.built.data.metas,
+              await reusableMetas(config, shared.built.data.metas),
+            ),
+          },
+        }
+      : shared.built;
+  }
+  const readAt = Date.now();
+  const built = await buildFromProvider(
+    adapter,
+    config,
+    ctx,
+    shared?.built.data.metas,
+  );
+  if (config.cacheKey) {
+    scheduleBackgroundTask(() => writeSharedChart(config, built, readAt));
+  }
+  return built;
+}
+
+async function buildFromProvider(
+  adapter: ProviderAdapter,
+  config: BuildConfig,
+  ctx: ProviderContext,
+  sharedMetas?: SourceMeta[],
+) {
+  const { firstTitles, savedMetas } = config;
   const snapshot = config.cacheKey
     ? await readCatalogSource(adapter, config.sourceRef, ctx)
-    : await adapter.fetchSource(config.sourceRef, ctx);
+    : await adapter.fetchSource(
+        config.sourceRef,
+        firstTitles
+          ? {
+              ...ctx,
+              onFirstEntries: (entries, end) =>
+                firstTitles.offer(adapter, entries, end, savedMetas),
+              firstEnd: firstTitles.end,
+            }
+          : ctx,
+      );
+  firstTitles?.offer(adapter, snapshot.entries, "all", savedMetas);
+  await firstTitles?.resolved();
   if (snapshot.entries.every((entry) => entry.meta)) {
     const metas = snapshot.entries.flatMap((entry) =>
       entry.meta ? [toSourceMeta(entry.meta, entry, config.provider)] : [],
     );
     return {
       data: {
-        metas: metas.some((meta) => isRecentMovie(meta))
-          ? await addDigitalReleases(metas, await previousMetas(config))
-          : metas,
+        metas:
+          config.digitalReleases && metas.some((meta) => isRecentMovie(meta))
+            ? await addDigitalReleases(
+                metas,
+                await reusableMetas(config, sharedMetas),
+              )
+            : metas,
       },
       deferred: 0,
       unresolvedEntries: [],
@@ -399,7 +513,7 @@ export async function buildCatalog(
     { budgetMs: config.resolveBudgetMs ?? DEFAULT_RESOLVE_BUDGET_MS },
   );
 
-  const previous = await previousMetas(config);
+  const previous = await reusableMetas(config, sharedMetas);
   let imdbFailed = false;
   const enriched = await enrichTitles(
     resolved
@@ -437,7 +551,11 @@ export async function buildCatalog(
     );
   }
   return {
-    data: { metas: await addDigitalReleases(metas, previous) },
+    data: {
+      metas: config.digitalReleases
+        ? await addDigitalReleases(metas, previous)
+        : metas,
+    },
     deferred,
     unresolvedEntries,
     withoutMetadata: unknown,
@@ -500,7 +618,6 @@ async function readAndCacheList(
             read.backgroundWrite === "create") &&
           cacheKey === read.listId &&
           !adapter.queuedReads &&
-          read.backgroundWrite !== "replace" &&
           fetchedAt &&
           !connection
           ? { accountId: read.accountId, fetchedAt }
@@ -536,6 +653,7 @@ async function readAndCacheList(
               ...source,
               cacheKey,
               resolveBudgetMs: rules.resolveBudgetMs,
+              digitalReleases: read.digitalReleases,
             },
             read.policy === "manual" || read.revalidateSource
               ? { ...ctx, forceRefresh: true }
@@ -591,7 +709,6 @@ async function readAndCacheList(
     !!read.earlyPage &&
     !!read.onPublishing &&
     !!read.missingManifest &&
-    !read.backgroundWrite &&
     !read.revalidateSource &&
     read.priority === "interactive" &&
     !connection &&
@@ -641,6 +758,10 @@ async function readAndCacheList(
           {
             onlyUpdateExisting: read.backgroundWrite === "replace",
             createOnly,
+            keepEmpty:
+              connection !== null &&
+              built.snapshot.complete &&
+              built.snapshot.entries.length === 0,
           },
         );
       } catch (error) {
@@ -774,11 +895,7 @@ function schedulePublicImdbBackgroundRefresh(
       await refreshList(
         {
           ...read,
-          authorizations: undefined,
           onPublishing: undefined,
-          earlyPage: undefined,
-          overlapPublish: undefined,
-          prefetched: undefined,
           priority: "background",
           backgroundWrite: current ? "replace" : "create",
         },
@@ -787,6 +904,36 @@ function schedulePublicImdbBackgroundRefresh(
     },
     onRevoked: () => purgeImdbCatalog(cacheKey, source.sourceRef),
   });
+}
+
+/**
+ * Schedule a background read of the first `limit` public IMDb lists whose
+ * cached Catalog is expired but may still be served once IMDb confirms that
+ * the list is public.
+ */
+export async function refreshExpiredImdbCatalogs(
+  reads: SourceRead[],
+  limit: number,
+) {
+  const checked = await Promise.all(
+    reads.map(async (read) => {
+      const { source, cacheKey } = read;
+      const freshnessMs = freshnessOf(
+        getProvider(source.provider),
+        source.sourceRef,
+      );
+      const cached = await getCachedListMeta(cacheKey, source);
+      const expired =
+        cached !== null &&
+        !cached.hasConnection &&
+        isWithinImdbStaleWindow(cached.cachedAt.getTime(), freshnessMs);
+      return { read, freshnessMs, expired };
+    }),
+  );
+  for (const { read, freshnessMs } of checked
+    .filter(({ expired }) => expired)
+    .slice(0, limit))
+    schedulePublicImdbBackgroundRefresh(read, freshnessMs);
 }
 
 async function readFirstImdbPage(
@@ -805,6 +952,7 @@ async function readFirstImdbPage(
           ...read.source,
           cacheKey: read.cacheKey,
           resolveBudgetMs: READ_POLICIES[read.policy].resolveBudgetMs,
+          digitalReleases: read.digitalReleases,
         },
         { connection: null, firstPage: { reverse: firstPage.reverse } },
       ),
@@ -850,7 +998,6 @@ function continueInBackground(read: SourceRead, refresh: InFlightRefresh) {
     try {
       const { cachedAt } = await refreshList({
         ...read,
-        authorizations: undefined,
         policy: "prewarm",
         priority: "interactive",
         queue: { maxWaitMs: CONTINUATION_WAIT_MS, ticket: stopped.ticket },
@@ -896,18 +1043,6 @@ function finishInBackground(read: SourceRead, refresh: InFlightRefresh) {
 
 function contentGeneration(listId: string, data: SourceCatalogData) {
   return `${listId}:${data.metas.map((meta) => `${meta.type}:${meta.id}`).join(",")}`;
-}
-
-function present(
-  data: SourceCatalogData,
-  sort: CatalogSort,
-  generation: string,
-  keepSourceDates = false,
-) {
-  const sorted = sortCatalog(data.metas, sort, generation);
-  return {
-    metas: keepSourceDates ? sorted : sorted.map(toFilterableMeta),
-  };
 }
 
 /**
@@ -1118,9 +1253,13 @@ async function loadSourceCatalog(
       explicitlyInvalidated ||
       (publicImdbSource && !cached && !manifest && !isNewCatalog(cacheKey));
     servable = !rules.noCacheFallback && (cached?.data.metas.length ?? 0) > 0;
-    if (cached && cached.data.metas.length > 0 && !revalidateSource) {
+    if (cached && !revalidateSource) {
       const age = now - cached.cachedAt.getTime();
-      if (age < freshnessMs) {
+      const freshForMs =
+        cached.data.metas.length > 0
+          ? freshnessMs
+          : Math.min(freshnessMs, OWN_LIST_FRESHNESS_MS);
+      if (age < freshForMs) {
         report({
           provider: source.provider,
           cache: "ready",
@@ -1172,7 +1311,6 @@ async function loadSourceCatalog(
         hooks?.onServable?.();
         const refresh = refreshList({
           ...read,
-          authorizations: undefined,
           onPublishing: undefined,
           priority: "background",
         });
@@ -1193,7 +1331,12 @@ async function loadSourceCatalog(
           stale: true,
         };
       }
-      if (read.policy === "catalog" && !publicImdb && age <= STALE_MAX_AGE_MS) {
+      if (
+        servable &&
+        read.policy === "catalog" &&
+        !publicImdb &&
+        age <= STALE_MAX_AGE_MS
+      ) {
         expired = { data: cached.data, generation: cached.generation };
       }
     }
@@ -1255,7 +1398,6 @@ async function loadSourceCatalog(
       isPublicReadInFlight(source.provider, source.sourceRef);
     const refresh = refreshList({
       ...read,
-      authorizations: undefined,
       priority: "interactive",
       revalidateSource,
       missingManifest,
@@ -1431,13 +1573,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
           onNewTitles: read.onNewTitles,
           onSourceRead: read.onSourceRead,
           earlyPage: singleCatalog ? read.earlyPage : undefined,
-          overlapPublish:
-            singleCatalog &&
-            read.overlapPublish &&
-            read.sort.by !== "random" &&
-            read.sort.tieBreak?.by !== "random"
-              ? true
-              : undefined,
+          overlapPublish: read.overlapPublish,
           onPublishing:
             singleCatalog &&
             read.sort.by !== "random" &&
@@ -1445,6 +1581,7 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
               ? read.onPublishing
               : undefined,
           listId: list.id,
+          digitalReleases: needsDigitalReleases(list),
           source: { provider: source.provider, sourceRef: source.sourceRef },
           cacheKey,
           queueDeadline: read.queueDeadline,
@@ -1494,9 +1631,12 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
   if (readAt && rules.marksAccount) {
     await markAccountFetched(read.accountId, readAt, { throttle: true });
   }
+  const sourceMetas = catalogs.map((catalog) => catalog.data.metas);
   const mergedMetas = mergeListCatalogs(
     list,
-    catalogs.map((catalog) => catalog.data.metas),
+    needsDigitalReleases(list)
+      ? await Promise.all(sourceMetas.map(withFirstDigitalReleases))
+      : sourceMetas,
   );
   recordCatalogDecisions(
     timing,
@@ -1504,13 +1644,13 @@ export async function getListCatalog(list: ReadableList, read: ListRead) {
     LARGE_CATALOG_SIZE,
     mergedMetas.length,
   );
+  const sorted = sortCatalog(
+    mergedMetas,
+    read.sort,
+    catalogs.map((catalog) => catalog.generation).join("|"),
+  );
   return {
-    ...present(
-      { metas: mergedMetas },
-      read.sort,
-      catalogs.map((catalog) => catalog.generation).join("|"),
-      read.keepSourceDates,
-    ),
+    metas: read.keepSourceDates ? sorted : sorted.map(toFilterableMeta),
     ...(catalogs.some((catalog) => catalog.stale) ? { stale: true } : {}),
   };
 }
@@ -1626,12 +1766,16 @@ export async function rereadConnectionLists(
   const reads = (await getAccountLists(accountId)).flatMap((list) =>
     sourceCaches(list)
       .filter(({ source }) => source.provider === provider)
-      .map((read) => ({ ...read, listId: list.id })),
+      .map((read) => ({
+        ...read,
+        listId: list.id,
+        digitalReleases: needsDigitalReleases(list),
+      })),
   );
   await mapWithConcurrency(
     reads,
     RECONNECT_READS,
-    async ({ source, cacheKey, listId }) => {
+    async ({ source, cacheKey, listId, digitalReleases }) => {
       try {
         await refreshList(
           {
@@ -1641,6 +1785,7 @@ export async function rereadConnectionLists(
             source: { provider: source.provider, sourceRef: source.sourceRef },
             allowConnection: true,
             policy: "prewarm",
+            digitalReleases,
           },
           { supersede: true },
         ).promise;

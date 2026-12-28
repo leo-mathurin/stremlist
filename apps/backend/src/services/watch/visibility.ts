@@ -8,7 +8,6 @@ import { IMDB_TITLE_ID_PATTERN } from "@stremlist/shared/constants";
 import { mapWithConcurrency } from "../../lib/concurrency";
 import { decryptSecret } from "../../lib/crypto";
 import { LruCache } from "../../lib/lru";
-import { supabase } from "../../lib/supabase";
 import type { LibraryItem } from "../stremio";
 import type { SeriesVideo } from "./bitfield";
 import { watchedVideos } from "./bitfield";
@@ -18,7 +17,7 @@ import {
   movieWatched,
 } from "./library";
 import { readLibraryItems, readLibraryMeta } from "./pace";
-import { linkOf } from "./state";
+import { linkOf, readSealedStremioKey } from "./state";
 
 type Title = Pick<StremioMeta, "id" | "type">;
 type Status = NonNullable<CatalogPreview["watched"]>["status"];
@@ -120,16 +119,11 @@ async function stremioItems(
   titles: Title[],
   signal: AbortSignal,
 ) {
-  const { data, error } = await supabase
-    .from("stremio_connections")
-    .select("auth_key")
-    .eq("account_id", accountId)
-    .maybeSingle();
-  if (error) throw error;
-  if (!data) return null;
+  const sealedKey = await readSealedStremioKey(accountId);
+  if (sealedKey === null) return null;
   signal.throwIfAborted();
-  const link = linkOf(data.auth_key);
-  const auth = decryptSecret(data.auth_key);
+  const link = linkOf(sealedKey);
+  const auth = decryptSecret(sealedKey);
   let snapshot = snapshots.get(link);
   if (!snapshot) {
     snapshot = readLibraryMeta(auth)
