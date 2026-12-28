@@ -454,6 +454,35 @@ describe("getListCatalog", () => {
       expect(rpcCallsOf("record_list_refresh")).toEqual([]);
     });
 
+    it("never reads the rest of a friend's list without a Connection", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(clock);
+      const read = { ...seedPrivateRead(), sourceRef: "users/leo/watchlist" };
+      serveTrakt(WATCHLIST, [MOVIE]);
+      disconnect();
+      seedConnection(read.accountId, "trakt", {
+        accessToken: "leo-token",
+        expiresAt: new Date(clock + 11 * 60_000),
+      });
+      server.use(
+        http.get(TRAKT_API + WATCHLIST, async ({ request }) => {
+          await trakt.answer(request);
+          vi.setSystemTime(clock + 2 * 60_000);
+          connectOther(read);
+          return HttpResponse.json(traktItems([MOVIE]), {
+            headers: { "X-Pagination-Page-Count": "2" },
+          });
+        }),
+      );
+
+      await expect(readList(read)).rejects.toMatchObject({
+        reason: "needs_connection",
+      });
+      expect(trakt.requestsOf(WATCHLIST).map(({ token }) => token)).toEqual([
+        "leo-token",
+      ]);
+    });
+
     it("shares the refresh while the Connection stays the same", async () => {
       const { second } = await joinDuringSave(() => undefined);
 
