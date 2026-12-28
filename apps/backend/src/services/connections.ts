@@ -9,7 +9,10 @@ import { revokePendingPlexGrants } from "./plex-grants";
 import { sleep } from "../providers/http";
 import { getProvider, isProviderEnabled } from "../providers/registry";
 import type { ConnectionAccess } from "../providers/types";
-import { ConnectionExpiredError } from "../providers/types";
+import {
+  ConnectionExpiredError,
+  ConnectionReplacedError,
+} from "../providers/types";
 import type {
   ConnectionIdentity,
   KnownAuthorizations,
@@ -367,8 +370,16 @@ async function refreshUnderLease(connection: StoredConnection) {
           latest.redirectUri,
         );
       } catch (refreshError) {
-        if (refreshError instanceof ConnectionExpiredError)
+        if (refreshError instanceof ConnectionExpiredError) {
           await setNeedsRenewal(latest, true);
+          const current = await readConnection(accountId, provider);
+          if (
+            current &&
+            current.authorizationVersion !== latest.authorizationVersion
+          ) {
+            return current;
+          }
+        }
         throw refreshError;
       }
       const sealedToken = await updateTokens(latest, leaseToken, tokens);
@@ -409,6 +420,8 @@ async function refreshUnderLease(connection: StoredConnection) {
 /**
  * Access to an Account's Connection with a Provider, or null if there is
  * none. Tokens are decrypted and refreshed only when a request needs them.
+ * The access stays with the authorization it started with: when the user
+ * connects again in the meantime, it gives no token of the new one.
  * A failed read also gives null, unless `throwOnReadError` is set: then the
  * caller can tell a lost connection to the database from a missing
  * Connection.
@@ -442,7 +455,13 @@ export async function getConnectionAccess(
       };
     },
     async getAccessToken() {
-      if (!isFresh(current)) current = await refreshUnderLease(current);
+      if (!isFresh(current)) {
+        const renewed = await refreshUnderLease(current);
+        if (renewed.authorizationVersion !== stored.authorizationVersion) {
+          throw new ConnectionReplacedError(provider);
+        }
+        current = renewed;
+      }
       return current.accessToken;
     },
     async reportRefused() {

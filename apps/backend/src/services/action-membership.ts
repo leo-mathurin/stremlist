@@ -17,7 +17,7 @@ import type {
   ConnectionAccess,
   Membership,
 } from "../providers/types";
-import { targetEpisodes } from "../providers/types";
+import { ConnectionReplacedError, targetEpisodes } from "../providers/types";
 import { getConnectionAccess } from "./connections";
 
 /** Membership older than this is refreshed in the background. */
@@ -190,6 +190,7 @@ export function scheduleMembershipRefresh(
         memoryMembership.delete(key);
       }
     } catch (error) {
+      if (error instanceof ConnectionReplacedError) return;
       failedRefreshes.set(key, true);
       console.error(
         `Refreshing ${provider} membership for ${accountId} failed, next try in ${REFRESH_COOLDOWN_MS / 60_000} minutes:`,

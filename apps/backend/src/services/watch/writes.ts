@@ -11,6 +11,7 @@ import { isProviderEnabled } from "../../providers/registry";
 import { traktPlays } from "../../providers/trakt/actions";
 import {
   ConnectionExpiredError,
+  ConnectionReplacedError,
   UnknownTitleError,
 } from "../../providers/types";
 import { getAccountLists } from "../accounts";
@@ -26,7 +27,7 @@ const SENDS_PER_DESTINATION = 20;
 const CRON_INTERVAL_SECONDS = 2 * 60;
 const OVERFLOW_LEAD_SECONDS = 60;
 const KILL_SWITCH_DELAY_SECONDS = 15 * 60;
-const SIMKL_BUSY_DELAY_SECONDS = 60;
+const SOON_DELAY_SECONDS = 60;
 const TRANSIENT_GATEWAY_STATUS = new Set([
   502, 503, 504, 520, 521, 522, 523, 524,
 ]);
@@ -283,11 +284,14 @@ async function send(writes: ClaimedWrite[], lease: string, stats: WriteStats) {
     }
     return finished(rows);
   } catch (error) {
-    if (error instanceof SimklWriteBusyError) {
+    if (
+      error instanceof SimklWriteBusyError ||
+      error instanceof ConnectionReplacedError
+    ) {
       await releaseWrites(
         lease,
         rows.map((row) => row.id),
-        SIMKL_BUSY_DELAY_SECONDS,
+        SOON_DELAY_SECONDS,
       );
       return [];
     }

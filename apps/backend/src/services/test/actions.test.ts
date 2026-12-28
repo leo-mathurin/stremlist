@@ -21,7 +21,7 @@ import { useBackgroundTasks } from "../../test/helpers/background.test-utils";
 import { useBingersApp } from "../../test/helpers/bingers.test-utils";
 import { onFakeClock } from "../../test/helpers/clock.test-utils";
 import { cache } from "../../test/helpers/list-cache.test-utils";
-import { db, resetRpc } from "../../test/helpers/mock-supabase";
+import { db, resetRpc, rpcHandlers } from "../../test/helpers/mock-supabase";
 import { useMswServer } from "../../test/helpers/msw.test-utils";
 import {
   r2Objects,
@@ -29,6 +29,7 @@ import {
   resetR2,
 } from "../../test/helpers/r2.test-utils";
 import { FakeSimkl, useSimklApp } from "../../test/helpers/simkl.test-utils";
+import { connectionRpcs } from "../../test/helpers/supabase/connection-rpcs";
 import { FakeTrakt, useTraktApp } from "../../test/helpers/trakt.test-utils";
 import { TRAKT_API } from "../../providers/trakt/api";
 import type {
@@ -513,6 +514,24 @@ describe("background membership refresh", () => {
     expect(console.error).toHaveBeenCalledOnce();
 
     vi.setSystemTime(Date.now() + 5 * 60_000 + 1);
+    await open(account);
+    expect(background.scheduled).toBe(2);
+  });
+
+  it("refreshes at once when the user connected another account during the refresh", async () => {
+    const account = await staleAccount();
+    db.tables.connections = [];
+    seedConnection(account.id, "trakt", { expiresAt: new Date(0) });
+    rpcHandlers.set("claim_connection_refresh", (args) => {
+      db.tables.connections = [];
+      seedConnection(account.id, "trakt", { username: "sam" });
+      return connectionRpcs.claim_connection_refresh(args);
+    });
+
+    await open(account);
+    await background.settle();
+    expect(traktMembershipReads()).toEqual([]);
+
     await open(account);
     expect(background.scheduled).toBe(2);
   });

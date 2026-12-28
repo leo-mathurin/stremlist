@@ -33,7 +33,10 @@ import { useMswServer } from "../../test/helpers/msw.test-utils";
 import { decryptSecret } from "../../lib/crypto";
 import { SIMKL_API } from "../../providers/simkl/api";
 import { TRAKT_AUTH } from "../../providers/trakt/api";
-import { ConnectionExpiredError } from "../../providers/types";
+import {
+  ConnectionExpiredError,
+  ConnectionReplacedError,
+} from "../../providers/types";
 import { isCurrentConnection } from "../connection-identity";
 import {
   deleteConnection,
@@ -399,10 +402,23 @@ describe("getConnectionAccess", () => {
       });
     });
 
+    await expect(accessToken()).rejects.toBeInstanceOf(ConnectionReplacedError);
     await expect(accessToken()).resolves.toBe("reconnected");
     expect(storedToken("access_token")).toBe("reconnected");
     expect(storedToken("refresh_token")).toBe("reconnected-refresh");
     expect(connectionRow().provider_username).toBe("other");
+  });
+
+  it("reports a replaced account when the Provider refuses the old refresh token", async () => {
+    seedConnection(accountId, "trakt", { expiresAt: ago() });
+    answerRefresh(async () => {
+      await save("reconnected", {}, "other");
+      return HttpResponse.json({ error: "invalid_grant" }, { status: 400 });
+    });
+
+    await expect(accessToken()).rejects.toBeInstanceOf(ConnectionReplacedError);
+    await expect(accessToken()).resolves.toBe("reconnected");
+    expect(connectionRow().needs_renewal_since ?? null).toBeNull();
   });
 
   it("keeps the old refresh token when the Provider does not rotate it", async () => {

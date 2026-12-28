@@ -9,7 +9,11 @@ import {
 } from "../http";
 import { oauthClient } from "../oauth-app";
 import type { ConnectionAccess } from "../types";
-import { ConnectionExpiredError, SourceUnavailableError } from "../types";
+import {
+  ConnectionExpiredError,
+  ConnectionReplacedError,
+  SourceUnavailableError,
+} from "../types";
 
 export const TRAKT_API = "https://api.trakt.tv";
 export const TRAKT_AUTH = "https://auth.trakt.tv";
@@ -73,7 +77,11 @@ async function traktGet(
 ) {
   const token = connection
     ? await connection.getAccessToken().catch((error: unknown) => {
-        if (options.publicFallback && error instanceof ConnectionExpiredError) {
+        if (
+          options.publicFallback &&
+          error instanceof ConnectionExpiredError &&
+          !(error instanceof ConnectionReplacedError)
+        ) {
           return null;
         }
         throw error;

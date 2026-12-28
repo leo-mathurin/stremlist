@@ -225,6 +225,37 @@ describe("the Watch tracking cron", () => {
     },
   );
 
+  it("sends nothing to an account that the user connected after the claim", async () => {
+    vi.stubEnv("MDBLIST_CLIENT_ID", "mdblist-app");
+    rpcHandlers.set("take_simkl_slots", () => ({ data: [], error: null }));
+    seedConnection("sl_watcher", "mdblist", { expiresAt: new Date(0) });
+    rpcHandlers.set("claim_connection_refresh", (args) => {
+      db.tables.connections = [];
+      seedConnection("sl_watcher", "mdblist", { username: "sam" });
+      return connectionRpcs.claim_connection_refresh(args);
+    });
+    server.use(
+      http.get(
+        "https://v3-cinemeta.strem.io/meta/series/:file",
+        () => new HttpResponse(null, { status: 404 }),
+      ),
+    );
+    rpcHandlers.set("release_watch_writes", () => ({
+      data: null,
+      error: null,
+    }));
+    claimEpisodes("mdblist", 0);
+
+    const report = await runWatchCron();
+
+    expect(report.writes).toMatchObject({ sent: 0, failed: 0, gaveUp: 0 });
+    expect(rpcCallsOf("finish_watch_writes")).toEqual([]);
+    expect(rpcCallsOf("release_watch_writes")).toMatchObject([
+      { p_ids: [1, 2, 3, 4, 5, 6], p_delay_seconds: 60 },
+    ]);
+    expect(heartbeats).toEqual([{ url: heartbeat, method: "GET", body: "" }]);
+  });
+
   it.each([true, false])(
     "distinguishes expired Stremio sessions from upstream errors (expired %s)",
     async (expired) => {
