@@ -54,7 +54,6 @@ const shownBody = z
     newTitles: z.unknown(),
   })
   .loose();
-const configSummary = z.object({ summary: z.unknown() }).loose();
 
 type ListRow = ReturnType<typeof seedList>;
 
@@ -154,14 +153,14 @@ afterEach(() => {
 });
 
 describe("Connection reads of the configure page", () => {
-  it("reads the Connections once to open the page, however many private Lists it shows", async () => {
+  it("opens the page without a Connection read of its own, however many private Lists it shows", async () => {
     const { account } = seedPrivateAccount();
     postgrestRequests.length = 0;
 
     const res = await load(account.id);
 
     expect(await genresOf(res)).toEqual(TRAKT_REFS.map(() => ["Drama"]));
-    expect(connectionReads()).toHaveLength(1);
+    expect(connectionReads()).toEqual([]);
   });
 
   it("reads the Connections once before and once after a save", async () => {
@@ -195,10 +194,6 @@ describe("Connection reads of the configure page", () => {
 
   it("sends no more requests than before for a public Account", async () => {
     const { account, lists } = seedPublicAccount();
-
-    postgrestRequests.length = 0;
-    await load(account.id);
-    expect(connectionReads()).toHaveLength(1);
 
     postgrestRequests.length = 0;
     await save(account.id, lists);
@@ -270,16 +265,16 @@ describe("what the configure page shows of a Connection", () => {
     await background.settle();
   });
 
-  it("hides private genres and gives no summary when the read fails", async () => {
+  it("hides private genres and gives no summary when the read after a refresh fails", async () => {
     const { account } = seedPrivateAccount();
     const chart = seedCached(account.id, "imdb", "ur11111111", 9);
+    imdb.watchlists.set("ur11111111", [TITLE]);
     db.tableErrors.set("connections", "ECONNRESET");
 
-    const res = await load(account.id);
-    const body = await readJson(res, shownBody);
+    const body = await readJson(await refresh(account.id), shownBody);
 
     expect(body.connections).toEqual([]);
-    expect(configSummary.parse(body.newTitles).summary).toBeNull();
+    expect(body.newTitles).toBeNull();
     for (const list of body.lists) {
       expect(list.availableGenres).toEqual(
         list.id === chart.id ? ["Drama"] : [],
@@ -287,16 +282,14 @@ describe("what the configure page shows of a Connection", () => {
     }
   });
 
-  it("keeps the summary of a public Account when the read fails", async () => {
+  it("keeps the summary of a public Account when the read after a refresh fails", async () => {
     const { account } = seedPublicAccount();
     db.tableErrors.set("connections", "ECONNRESET");
 
-    const body = await readJson(await load(account.id), shownBody);
+    const body = await readJson(await refresh(account.id), shownBody);
 
     expect(body.connections).toEqual([]);
-    expect(configSummary.parse(body.newTitles).summary).toMatchObject({
-      waitingLists: 2,
-    });
+    expect(body.newTitles).toMatchObject({ waitingLists: 2 });
   });
 
   it.each(["delete", "rotate"] as const)(

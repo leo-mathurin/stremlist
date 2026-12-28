@@ -1,5 +1,16 @@
 [
   {
+    "version": "v2.31.36",
+    "date": "December 28, 2026",
+    "changes": [
+      {
+        "type": "bugfix",
+        "label": "Bugfix",
+        "text": "Never show old private titles after a disconnect."
+      }
+    ]
+  },
+  {
     "version": "v2.31.35",
     "date": "December 28, 2026",
     "changes": [
