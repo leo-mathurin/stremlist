@@ -219,8 +219,10 @@ Production uses this setup since 2026-11-17 (v2.8.0):
   a Provider. Do not delete it, and do not disconnect its Connections.
 - **Bingers account:** the Bingers canaries read `me/library` and
   `me/watchlist` with a minimum of 1, so keep at least one Title on the
-  owner's Bingers watchlist. The account needs the Legend or Icon plan: when
-  the plan ends, every Bingers canary fails.
+  owner's Bingers watchlist. The account needs the Legend or Icon plan. When
+  the plan ends, the Bingers canaries are "not covered" and do not alert:
+  only the probe still checks Bingers. They start again when the plan does.
+  A 403 without a Bingers error code still fails them.
 - **Empty Source lists:** some lists of the owner's accounts are empty. In
   `MONITOR_CANARY_REFS`, their types have a minimum of 0, so their canaries
   alert only when the read fails. When such a list gets Titles, set its

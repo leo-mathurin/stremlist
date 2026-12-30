@@ -186,7 +186,7 @@ function sourceError(error: unknown) {
       `Bingers refused the Connection: ${detail}`,
     );
   }
-  if (error.status === 403) {
+  if (error.status === 403 && code) {
     return code === "insufficient_scope"
       ? new SourceUnavailableError(
           "needs_connection",
