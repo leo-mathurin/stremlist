@@ -16,6 +16,10 @@ import {
 } from "vite-plus/test";
 import { z } from "zod";
 import { movie, seedConnection } from "../../test/helpers/account.fixture";
+import {
+  FakeBingers,
+  useBingersApp,
+} from "../../test/helpers/bingers.test-utils";
 import { onFakeClock } from "../../test/helpers/clock.test-utils";
 import {
   cinemetaWithoutTitles,
@@ -75,6 +79,7 @@ const imdb = new ImdbWithCharts();
 const trakt = new FakeTrakt();
 const simkl = new FakeSimkl();
 const mdblist = new FakeMdblist();
+const bingers = new FakeBingers();
 const senscritique = new FakeSensCritique();
 const letterboxd = new FakeLetterboxd();
 const server = useMswServer();
@@ -115,10 +120,18 @@ beforeEach(() => {
   vi.stubEnv("MONITOR_CONTRACTS", "");
   vi.stubEnv("TMDB_READ_ACCESS_TOKEN", "");
   vi.stubEnv("TMDB_API_KEY", "");
-  for (const app of ["TRAKT", "SIMKL", "MDBLIST"]) {
+  for (const app of ["TRAKT", "SIMKL", "MDBLIST", "BINGERS"]) {
     vi.stubEnv(`${app}_CLIENT_ID`, "");
   }
-  for (const fake of [imdb, trakt, simkl, mdblist, senscritique, letterboxd]) {
+  for (const fake of [
+    imdb,
+    trakt,
+    simkl,
+    mdblist,
+    bingers,
+    senscritique,
+    letterboxd,
+  ]) {
     fake.reset();
   }
   imdb.fail("BoxOffice");
@@ -146,6 +159,7 @@ beforeEach(() => {
     trakt.handler,
     ...simkl.handlers,
     mdblist.handler,
+    bingers.handler,
     senscritique.handler,
     ...letterboxd.handlers,
     http.post(JUSTWATCH, ({ request }) => {
@@ -561,6 +575,33 @@ describe("runCanaries", () => {
       reason:
         "trakt gives only 25 entries: the monitor Account's Connection does not work",
     });
+  });
+
+  it("does not cover Bingers when the monitor Account's paid plan ended, but fails on another 403", async () => {
+    useBingersApp();
+    vi.stubEnv("MONITOR_ACCOUNT_ID", MONITOR_ACCOUNT);
+    bingers.fail("/library", 403, {
+      error: {
+        code: "forbidden",
+        message:
+          "The API and Plex integration come with the Legend and Icon plans",
+      },
+    });
+    bingers.fail("/trending", 403);
+
+    const results = await onFakeClock(() => runCanaries(["bingers"]));
+
+    for (const type of ["bingers:me/library", "bingers:me/watchlist"])
+      expect(resultOf(results, type)).toEqual({
+        type,
+        provider: "bingers",
+        status: "not_covered",
+        reason:
+          "The monitor Account has no paid plan. Bingers opens its API only to paid plans: The API and Plex integration come with the Legend and Icon plans",
+      });
+    expect(resultOf(results, "bingers:me/charts/trending/movie").status).toBe(
+      "failed",
+    );
   });
 
   it("does not read a Provider that is turned off or whose app is not set", async () => {

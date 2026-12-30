@@ -15,7 +15,7 @@ import { monitorBlocker } from "../../providers/availability";
 import { isOutageFailure } from "../../providers/outages";
 import { getProvider } from "../../providers/registry";
 import type { ConnectionAccess } from "../../providers/types";
-import { SourceBusyError } from "../../providers/types";
+import { SourceBusyError, SourceUnavailableError } from "../../providers/types";
 import { getConnectionAccess } from "../connections";
 
 /**
@@ -485,6 +485,17 @@ async function readCanary(
         ref,
         status: "skipped",
         reason: error.message,
+      } satisfies CanaryResult;
+    if (
+      provider === "bingers" &&
+      error instanceof SourceUnavailableError &&
+      error.reason === "premium_only"
+    )
+      return {
+        type,
+        provider,
+        status: "not_covered",
+        reason: `The monitor Account has no paid plan. ${error.message}`,
       } satisfies CanaryResult;
     return {
       ...canary,
